@@ -262,7 +262,8 @@ function renderLeague() {
     return `<tr class="${mine ? 'me-row' : ''} clk2" data-mu="${m.h.id}"><td>${r(m.h, m.a)}${r(m.a, m.h)}</td></tr>`;
   }).join('')}</table>`);
   const byId = {}; for (const m of d.league) { byId[m.h.id] = m.h; byId[m.a.id] = m.a; }
-  setH($('standings'), `<div class="h"><span>Standings if this week plays out</span><span class="sm" style="text-transform:none;letter-spacing:0">top ${d.playoff} make it</span></div><table>${d.standings.map((r, i) => `<tr class="${r.id === d.myId ? 'me-row' : ''} ${i === d.playoff - 1 ? 'cut' : ''}"><td><span class="tnm"><span class="rk">${i + 1}.</span>${teamLogo(byId[r.id] || r)}${esc(r.name)}</span></td><td class="r">${r.w}-${r.l} <span class="mut">→ ${Math.round(r.xw)}-${r.w + r.l + 1 - Math.round(r.xw)} proj</span></td></tr>`).join('')}</table>`);
+  const n1 = v => v != null && isFinite(v) ? (Math.round(v * 10) / 10).toFixed(1) : '–';
+  setH($('standings'), `<div class="h"><span>Standings if this week plays out</span><span class="sm" style="text-transform:none;letter-spacing:0">top ${d.playoff} make it · ties broken by points for</span></div><table class="stbl"><thead><tr><th>#</th><th>Team</th><th class="r">W-L now</th><th class="r">Proj W-L</th><th class="r" title="Season points for, with this week's live projection added">Proj PF</th><th class="r" title="Season points against, with this week's opponent's live projection added">Proj PA</th></tr></thead><tbody>${d.standings.map((r, i) => `<tr class="${r.id === d.myId ? 'me-row' : ''} ${i === d.playoff - 1 ? 'cut' : ''}"><td>${i + 1}</td><td><span class="tnm">${teamLogo(byId[r.id] || r)}${esc(r.name)}</span></td><td class="r mut">${r.w}-${r.l}</td><td class="r"><b>${Math.round(r.xw)}-${r.w + r.l + 1 - Math.round(r.xw)}</b></td><td class="r">${n1(r.pf)}</td><td class="r mut">${n1(r.pa)}</td></tr>`).join('')}</tbody></table>`);
 }
 
 function spot(g) {
