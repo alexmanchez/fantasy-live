@@ -611,7 +611,7 @@ async function loadFantasy(ck, nflByAb) {
   const d = await getJSON(`${B}?scoringPeriodId=${sp}&view=mScoreboard&view=mMatchupScore`, H);
   const swid = decodeURIComponent(ck.swid || '');
   const teams = {};
-  for (const t of st.teams) teams[t.id] = { id: t.id, name: (t.name || `${t.location || ''} ${t.nickname || ''}`).trim(), abbrev: t.abbrev, logo: t.logo || '', w: t.record.overall.wins, l: t.record.overall.losses, pf: t.record.overall.pointsFor, streak: t.record.overall.streakType ? (t.record.overall.streakType === 'WIN' ? 'W' : t.record.overall.streakType === 'LOSS' ? 'L' : 'T') + t.record.overall.streakLength : '', owners: t.owners || [] };
+  for (const t of st.teams) teams[t.id] = { id: t.id, name: (t.name || `${t.location || ''} ${t.nickname || ''}`).trim(), abbrev: t.abbrev, logo: t.logo || '', w: t.record.overall.wins, l: t.record.overall.losses, pf: t.record.overall.pointsFor, pa: t.record.overall.pointsAgainst, streak: t.record.overall.streakType ? (t.record.overall.streakType === 'WIN' ? 'W' : t.record.overall.streakType === 'LOSS' ? 'L' : 'T') + t.record.overall.streakLength : '', owners: t.owners || [] };
   const myId = Number(cfg.teamId) || Number(Object.keys(teams).find(id => swid && teams[id].owners.includes(swid))) || 9;
   const now = Date.now();
 
@@ -769,8 +769,8 @@ async function buildSnapshot() {
     snap.feed = feed;
     if (Date.now() - feedSaved > 10000) { feedSaved = Date.now(); feedSave(); }
     const rec = {};
-    for (const id in T) rec[id] = { id: Number(id), name: T[id].name, w: T[id].w, l: T[id].l, pf: T[id].pf, xw: T[id].w };
-    for (const m of F.ms) { if (!m.h || !m.a) continue; const hw = m.h.live > m.a.live ? 1 : m.h.live < m.a.live ? 0 : 0.5; rec[m.h.id].xw += hw; rec[m.a.id].xw += 1 - hw; rec[m.h.id].pf += m.h.live; rec[m.a.id].pf += m.a.live; }
+    for (const id in T) rec[id] = { id: Number(id), name: T[id].name, w: T[id].w, l: T[id].l, pf: T[id].pf, pa: T[id].pa || 0, xw: T[id].w };
+    for (const m of F.ms) { if (!m.h || !m.a) continue; const hw = m.h.live > m.a.live ? 1 : m.h.live < m.a.live ? 0 : 0.5; rec[m.h.id].xw += hw; rec[m.a.id].xw += 1 - hw; rec[m.h.id].pf += m.h.live; rec[m.a.id].pf += m.a.live; rec[m.h.id].pa += m.a.live; rec[m.a.id].pa += m.h.live; }
     snap.standings = Object.values(rec).sort((a, b) => b.xw - a.xw || b.pf - a.pf);
     snap.playoff = F.playoff;
     if ((!seasonCache || Date.now() - seasonCache.t > 120000) && !seasonBusy) {
