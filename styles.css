@@ -452,3 +452,7 @@ body{padding-bottom:62px}
 body.is-dragging{cursor:grabbing !important}
 body.is-dragging *{cursor:grabbing !important}
 .dh{width:56px;height:18px;top:4px}
+
+#games .gc{user-select:none;-webkit-user-select:none;cursor:grab}
+#games .gc .clk2,#games .gc [data-tk],#games .gc [data-pid]{cursor:pointer}
+#games .gc:active{cursor:grabbing}

@@ -393,7 +393,7 @@ function renderGames() {
   if (!d.me) mine = all.filter(g => g.state === 'in');
   const go = gameOrder(); mine.sort((a, b) => { const ia = go.indexOf(String(a.id)), ib = go.indexOf(String(b.id)); if (ia >= 0 || ib >= 0) return (ia < 0 ? 1e9 : ia) - (ib < 0 ? 1e9 : ib); return so(a) - so(b); });
   $('gcount').textContent = mine.length ? `${mine.filter(g => g.state === 'in').length} live · ${mine.length} total` : '';
-  if (!DRAG.on) setH($('games'), mine.length ? mine.map(g => `<div class="gwrap" data-wg="${g.id}">${gameCard(g).replace('<div class="gc ', '<div class="gc ').replace(/^(\s*<div class="gc[^>]*>)/, '$1<span class="dh" title="Drag to reorder">⠿</span>')}</div>`).join('') : `<div class="card empty">No games to show yet.</div>`);
+  if (!DRAG.on) setH($('games'), mine.length ? mine.map(g => `<div class="gwrap" data-wg="${g.id}">${gameCard(g).replace('<div class="gc ', '<div class="gc ')}</div>`).join('') : `<div class="card empty">No games to show yet.</div>`);
   const rest = all.filter(g => !mine.includes(g)).sort((a, b) => so(a) - so(b));
   setH($('ticker'), rest.map(g => {
     const k = g.kalshi;
@@ -941,11 +941,12 @@ function flip(container, sel, mutate) {
   }
 }
 document.addEventListener('pointerdown', e => {
-  const h = e.target.closest('.dh'); if (!h) return;
-  const g = h.closest('.gwrap'), w = h.closest('.wdg');
-  const el = g || w; if (!el) return;
-  e.preventDefault(); e.stopPropagation();
-  DRAG.pending = { el, kind: g ? 'game' : 'wdg', x: e.clientX, y: e.clientY };
+  if (e.button !== 0) return;
+  const h = e.target.closest('.dh');
+  if (h) { const w = h.closest('.wdg'); if (!w) return; e.preventDefault(); e.stopPropagation(); DRAG.pending = { el: w, kind: 'wdg', x: e.clientX, y: e.clientY }; return; }
+  // game cards: grab anywhere on the card; a plain click still opens the game / player / prop
+  const g = e.target.closest('#games > .gwrap');
+  if (g) DRAG.pending = { el: g, kind: 'game', x: e.clientX, y: e.clientY };
 });
 function startDrag(p, e) {
   const el = p.el, r = el.getBoundingClientRect();
@@ -993,12 +994,12 @@ function endDrag() {
     document.querySelectorAll('.wcol').forEach(c => c.classList.remove('drop-target'));
     if (DRAG.kind === 'game') lsSet('fl.gameOrder', [...$('games').querySelectorAll(':scope > .gwrap')].map(x => x.dataset.wg));
     else saveLayout();
-    DRAG.on = false; DRAG.el = DRAG.ph = DRAG.ghost = DRAG.pending = null;
+    DRAG.on = false; DRAG.el = DRAG.ph = DRAG.ghost = DRAG.pending = null; DRAG.justDragged = Date.now();
     if (S) { $('games')._h = null; renderGames(); renderMarket(); }
   }, 170);
 }
 document.addEventListener('pointerup', endDrag);
 window.addEventListener('blur', endDrag);
 // swallow the click that follows a drag on a game card
-window.addEventListener('click', e => { if (e.target.closest && e.target.closest('.dh')) { e.stopPropagation(); e.preventDefault(); } }, true);
+window.addEventListener('click', e => { if ((e.target.closest && e.target.closest('.dh')) || (DRAG.on || (DRAG.justDragged && Date.now() - DRAG.justDragged < 400))) { e.stopPropagation(); e.preventDefault(); } }, true);
 applyLayout();
