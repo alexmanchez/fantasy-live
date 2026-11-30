@@ -404,7 +404,7 @@ function gameCard(g0) {
       <div class="t r"><img src="${esc(g.home.logo)}" alt=""><div><div class="ab">${ballH}${esc(g.home.ab)}</div><div class="rec">${esc(g.home.rec)}</div></div><div class="sc" style="margin-right:auto">${g.state === 'pre' ? '' : g.home.score}</div></div>
     </div>
     ${live && (g.sit.dd || g.sit.red || K) ? `<div class="dd"><span><b>${esc(g.sit.dd)}</b>${K && K.review ? ' <span class="rz">UNDER REVIEW</span>' : ''}</span><span>${g.sit.red ? '<span class="rz">RED ZONE</span> ' : ''}${K ? `<span class="tos" title="Timeouts left">${'●'.repeat(K.toA ?? 0)}<span class="dim">${'●'.repeat(3 - (K.toA ?? 3))}</span> TO <span class="dim">${'●'.repeat(3 - (K.toH ?? 3))}</span>${'●'.repeat(K.toH ?? 0)}</span>` : ''}</span></div>` : '<div style="height:8px"></div>'}
-    ${field(g)}
+    ${live ? gcField(g.id, g, null, true) : field(g)}
     <div class="mk">
       <span></span><span class="mut sm">${esc(g.away.ab)}</span><span class="mut sm">${esc(g.home.ab)}</span>
       <span class="src">KALSHI</span><span class="px">${kpx(k && k.away)}</span><span class="px">${kpx(k && k.home)}</span>
@@ -856,16 +856,21 @@ async function celebrate(x) {
 /* ---------- GameCast (big field + drive panel) ---------- */
 let gcDrive = {}; const driveFetch = {};
 // Big field: a canvas that gamecast.js animates on its own frame loop. We only hand it the latest state here.
-function gcField(id, G, viewing) {
+function gcField(id, G, viewing, mini) {
   if (!window.GC) return field(G);
   const t = x => ({ ab: x.ab, name: x.name, color: x.color, alt: x.alt, logo: x.logo });
   const sp = G.state === 'in' ? spot(G) : null, D = G.drive;
-  GC.set(id, { away: t(G.away), home: t(G.home), state: G.state, viewing: !!viewing, red: !!(G.sit && G.sit.red),
+  const key = (mini ? 'c' : 'g') + id;
+  GC.set(key, { away: t(G.away), home: t(G.home), state: G.state, viewing: !!viewing, mini: !!mini, red: !!(G.sit && G.sit.red),
     sp: sp ? { pos: sp.pos, dir: sp.dir || 0, gain: sp.gain } : null,
     label: G.state === 'in' ? G.detail : G.state === 'post' ? G.detail : 'Kickoff ' + new Date(G.date).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }),
     drive: D && D.plays && D.plays.length ? { id: D.id, away: !!D.away, start: D.start, live: !!D.live, plays: D.plays } : null });
   const o = GC.opt;
-  return `<canvas class="gcfx" id="gcfx-${esc(id)}" data-gid="${esc(id)}"></canvas>
+  // the wrapper sets the size; the canvas is absolutely placed so its pixel size can never feed back into layout
+  // (sizing is inline as well as in styles.css so a missing stylesheet rule can't let the canvas grow)
+  const cv = `<div class="gcbox${mini ? ' mini' : ''}" style="position:relative;overflow:hidden;aspect-ratio:1000/${mini ? 300 : 420}"><canvas class="gcfx" id="gcfx-${esc(key)}" data-gc="${esc(key)}" style="position:absolute;inset:0;width:100%;height:100%"></canvas></div>`;
+  if (mini) return cv;
+  return `${cv}
     <div class="gcopt"><span class="gckey" title="Each bar on the field is one play of this drive. Hover a bar for the play."><span><i></i>Run</span><span><i class="pa"></i>Pass</span><span><i class="pe"></i>Penalty</span><span><i class="ki"></i>Kick</span><span><i class="lo"></i>Loss</span><span><i class="sc"></i>Score</span></span><span class="segs"><button class="seg ${o.skin !== 'retro' ? 'on' : ''}" data-gcskin="cast">Sky Cam</button><button class="seg ${o.skin === 'retro' ? 'on' : ''}" data-gcskin="retro">Arcade</button></span><button class="seg ${o.players ? 'on' : ''}" data-gcpl="1" title="Players are a stylized formation, not real tracking">Players</button></div>`;
 }
 function gamecast(g) {

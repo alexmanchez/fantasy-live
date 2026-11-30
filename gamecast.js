@@ -1,11 +1,13 @@
 /* GameCast field renderer (Sky Cam + Cartridge arcade mode).
-   Draws on a <canvas class="gcfx" data-gid> that app.js emits; runs its own requestAnimationFrame loop so the
+   Draws on a <canvas class="gcfx" data-gc> that app.js emits; runs its own requestAnimationFrame loop so the
    1 s snapshot tick never restarts an animation. app.js only calls GC.set(id, model) with the latest state.
    Field frame: x = 0..100 yards from the away goal line (left), v = 0 (far sideline) .. 1 (near sideline).
    Play animations are choreographed from ESPN play-by-play (start/end spot, type, text); there is no tracking data. */
 (function () {
   'use strict';
-  const LW = 1000, LH = 420, FW = 53.33;
+  const LW = 1000, FW = 53.33;
+  const VIEW = { big: { H: 420, hz: -640.5, k: 1040.5, lift: 100 }, mini: { H: 300, hz: -491, k: 777, lift: 76 } }; // logical height + perspective per canvas size
+  let G = VIEW.big;
   let U = 4; // logical units per arcade pixel (set from the canvas size so pixels stay square and chunky)
   const opt = { skin: 'cast', players: true };
   try { Object.assign(opt, JSON.parse(localStorage.getItem('fl.gc')) || {}); } catch (e) {}
@@ -50,8 +52,8 @@
   /* ---------- projection ---------- */
   function P(yd, v, h) {
     h = h || 0; const u = (yd + 10) / 120;
-    if (S.persp) { const sc = 1 / (1 + .42 * (1 - v)), y = -640.5 + 1040.5 * sc; return { x: 500 + (u - .5) * 984 * sc, y: y - h * 100 * sc, gy: y, sc }; }
-    const y = 24 + v * 372; return { x: 16 + u * 968, y: Math.max(14, y - h * 76), gy: y, sc: 1 };
+    if (S.persp) { const sc = 1 / (1 + .42 * (1 - v)), y = G.hz + G.k * sc; return { x: 500 + (u - .5) * 984 * sc, y: y - h * G.lift * sc, gy: y, sc }; }
+    const y = 24 + v * (G.H - 48); return { x: 16 + u * 968, y: Math.max(14, y - h * G.lift * .76), gy: y, sc: 1 };
   }
   // paint something flat on the turf: local +x runs along (ax yards, av widths), local +y along (bx, bv); units are yards
   function onTurf(c, yd, v, alongYd, alongV, fn) {
@@ -238,12 +240,12 @@
   }
 
   function drawField(c, m, K) {
-    c.clearRect(0, 0, LW, LH);
+    c.clearRect(0, 0, LW, G.H);
     if (S.persp) { const a = P(-10, 1), b = P(110, 1); c.fillStyle = dark ? 'rgba(0,0,0,.45)' : 'rgba(16,21,28,.16)'; c.beginPath(); c.ellipse(500, a.y + 7, (b.x - a.x) / 2, 13, 0, 0, 7); c.fill(); }
     quad(c, -10, 0, K[0].ez); quad(c, 100, 110, K[1].ez);
     for (let i = 0; i < 10; i++) quad(c, i * 10, i * 10 + 10, pal.turf[i % 2]);
     if (S.persp) {
-      const g = c.createLinearGradient(0, 92, 0, 400); g.addColorStop(0, 'rgba(0,0,0,.26)'); g.addColorStop(.55, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(255,255,255,.05)');
+      const g = c.createLinearGradient(0, P(0, 0).y, 0, P(0, 1).y); g.addColorStop(0, 'rgba(0,0,0,.26)'); g.addColorStop(.55, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(255,255,255,.05)');
       quad(c, -10, 110, g);
       // end zones painted like the real thing: white border, team name along the end line, in perspective
       [[-5, 0, -1], [105, 1, 1]].forEach(z => {
@@ -344,7 +346,7 @@
   }
   function label(c, txt) {
     if (!txt) return; c.textAlign = 'center'; c.textBaseline = 'middle';
-    c.font = S.low ? '400 20px ' + S.font : '700 34px ' + S.font; const w = c.measureText(txt).width + 44, cy = S.persp ? 250 : 210;
+    c.font = S.low ? '400 20px ' + S.font : '700 34px ' + S.font; const w = c.measureText(txt).width + 44, cy = S.persp ? G.H * .6 : G.H / 2;
     c.fillStyle = 'rgba(0,0,0,.62)'; c.beginPath(); c.roundRect(500 - w / 2, cy - 29, w, 58, S.low ? 0 : 10); c.fill(); c.fillStyle = '#fff'; c.fillText(txt, 500, cy + 1);
   }
   function callout(c, p, g, tp, post) {
@@ -353,8 +355,8 @@
       const t = p.td ? 'TOUCHDOWN' : p.k === 'fg' ? (p.good ? 'FIELD GOAL' : 'NO GOOD') : p.k === 'sack' ? 'SACK' : p.k === 'int' ? 'INTERCEPTION' : p.tb ? 'TOUCHBACK' : p.first ? '1ST DOWN' : '';
       if (!t || (Math.floor(tp * 3.2) % 2 && tp < post - .5)) return;
       c.textAlign = 'center'; c.textBaseline = 'middle'; c.font = '400 ' + (t.length > 10 ? 36 : 46) + 'px ' + S.font; const w = c.measureText(t).width + 56;
-      c.fillStyle = '#0a0a0a'; c.fillRect(500 - w / 2, 160, w, 100); c.strokeStyle = '#fff'; c.lineWidth = 5; c.strokeRect(500 - w / 2 + 8, 168, w - 16, 84);
-      c.fillStyle = p.k === 'sack' || p.k === 'int' || (p.k === 'fg' && !p.good) ? '#ff5a5a' : p.td || p.k === 'fg' ? '#ffd84a' : '#fff'; c.fillText(t, 500, 212); return;
+      const cy = G.H / 2; c.fillStyle = '#0a0a0a'; c.fillRect(500 - w / 2, cy - 50, w, 100); c.strokeStyle = '#fff'; c.lineWidth = 5; c.strokeRect(500 - w / 2 + 8, cy - 42, w - 16, 84);
+      c.fillStyle = p.k === 'sack' || p.k === 'int' || (p.k === 'fg' && !p.good) ? '#ff5a5a' : p.td || p.k === 'fg' ? '#ffd84a' : '#fff'; c.fillText(t, 500, cy + 2); return;
     }
     const t = p.td ? 'TOUCHDOWN' + (p.k === 'pass' || p.k === 'rush' ? ' · ' + Math.abs(y) + ' YD' : '') : p.k === 'fg' ? (p.good ? 'FIELD GOAL GOOD' : 'NO GOOD')
       : p.k === 'sack' ? 'SACK ' + sy : p.k === 'inc' ? 'INCOMPLETE' : p.k === 'int' ? 'INTERCEPTED' : p.k === 'kick' ? (p.tb ? 'TOUCHBACK' : Math.max(0, p.ret) + ' YD RETURN')
@@ -369,6 +371,7 @@
 
   function draw(cv, st, clock) {
     const m = st.m; if (!m) return;
+    G = m.mini ? VIEW.mini : VIEW.big;
     S = SK[opt.skin] || SK.cast; dark = document.documentElement.dataset.theme !== 'light'; pal = dark ? S.dark : S.light;
     const ctx = cv.getContext('2d'), c = S.low ? lctx : ctx;
     const K = kits(m);
@@ -378,19 +381,20 @@
     const a = ph === 'act' ? (st.t - PRE) / p.dur : ph === 'post' ? 1 : 0, tp = cur ? st.t - PRE - p.dur : 0;
     const F = (o, v) => dir > 0 ? [o, v] : [100 - o, 1 - v];
     ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height);
-    c.setTransform((S.low ? low.width : cv.width) / LW, 0, 0, (S.low ? low.height : cv.height) / LH, 0, 0);
+    if (S.low) { const lw = Math.round(LW / U), lh = Math.round(G.H / U); if (low.width !== lw || low.height !== lh) { low.width = lw; low.height = lh; } }
+    c.setTransform((S.low ? low.width : cv.width) / LW, 0, 0, (S.low ? low.height : cv.height) / G.H, 0, 0);
     drawField(c, m, K);
-    const D = m.drive, live = m.state === 'in';
+    const D = m.drive, live = m.state === 'in', showP = opt.players && !m.mini;
     let b = null, ps = null, los = null, fd = null;
     if (cur) {
-      b = ballAt(p, Math.min(a, .999999)); if (opt.players) ps = players(p, a, b);
+      b = ballAt(p, Math.min(a, .999999)); if (showP) ps = players(p, a, b);
       const scrim = p.k !== 'kick';
       if (scrim && !(p.td && ph === 'post')) { los = F(p.s, 0)[0]; fd = p.fd != null ? F(p.fd, 0)[0] : null; }
       if (p.td && ph === 'post') { const z = dir > 0 ? [100, 110] : [-10, 0]; if (S.low) { if (Math.floor(tp * 5) % 2 === 0) quad(c, z[0], z[1], '#ffd84a'); } else quad(c, z[0], z[1], 'rgba(245,197,66,' + (.25 + .3 * Math.abs(Math.sin(tp * 6))) + ')'); }
     } else if (live && m.sp) {
       los = m.sp.pos; fd = m.sp.gain;
       if (m.red && dir) { const z = dir > 0 ? [80, 100] : [0, 20]; quad(c, z[0], z[1], 'rgba(255,45,45,.2)'); }
-      if (opt.players && dir) ps = formation(dir > 0 ? los : 100 - los);
+      if (showP && dir) ps = formation(dir > 0 ? los : 100 - los);
     }
     marks(c, los, fd);
     trail(c, st, D && (D.live || cur) ? D : null, cur ? cur.i + (ph === 'post' ? 1 : 0) : D ? D.plays.length : 0, K);
@@ -413,8 +417,8 @@
       if (!(p.k === 'fg' && ph === 'post')) drawBall(c, g, at, b.h, air, a, !!ps && !air && b.who !== 'snap' && b.who !== 'dead'); }
     else if (live && m.sp) { g = P(m.sp.pos, .5); drawBall(c, g, g, 0, false, 0, false);
       if (dir && !S.low && !ps) { const ax = g.x + dir * 26; c.beginPath(); c.moveTo(ax, g.y - 10); c.lineTo(ax + dir * 14, g.y); c.lineTo(ax, g.y + 10); c.closePath(); c.fillStyle = 'rgba(255,255,255,.8)'; c.fill(); } }
-    if (S.low) { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = false; ctx.drawImage(low, 0, 0, cv.width, cv.height); ctx.setTransform(cv.width / LW, 0, 0, cv.height / LH, 0, 0);
-      ctx.fillStyle = 'rgba(0,0,0,.09)'; for (let y = 0; y < LH; y += U) ctx.fillRect(0, y + U * .75, LW, U * .25); retroText(ctx, m, K); }
+    if (S.low) { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = false; ctx.drawImage(low, 0, 0, cv.width, cv.height); ctx.setTransform(cv.width / LW, 0, 0, cv.height / G.H, 0, 0);
+      ctx.fillStyle = 'rgba(0,0,0,.09)'; for (let y = 0; y < G.H; y += U) ctx.fillRect(0, y + U * .75, LW, U * .25); retroText(ctx, m, K); }
     if (cur && ph === 'post' && g) callout(ctx, p, g, tp, POST);
     if (!cur && !(live && m.sp)) label(ctx, m.label);
   }
@@ -449,18 +453,20 @@
     const list = document.querySelectorAll('canvas.gcfx'); if (!list.length) return;
     const sk = opt.skin + opt.players + (document.documentElement.dataset.theme || '');
     for (const cv of list) {
-      const st = states[cv.dataset.gid]; if (!st || !st.m) continue;
-      const cw = cv.clientWidth, dpr = Math.min(2, Math.ceil(window.devicePixelRatio || 1)); if (!cw) continue;
-      const lw = Math.max(120, Math.round(cw / 3)), lh = Math.round(lw * LH / LW); // arcade: one game pixel = 3 screen pixels
-      const w = opt.skin === 'retro' ? lw * 3 * dpr : Math.round(cw * dpr), h = opt.skin === 'retro' ? lh * 3 * dpr : Math.round(w * LH / LW);
+      const st = states[cv.dataset.gc]; if (!st || !st.m) continue;
+      // size from the wrapper, never from the canvas itself, and cap it: a canvas's pixel size must not be able to feed back into layout
+      const cw = Math.min(1600, (cv.parentElement || cv).clientWidth), dpr = Math.min(2, Math.ceil(window.devicePixelRatio || 1)); if (!cw) continue;
+      const H = (st.m.mini ? VIEW.mini : VIEW.big).H, retro = opt.skin === 'retro';
+      const lw = Math.max(120, Math.round(cw / 3)), lh = Math.round(lw * H / LW); // arcade: one game pixel = 3 screen pixels
+      const w = retro ? lw * 3 * dpr : Math.round(cw * dpr), h = retro ? lh * 3 * dpr : Math.round(w * H / LW);
       if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; st.dirty = true; }
-      if (opt.skin === 'retro' && (low.width !== lw || low.height !== lh)) { low.width = lw; low.height = lh; st.dirty = true; }
-      U = opt.skin === 'retro' ? LW / lw : 4;
+      st.U = retro ? LW / lw : 4; st.H = H;
       if (sk !== sizeKey || cv !== st.cv) { st.dirty = true; st.cv = cv; }
       if (!st.cur && st.queue.length) { st.cur = st.queue.shift(); st.t = 0; }
       if (st.cur) { st.t += dt * st.cur.speed; if (st.t > st.cur.pre + st.cur.a.dur + st.cur.post) { st.cur = null; st.dirty = true; if (st.queue.length) { st.cur = st.queue.shift(); st.t = 0; } } }
       if (!st.cur && !st.dirty) continue;
       st.dirty = false;
+      U = st.U;
       try { draw(cv, st, clock); } catch (e) { st.cur = null; st.queue = []; if (!warned) { warned = true; console.error('GameCast draw failed', e); } }
     }
     sizeKey = sk;
@@ -471,10 +477,10 @@
     opt, set,
     setOpt(k, v) { opt[k] = v; try { localStorage.setItem('fl.gc', JSON.stringify(opt)); } catch (e) {} },
     replay(id) { const st = states[id]; if (st) st.dk = null; },
-    hits(id) { return (states[id] || {}).hits || []; }, size: [LW, LH],
+    hits(id) { return (states[id] || {}).hits || []; },
     tip(e) { // hover text for a play bar under the pointer
-      const cv = e.target, st = states[cv.dataset.gid]; if (!st || !st.hits) return null;
-      const r = cv.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * LW, y = (e.clientY - r.top) / r.height * LH;
+      const cv = e.target, st = states[cv.dataset.gc]; if (!st || !st.hits) return null;
+      const r = cv.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * LW, y = (e.clientY - r.top) / r.height * (st.H || 420);
       for (let i = st.hits.length - 1; i >= 0; i--) { const h = st.hits[i]; if (x >= h.x0 && x <= h.x1 && Math.abs(y - h.y) <= 9) return h.tip; }
       return null;
     }
