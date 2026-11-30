@@ -4,3 +4,6 @@ dist/
 last.json
 .env
 config.json
+HUD.md
+qa/fixtures/
+qa/shots/
