@@ -1,0 +1,184 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const SIM = require('../seasonsim');
+
+const { proMap, league } = require('./fixtures/s-league');
+const sim = (d, o = {}) => SIM.simulate({ d, proMap: proMap(), sims: 2000, ...o });
+const sum = (a, f) => a.reduce((s, x) => s + f(x), 0);
+
+test('bracketOrder is the standard fixed layout', () => {
+  assert.deepStrictEqual(SIM.bracketOrder(2), [1, 2]);
+  assert.deepStrictEqual(SIM.bracketOrder(4), [1, 4, 2, 3]);
+  assert.deepStrictEqual(SIM.bracketOrder(8), [1, 8, 4, 5, 2, 7, 3, 6]);
+  assert.strictEqual(SIM.roundName(2), 'Final'); assert.strictEqual(SIM.roundName(4), 'Semifinal'); assert.strictEqual(SIM.roundName(8), 'Quarterfinal'); assert.strictEqual(SIM.roundName(16), 'Round of 16');
+});
+
+for (const nPO of [2, 3, 4, 5, 6, 7, 8, 12]) {
+  test(`${nPO} playoff teams: probabilities, byes to the top seeds, rounds`, () => {
+    const Z = sim(league({ nPO }));
+    const B = nPO <= 2 ? 2 : nPO <= 4 ? 4 : nPO <= 8 ? 8 : 16, rounds = Math.log2(B), byes = B - nPO;
+    assert.ok(Math.abs(sum(Z.standings, r => r.champ) - 1) < 1e-9, 'champ sums to 1');
+    assert.ok(Math.abs(sum(Z.standings, r => r.fin) - 2) < 1e-9, 'two finalists');
+    assert.ok(Math.abs(sum(Z.standings, r => r.po) - nPO) < 1e-9);
+    assert.ok(Math.abs(sum(Z.standings, r => r.bye) - byes) < 1e-9, 'bye mass');
+    assert.strictEqual(Z.bracket.rounds.length, rounds);
+    assert.strictEqual(Z.bracket.byes.length, byes);
+    assert.deepStrictEqual(Z.bracket.byes.slice().sort(), Z.bracket.seeds.slice(0, byes).sort(), 'byes go to the top seeds');
+    assert.ok(/^Final/.test(Z.bracket.rounds[rounds - 1].name));
+    if (rounds >= 2) assert.ok(/^Semifinal/.test(Z.bracket.rounds[rounds - 2].name));
+    if (rounds >= 3) assert.ok(/^Quarterfinal/.test(Z.bracket.rounds[rounds - 3].name));
+    if (rounds >= 4) assert.ok(/^Round of 16/.test(Z.bracket.rounds[rounds - 4].name));
+    assert.strictEqual(Z.bracket.rounds[0].games.length, (nPO - byes) / 2 * (nPO > 2 ? 1 : 1) || 1);
+    assert.ok(Z.bracket.seeds.includes(Z.bracket.champ));
+  });
+}
+
+test('6 teams: seeds 1-2 bye, 3v6 and 4v5, then 1 plays the 4/5 winner', () => {
+  const Z = sim(league({ nPO: 6 })), S = Z.bracket.seeds, [r1, r2] = Z.bracket.rounds;
+  assert.deepStrictEqual(Z.bracket.byes, [S[0], S[1]]);
+  assert.deepStrictEqual(r1.games.map(g => [g.a, g.b]), [[S[3], S[4]], [S[2], S[5]]]);
+  assert.ok([S[3], S[4]].includes(r2.games[0].b) && r2.games[0].a === S[0]);
+});
+
+test('ties are carried and counted as half a win in the seeding', () => {
+  const d = league({ n: 4, nPO: 2, regN: 6, cur: 6, ties: { 1: 1 } });
+  const Z = sim(d);
+  assert.strictEqual(Z.standings.find(r => r.id === 1).t, 1);
+  assert.ok(Z.standings.every(r => typeof r.projT === 'number' && r.projL >= r.l && r.projW >= r.w));
+  const hi = Z.standings.find(r => r.id === 1); assert.ok(hi.projT >= 1);
+  assert.strictEqual(Z.seedNote, null);
+  assert.strictEqual(sim(league({ rule: 'H2H_RECORD' })).seedNote, 'h2h record');
+  assert.strictEqual(sim(league({ rule: 'TOTAL_POINTS_SCORED' })).seedNote, null);
+});
+
+test('a tied live matchup is a tie in "standings if this week plays out", not a home win', () => {
+  const T = { 1: { name: 'A', w: 3, l: 1, t: 1, pf: 100, pa: 90 }, 2: { name: 'B', w: 2, l: 2, t: 0, pf: 90, pa: 100 }, 3: { name: 'C', w: 1, l: 3, t: 0, pf: 80, pa: 100 }, 4: { name: 'D', w: 4, l: 1, t: 0, pf: 120, pa: 80 } };
+  const ms = [{ h: { id: 1, live: 100 }, a: { id: 2, live: 100 } }];
+  const { off, rows } = SIM.liveStandings(T, ms, { regN: 14, cur: 6 });
+  assert.strictEqual(off, false);
+  const A = rows.find(r => r.id === 1), Bt = rows.find(r => r.id === 2), D = rows.find(r => r.id === 4), C = rows.find(r => r.id === 3);
+  assert.deepStrictEqual([A.pw, A.pl, A.pt], [3, 1, 2]); assert.deepStrictEqual([Bt.pw, Bt.pl, Bt.pt], [2, 2, 1]);
+  assert.deepStrictEqual([D.pw, D.pl, D.pt], [4, 1, 0], 'a team without a game gets no extra loss'); assert.deepStrictEqual([C.pw, C.pl, C.pt], [1, 3, 0]);
+  assert.strictEqual(A.xw, 4);
+  assert.deepStrictEqual(SIM.liveStandings(T, ms, { regN: 14, cur: 15 }), { off: true, rows: [] });
+});
+
+test('after the regular season: real standings, finished playoff games advance their winners', () => {
+  const regN = 10, cur = 11, mk = (a, b, win, extra = {}) => ({ matchupPeriodId: 11, playoffTierType: 'WINNERS_BRACKET', winner: win, home: { teamId: a, totalPoints: 120 }, away: { teamId: b, totalPoints: 100 }, ...extra });
+  const d = league({ nPO: 6, regN, cur, playoff: [mk(3, 6, 'HOME'), mk(5, 4, 'HOME')] });
+  const Z = sim(d);
+  assert.strictEqual(Z.phase, 'playoffs'); assert.deepStrictEqual(Z.weeks, {});
+  for (const r of Z.standings) { assert.strictEqual(r.projW, r.w); assert.ok(r.projL >= r.l); assert.ok(r.projL === r.l); }
+  const by = id => Z.standings.find(r => r.id === id);
+  assert.strictEqual(by(6).champ, 0); assert.strictEqual(by(4).champ, 0); assert.strictEqual(by(6).fin, 0);
+  assert.strictEqual(by(1).bye, 1); assert.strictEqual(by(2).bye, 1); assert.strictEqual(by(7).po, 0);
+  assert.ok(Math.abs(sum(Z.standings, r => r.champ) - 1) < 1e-9);
+  const g = Z.bracket.rounds[0].games;
+  assert.ok(g.every(x => x.done)); assert.deepStrictEqual(g.map(x => x.p), [0, 1], '4 v 5 (5 won), 3 v 6 (3 won)');
+  assert.strictEqual(Z.bracket.rounds[1].games[0].a, 1); assert.strictEqual(Z.bracket.rounds[1].games[0].b, 5);
+  assert.deepStrictEqual(Z.bracket.seeds, [1, 2, 3, 4, 5, 6]);
+});
+
+test('playoff round in progress uses live scores; consolation games never count', () => {
+  const regN = 10, cur = 11;
+  const po = [{ matchupPeriodId: 11, playoffTierType: 'WINNERS_BRACKET', winner: 'UNDECIDED', home: { teamId: 3 }, away: { teamId: 6 } }, { matchupPeriodId: 11, playoffTierType: 'WINNERS_BRACKET', winner: 'UNDECIDED', home: { teamId: 5 }, away: { teamId: 4 } },
+    { matchupPeriodId: 11, playoffTierType: 'LOSERS_CONSOLATION_LADDER', winner: 'HOME', home: { teamId: 7, totalPoints: 90 }, away: { teamId: 8, totalPoints: 80 } }];
+  const liveMs = [{ h: { id: 3, espnProj: 200, varr: 100, act: 100 }, a: { id: 6, espnProj: 80, varr: 100, act: 30 } }, { h: { id: 5, espnProj: 100, varr: 100, act: 50 }, a: { id: 4, espnProj: 100, varr: 100, act: 50 } }];
+  const Z = sim(league({ nPO: 6, regN, cur, playoff: po }), { liveMs });
+  assert.ok(Z.bracket.rounds[0].games[1].p > 0.99, 'the 3 v 6 game is decided by live scores');
+  assert.ok(Z.standings.find(r => r.id === 6).champ < 0.001);
+  assert.strictEqual(Z.standings.find(r => r.id === 7).po, 0);
+});
+
+test('lineup slots: zero means zero, superflex and flex slots use the right eligibility, unknown ids are logged once', () => {
+  const pool = [{ pos: 1, v: 20 }, { pos: 1, v: 18 }, { pos: 2, v: 15 }, { pos: 3, v: 12 }, { pos: 5, v: 9 }, { pos: 16, v: 8 }, { pos: 4, v: 7 }];
+  const lines = [];
+  const noK = SIM.slotPlan({ 0: 1, 2: 1, 4: 1, 6: 1, 16: 1, 17: 0, 23: 0 }, m => lines.push(m));
+  assert.strictEqual(SIM.lineupSum(pool, noK), 20 + 15 + 12 + 7 + 8, 'no phantom K or flex');
+  assert.strictEqual(SIM.lineupSum(pool, SIM.slotPlan({ 0: 1, 7: 1 }, null)), 20 + 18, 'superflex takes the second QB');
+  assert.strictEqual(SIM.lineupSum(pool, SIM.slotPlan({ 0: 1, 5: 1, 3: 1 }, null)), 20 + 15 + 12, 'RB/WR then WR/TE');
+  assert.strictEqual(SIM.lineupSum(pool, SIM.slotPlan({ 23: 3 }, null)), 15 + 12 + 7, 'RB/WR/TE flex excludes QB, K and D/ST');
+  SIM.slotPlan({ 0: 1, 12345: 2 }, m => lines.push(m)); SIM.slotPlan({ 12345: 2 }, m => lines.push(m));
+  assert.strictEqual(lines.filter(l => /12345/.test(l)).length, 1);
+  assert.strictEqual(lines.length, 1);
+  const none = SIM.slotPlan({ 99: 0, 20: 6, 21: 1 }, m => lines.push(m)); assert.strictEqual(none.length, 0); assert.strictEqual(lines.length, 1);
+});
+
+test('a league with no K slot and a superflex slot simulates with those slots', () => {
+  const a = sim(league({ slots: { 0: 1, 2: 2, 4: 2, 6: 1, 16: 1 } })), b = sim(league({ slots: { 0: 1, 2: 2, 4: 2, 6: 1, 16: 1, 17: 1 } })), c = sim(league({ slots: { 0: 1, 2: 2, 4: 2, 6: 1, 16: 1, 7: 1 } }));
+  const wk = Z => Object.values(Z.weeks)[0][0].hm;
+  assert.ok(wk(b) > wk(a), 'the K slot adds points'); assert.ok(wk(c) > wk(a), 'the superflex slot adds points');
+});
+
+test('no NFL schedule: the simulation is skipped and flagged, not a coin flip', () => {
+  const Z = SIM.simulate({ d: league(), proMap: {}, sims: 100 });
+  assert.strictEqual(Z.degraded, 'no NFL schedule'); assert.strictEqual(Z.sims, 0); assert.strictEqual(Z.standings.length, 12); assert.strictEqual(Z.bracket, null);
+  assert.strictEqual(SIM.simulate({ d: league(), proMap: null, sims: 100 }).degraded, 'no NFL schedule');
+});
+
+test('players who are out, suspended or on IR are left out of future weeks', () => {
+  const base = sim(league()), hurt = sim(league({ injured: { 101: 'OUT', 102: 'INJURY_RESERVE' } }));
+  const m = Z => Z.weeks[7].find(f => f.h === 1 || f.a === 1);
+  const mean = (Z, id) => { const f = m(Z); return f.h === id ? f.hm : f.am; };
+  assert.ok(mean(hurt, 1) < mean(base, 1) - 5);
+});
+
+test('per-team SD comes from at least 6 weeks of scores, clamped to 15-35, else 24', () => {
+  const early = sim(league({ cur: 4, regN: 10 }));
+  assert.strictEqual(early.sd, 24); assert.strictEqual(early.sdTeams, 0);
+  const late = sim(league({ cur: 9, regN: 12 }));
+  assert.strictEqual(late.sdTeams, 12); assert.ok(late.sdMin >= 15 && late.sdMax <= 35);
+});
+
+test('two-week playoff rounds sum the weekly means and scale the SD by sqrt(2)', () => {
+  const one = sim(league({ nPO: 4, statusExtra: { finalScoringPeriod: 18 } })), two = sim(league({ nPO: 4, roundLen: 2, statusExtra: { finalScoringPeriod: 18 } }));
+  const means = Z => { const o = {}; for (const g of Z.bracket.rounds[0].games) { o[g.a] = g.am; o[g.b] = g.bm; } return o; }, m1 = means(one), m2 = means(two), common = Object.keys(m1).filter(k => k in m2);
+  assert.ok(common.length >= 2);
+  for (const k of common) assert.ok(Math.abs(m2[k] - 2 * m1[k]) < 1e-6);
+  assert.ok(/Weeks \d+-\d+/.test(two.bracket.rounds[0].name) && /Week \d+$/.test(one.bracket.rounds[0].name));
+  assert.strictEqual(two.roundLen, 2);
+});
+
+test('deterministic for the same data (no jitter between refreshes) and 12 teams x 10,000 sims is fast', () => {
+  const d = league(), a = SIM.simulate({ d, proMap: proMap() }), t0 = process.hrtime.bigint(), b = SIM.simulate({ d, proMap: proMap() }), ms = Number(process.hrtime.bigint() - t0) / 1e6;
+  assert.deepStrictEqual(a.standings.map(r => r.champ), b.standings.map(r => r.champ));
+  console.log('seasonSim 12 teams x 10000 sims: ' + ms.toFixed(1) + ' ms');
+  assert.ok(ms < 400, 'took ' + ms);
+});
+
+// ---------- breakdown ----------
+const items = [{ statId: 198, points: 5 }, { statId: 201, points: 6 }, { statId: 77, points: 3 }, { statId: 98, points: 2 }, { statId: 99, points: 1 }, { statId: 94, points: 6 }];
+test('kicker: one 50-59 and one 60+ kick are one each (CM-21), not the 50+ total twice', () => {
+  const b = SIM.breakdown('K', { stats: { 74: 2, 83: 2, 84: 2 }, appliedStats: { 198: 5, 201: 6 }, appliedTotal: 11 }, items);
+  assert.deepStrictEqual(b.items.map(i => [i.text, i.n, i.pts]), [['FG 50-59', 1, 5], ['FG 60+', 1, 6]]);
+  const c = SIM.breakdown('K', { stats: { 77: 3 }, appliedStats: { 77: 9 }, appliedTotal: 9 }, items);
+  assert.deepStrictEqual(c.items.map(i => i.text), ['3 FG 40-49']);
+  const d = SIM.breakdown('K', { stats: { 77: 3 }, appliedStats: { 77: 9 }, appliedTotal: 9 }, null);
+  assert.deepStrictEqual(d.items.map(i => i.text), ['3 FG 40-49'], 'falls back to the bucket count stat');
+});
+test('D/ST: plural text, unknown scoring ids go to Other and the parts add up', () => {
+  const a = { stats: { 120: 20, 127: 310 }, appliedStats: { 98: 4, 99: 3, 94: 6, 131: 1, 105: 2, 777: 1.5 }, appliedTotal: 17.5 };
+  const b = SIM.breakdown('D/ST', a, items);
+  const t = b.items.map(i => i.text);
+  assert.ok(t.includes('2 Safeties') && t.includes('3 Sacks') && t.includes('Def TD') && t.includes('YA 300-349') && t.includes('Other'));
+  assert.ok(Math.abs(b.items.reduce((s, i) => s + i.pts, 0) - 17.5) < 1e-9, 'parts add up to the points');
+  assert.strictEqual(b.items.find(i => i.l === 'Other').pts, 3.5);
+  assert.ok(b.items.some(i => /^PA/.test(i.l)), 'a PA line is always present');
+  assert.strictEqual(SIM.breakdown('QB', a, items), null);
+});
+
+// ---------- game log ----------
+test('game log: DNP, BYE, future opponents, traded players and an empty schedule map', () => {
+  const pm = proMap({ 4: true });   // nobody plays in week 4
+  const stat = (wk, extra = {}) => ({ seasonId: 2026, scoringPeriodId: wk, statSourceId: 0, statSplitTypeId: 1, appliedTotal: 10, stats: {}, ...extra });
+  const rows = SIM.logRows({ stats: [stat(1), stat(2, { proTeamId: 3 }), stat(6)], season: 2026, proId: 2, proMap: pm, sp: 7 });
+  const by = wk => rows.find(r => r.wk === wk);
+  assert.strictEqual(by(1).opp, '@T1'); assert.strictEqual(by(2).opp, 'T4', 'team recorded on the stat entry (proTeamId 3 at home vs 4)');
+  assert.strictEqual(by(3).opp, 'DNP'); assert.strictEqual(by(4).opp, 'BYE', 'a real bye is BYE'); assert.strictEqual(by(5).opp, 'DNP');
+  assert.strictEqual(by(7).opp, '@T1', 'current week with no stats shows the opponent'); assert.strictEqual(by(12).opp, '@T1');
+  assert.strictEqual(rows.length, 18); assert.strictEqual(by(1).played, true); assert.strictEqual(by(3).played, false);
+  const none = SIM.logRows({ stats: [stat(1)], season: 2026, proId: 2, proMap: {}, sp: 7 });
+  assert.ok(none.every(r => r.opp === '–'), 'an empty map is not "BYE" everywhere');
+  assert.deepStrictEqual(Object.keys(rows[0]).slice(0, 5), ['wk', 'opp', 'played', 'fpts', 'proj']);
+});
