@@ -1,74 +1,87 @@
-# QA harness and rules for the Test User Panel
+# QA harness and rules for the Test User Panel (Round 2)
 
 You are a member of the Test User Panel for **Fantasy Live**, an Electron desktop app.
 
-**Build under test:** the combined preview build in `C:\Users\user\FantasyLive-preview` (`/c/Users/user/FantasyLive-preview` in Bash).
-It has every open pull request merged and is the most recent version of the app. **Read source code only from that folder.**
-It is READ-ONLY: never edit, commit, switch branches or run npm there. The older code in `C:\Users\user\FantasyLive`
-(the QA home, where this file, the harness and your report live) is out of date: ignore its `*.js`, `*.css` and `index.html`.
+**Build under test (Round 2):** this repo itself, `C:\Users\user\FantasyLive` (`/c/Users/user/FantasyLive` in Bash), branch
+`claude/project-thread-mvk1x8`. It contains every fix package built after Round 1. Read `CLAUDE.md` first: the code was
+restructured (main process: `main.js`, `net.js`, `mktprice.js`, `mktproj.js`, `seasonsim.js`; renderer: ES modules in
+`src/renderer/`; styles: `styles.css`, `onboarding.css`, `markets.css`). The "SNAPSHOT CONTRACT" comment above `buildSnapshot`
+in `main.js` and the "MARKET CONTRACT" comment at the top of `mktprice.js` describe the new data fields.
 
-Read `CLAUDE.md` in the preview folder first, then the parts that matter for your persona:
-`main.js` (main process: all data fetching and snapshot building), `mktproj.js` (market-implied projection engine),
-`app.js` (renderer), `gamecast.js` (animated canvas field: Sky Cam and Cartridge arcade mode), `mktview.js` (Market tab),
-`theme.js` + `styles.css` (Primetime dark and Daylight light themes, toggle button `#thFlip`), `index.html`, `preload.js`.
-Tabs: Matchup (`#nMatch`), Players (`#nPlayers`), Market (`#nMarket`), Season (`#nSeason`).
+**Round 2 is a regression round.** Your Round 1 report is `qa/<persona>.md` and the merged list is `qa/TRIAGE.md`.
+For EVERY finding in your Round 1 report, re-test it on the current build and record a verdict with evidence:
+`fixed`, `partly` (say what is left), `not fixed`, or `cannot verify` (say why). Re-run your Round 1 scenarios where they
+still apply (they are in `qa/harness/scenarios/<persona>/`; page globals such as `S`, `GC`, `view` no longer exist because
+the renderer is ES modules, so drive and assert through the DOM). Then hunt for NEW problems, especially regressions
+introduced by the fixes and anything wrong with the new features: first-run welcome panel and team picker, source-status
+dots, "Viewing" bar, compact league strip, collapsed final games, compact multi-game cards, sticky section nav, the
+Projections tab (formerly Market) and its labels, the chart modal with the full prop ladder, Settings, reduced motion,
+celebration modes.
 
-This is a full overnight audit: be thorough, go deep, and check both themes wherever looks or legibility matter.
+Tabs: Matchup (`#nMatch`), Players (`#nPlayers`), Projections (`#nMarket`), Season (`#nSeason`). Theme toggle `#thFlip`.
+To skip the first-run tour in a scenario: `await ctx.js("localStorage.setItem('fl.tour','1')"); await ctx.reload();`
+before sending snapshots.
 
 ## Hard rules
-- **Do not touch the owner's running app windows** (the main app and a preview window are open and signed in). Do not kill
-  electron processes you did not start. Do not launch the real app (`npm start` / `electron .`): another copy adds API
-  traffic on the owner's IP.
+- **Do not launch the real app** (`npm start` / `electron .`) and do not kill electron processes you did not start.
 - **Never read, print or copy ESPN cookies/tokens.** Do not open anything under `%APPDATA%\fantasy-live` except
-  `last.json`, `feed.json`, `main.log`, `renderer.log` and the `history\*.json` files (read-only).
-- **Do not edit any file outside `C:\Users\user\FantasyLive\qa\`.** No source changes, no git commits, no branch switches, no npm installs.
+  `last.json`, `feed.json`, `main.log`, `renderer.log` and the `history\*` files (read-only).
+- **Read-only repo.** You may write only under `qa/round2/`, `qa/harness/scenarios/r2-<persona>/` and `qa/shots/r2-<persona>/`.
+  No source changes, no git commands that change state, no npm installs.
 - Public read-only API checks (Kalshi, Polymarket, ESPN *public* NFL endpoints listed in CLAUDE.md) are allowed with
-  `curl`, at most ~20 requests total, at least 1 s apart. Never call the ESPN Fantasy league API.
-- The repo is PUBLIC. In your report do **not** write real league team names or people's names from the snapshots.
-  Say "my team", "the opponent", "Team A". NFL player and NFL team names are fine.
-- Report facts, not vibes. Every bug needs steps that reproduce it (a scenario file, or the exact code path with
-  `file:line` in the preview folder), and say whether you **observed** it (harness screenshot/DOM/log/node run) or
-  **inferred** it from code. Never invent a result you did not see. Every idea needs the user problem it solves.
+  `curl`, at most ~15 requests total, at least 1 s apart. Never call the ESPN Fantasy league API.
+- The repo is PUBLIC. In your report and in any file you write, do **not** write real league team names or people's names
+  from the snapshots. Say "my team", "the opponent", "Team A". NFL player and NFL team names are fine.
+- Report facts, not vibes. Every verdict and every bug needs evidence: a scenario file you ran, DOM text, node output, or the
+  exact code path with `file:line`. Say whether you **observed** it or **inferred** it from code. Never invent a result.
 
 ## The harness (mocked snapshots, real renderer)
-`qa/harness/run.js` loads the preview build's real `index.html` + `preload.js` in a hidden Electron window and lets a
-scenario script push snapshots over the same IPC channel the app uses. Read the header comment of `run.js` for the
-`ctx` API and `qa/harness/example.scenario.js` for a working example.
+`qa/harness/run.js` loads this repo's real `index.html` + `preload.js` in a hidden Electron window and lets a scenario
+script push snapshots over the same IPC channel the app uses. Read the header comment of `run.js` for the `ctx` API and
+`qa/harness/example.scenario.js` for a working example.
 
 ```
 cd /c/Users/user/FantasyLive
-node_modules/electron/dist/electron.exe qa/harness/run.js --scenario=qa/harness/scenarios/<persona>/<name>.scenario.js --out=qa/shots/<persona> [--size=1500x940]
+node_modules/electron/dist/electron.exe qa/harness/run.js --scenario=qa/harness/scenarios/r2-<persona>/<name>.scenario.js --out=qa/shots/r2-<persona> [--size=1500x940] [--show]
 ```
 - Use the Bash tool. Wrap runs in `timeout 120`. The run prints renderer console errors at the end.
-- Real snapshots captured from the preview build during tonight's live game (one every 30 s, about 40 of them, with one
-  NFL game in progress) are in `qa/fixtures/live/`. `ctx.base()` = newest one; `ctx.snaps()` = all of them oldest-first
-  (replay them to test live updates and flicker). A snapshot is exactly what `buildSnapshot()` in the preview `main.js`
-  sends: mutate a deep clone to build edge cases (set `needLogin`, `errors`, empty `games`, change `me.S[i].act`, add
-  `feed` items, set games to `'in'`/`'pre'`/`'post'` with `sit`, `klive`, `drive`, `drives`, remove `kalshi`/`pm`/`mkt`,
-  huge names, null fields, and so on).
-- Switch theme with `ctx.click('#thFlip')`. The harness uses its own empty profile, so it starts in the default theme.
-- Player headshots and logos load from the network: wait ~3 s before a screenshot that matters, and do not report
-  blank images unless they stay blank.
-- To look at a screenshot use the Read tool on the PNG. Screenshots are large, so prefer `ctx.text()`, `ctx.count()`,
+- A hidden window only gets about one animation frame per second and screenshots can lag the DOM: for animation, ticker,
+  canvas or timing checks add `--show` (a window appears briefly on the owner's screen: keep those runs short), and
+  verify state through the DOM rather than trusting a screenshot's file name (for themes read
+  `document.documentElement.getAttribute('data-theme')`).
+- Snapshots:
+  - `qa/fixtures/new/` holds CURRENT-format real snapshots captured from this build today (about one per minute over
+    30 minutes, Monday before the night game: few live markets).
+  - `qa/fixtures/live/` holds OLDER-format snapshots from Sunday night with a live NFL game (no `seq`/`sources`/`auth`,
+    no fair-price fields). The renderer must still render them without errors. `ctx.base()` returns the newest of these;
+    `ctx.snaps()` lists them oldest-first.
+  - `qa/harness/scenarios/build-u1/lib.js` shows how to upgrade an old live snapshot to the current market fields using
+    the real pricing functions, and `test/fixtures/*.json` are small sanitised current-format examples of each state
+    (signed out, needTeam, notMember, bye, error, viewing another matchup, four live games).
+  - Use `ctx.load(path)` to read any of them, and mutate deep clones to build edge cases.
+- Main-process logic is now mostly in pure modules you can run under plain `node`: `require('./mktprice.js')`,
+  `require('./mktproj.js')`, `require('./seasonsim.js')`, `require('./net.js')`; `test/main-snapshot.test.js` shows how to
+  load `main.js` itself with `electron` mocked and `fetch` stubbed. `npm run test:unit` runs the unit tests;
+  `npm test` also runs the Electron smoke tests.
+- To look at a screenshot use the Read tool on the PNG. Screenshots are large: prefer `ctx.text()`, `ctx.count()`,
   `ctx.js()` for assertions and use screenshots as evidence and for visual judgement.
-- Put scenario files in `qa/harness/scenarios/<persona>/`, screenshots in `qa/shots/<persona>/`.
-- Things the harness cannot show (main-process behaviour: polling, caching, rate limits, notifications, login window,
-  config, files written to disk) must be assessed by reading the preview `main.js`; mark those "inferred" with file:line.
-- Pure logic can also be run with plain `node`, for example `require('C:/Users/user/FantasyLive-preview/mktproj.js')`
-  or `node --test C:/Users/user/FantasyLive-preview/test/*.test.js`.
-- `qa/round0/` holds scenario files and two partial reports from an aborted earlier round against OLDER code. You may
-  borrow scenario ideas, but trust nothing in it: re-verify everything on the preview build.
+- The builders' own verification scenarios are in `qa/harness/scenarios/build-*/`. You may read them, but do not rely on
+  them: your job is to check independently.
 
-## Deliverable: `qa/<persona>.md`
-1. One-paragraph verdict.
-2. Findings table, one row per item, most severe first, at most 40 rows:
+## Deliverable: `qa/round2/<persona>.md`
+1. One-paragraph verdict: would you now hand this to the league?
+2. Regression table, one row per Round 1 finding:
 
-   `ID | Type (bug / UX / data accuracy / feature idea) | Severity (blocker / high / medium / low) | Steps to reproduce | Expected vs actual | Screenshot path | Suggested fix | Which app does this better, and how`
+   `R1 ID | Verdict (fixed / partly / not fixed / cannot verify) | Evidence | What is left`
 
-   IDs are `<PREFIX>-01`, `<PREFIX>-02`, … Put the word `observed` or `inferred` in the steps cell.
+3. NEW findings (regressions and new issues only; do not repeat Round 1 rows), most severe first, at most 25 rows:
+
+   `ID | Type (bug / UX / data accuracy / feature idea) | Severity (blocker / high / medium / low) | Steps to reproduce | Expected vs actual | Screenshot path | Suggested fix`
+
+   IDs are `<PREFIX>2-01`, `<PREFIX>2-02`, … Put the word `observed` or `inferred` in the steps cell.
    Severity guide: blocker = wrong or misleading data shown as fact, crash, blank app, or cannot use the app at all;
    high = a core flow is broken or untrustworthy for many users; medium = annoying or confusing; low = polish.
-3. Top 5: "what would make me use this over ESPN/Sleeper every Sunday", each with the user problem it solves.
 
 Write the report file early and keep adding to it, so nothing is lost if you are interrupted.
-Your final message back to the lead: under 250 words, the count of findings by severity and your three worst findings.
+Your final message back to the lead: under 250 words: counts of Round 1 findings by verdict, counts of new findings by
+severity, and the three most important things still wrong.
