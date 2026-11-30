@@ -1,8 +1,15 @@
-﻿{
+{
   "name": "fantasy-live",
   "version": "1.0.0",
   "description": "Live fantasy football game-day viewer",
   "main": "main.js",
-  "scripts": { "start": "electron .", "test": "node --test test/*.test.js" },
-  "devDependencies": { "electron": "^33.2.0" }
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.js"
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^26.18.0",
+    "playwright-core": "^1.65.1"
+  }
 }

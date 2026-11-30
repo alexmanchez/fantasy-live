@@ -29,8 +29,8 @@ const os = require('os');
 
 const QA_ROOT = path.resolve(__dirname, '..', '..');
 const arg0 = (k, d) => { const a = process.argv.find(x => x.startsWith('--' + k + '=')); return a ? a.slice(k.length + 3) : d; };
-// ROOT = the app build under test (default: the combined preview folder with every open PR merged)
-const ROOT = path.resolve(arg0('root', 'C:/Users/user/FantasyLive-preview'));
+// ROOT = the app build under test (default: this repo)
+const ROOT = path.resolve(arg0('root', QA_ROOT));
 const arg = (k, d) => { const a = process.argv.find(x => x.startsWith('--' + k + '=')); return a ? a.slice(k.length + 3) : d; };
 const flag = k => process.argv.includes('--' + k);
 const scenarioPath = arg('scenario');
