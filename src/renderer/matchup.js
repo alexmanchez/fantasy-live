@@ -8,17 +8,14 @@ import { renderProps } from './props.js';
 import { renderPlayers } from './players.js';
 import { renderSeason } from './season.js';
 import { renderFeed } from './feed.js';
+import { renderChrome, emptyHero } from './onboarding.js';
 
 let showBench = false;
 let showWP = true; try { showWP = localStorage.getItem('showWP') !== '0'; } catch {}
 
 export function render() {
   const d = S;
-  $('bLogin').style.display = d.needLogin ? '' : 'none';
-  const ban = $('banner');
-  if (d.needLogin) { ban.className = ''; setH(ban, `Sign in to ESPN once (button at top right) so the app can read your league. NFL games and Kalshi prices show below in the meantime.`); }
-  else if (d.errors && d.errors.length) { ban.className = 'err'; ban.textContent = d.errors.join(' · '); }
-  else setH(ban, '');
+  renderChrome(d);
   $('crumb').textContent = d.week ? `${d.leagueName || 'League'} · Week ${d.week}` : 'NFL live';
   renderStrip(); renderHero(); renderFeed(); if (openMu != null && openMatchup.redraw) openMatchup.redraw(); renderH2H(); renderMarket(); renderProps(); renderInsights(); renderLeague(); renderGames(); if (view === 'players') renderPlayers(); if (view === 'market' && window.mktView) window.mktView.render(); if (view === 'season') renderSeason();
 }
@@ -27,7 +24,7 @@ function renderHero() {
   const d = S, el = $('hero');
   setTimeout(drawWP);
   setTimeout(() => { const b = $('tWP'); if (b) b.onclick = () => { showWP = !showWP; try { localStorage.setItem('showWP', showWP ? '1' : '0'); } catch {} renderHero(); }; });
-  if (!d.me) { setH(el, d.needLogin ? `<div class="empty">Your matchup appears here after you sign in to ESPN.</div>` : `<div class="empty">Loading your matchup…</div>`); return; }
+  if (!d.me) { setH(el, emptyHero(d)); return; }
   const me = d.me, op = d.op;
   const anyLive = [...me.S, ...op.S].some(x => x.g.state === 'LIVE');
   const allDone = [...me.S, ...op.S].every(x => x.g.state === 'FINAL' || x.g.state === 'BYE');

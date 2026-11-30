@@ -10,15 +10,16 @@ import { recordLive, renderMarket, openMarket } from './markets.js';
 import { checkCelebrations } from './celebrations.js';
 import { initLayout } from './layout.js';
 import { openSettings, initTheme } from './settings.js';
+import { initOnboarding, refreshLive } from './onboarding.js';
 import { initMktView } from './mktview.js';
 
 document.addEventListener('error', e => { if (e.target && e.target.tagName === 'IMG') e.target.style.visibility = 'hidden'; }, true);
-let lastKey = '';
-window.fl.onData(d => { const k = JSON.stringify({ ...d, t: 0 }); setS(d); if (k === lastKey) return; lastKey = k; recordLive(d); render(); try { checkCelebrations(); } catch {} });
+let lastKey = '', lastSeq = null;
+window.fl.onData(d => { if (d.seq != null && lastSeq != null && d.seq < lastSeq) return; if (d.seq != null) lastSeq = d.seq; const k = JSON.stringify({ ...d, t: 0 }); setS(d); if (k === lastKey) return; lastKey = k; recordLive(d); render(); try { checkCelebrations(); } catch {} });
 $('bLogin').onclick = () => window.fl.login();
 $('bFs').onclick = () => window.fl.fullscreen();
 initTheme();
-$('bSet').onclick = openSettings;
+$('bSet').onclick = () => openSettings();
 $('nMatch').onclick = () => setView('match');
 $('nPlayers').onclick = () => { setSelPlayer(null); setView('players'); };
 $('nSeason').onclick = () => setView('season');
@@ -32,8 +33,9 @@ document.addEventListener('click', e => {
 }, true);
 window.addEventListener('resize', () => S && renderMarket());
 // No "updated Xs ago" timer: the app just stays live. Only say something if snapshots stop arriving (F5 still forces a refresh).
-setInterval(() => { const stale = S && Date.now() - S.t > 15000, el = $('upd'); el.textContent = stale ? 'Reconnecting…' : ''; el.title = stale ? 'No fresh data for ' + Math.round((Date.now() - S.t) / 1000) + ' seconds. The app keeps retrying; press F5 to force a refresh.' : ''; }, 1000);
+setInterval(() => { const stale = S && Date.now() - S.t > 15000, el = $('upd'); el.textContent = stale ? 'Reconnecting…' : ''; refreshLive(); el.title = stale ? 'No fresh data for ' + Math.round((Date.now() - S.t) / 1000) + ' seconds. The app keeps retrying; press F5 to force a refresh.' : ''; }, 1000);
 
+initOnboarding();
 initFieldTip();
 initGamecast();
 initLayout();

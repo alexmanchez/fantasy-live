@@ -95,7 +95,8 @@ test('signed out: sign-in button is visible and nothing errors', () => {
   const res = run([
     { send: 'snapshot-signedout.json' },
     { visible: '#bLogin' },
-    { text: { sel: '#hero', re: '[Ss]ign in' } },
+    { text: { sel: '#hero', includes: ['Welcome to Fantasy Live'], re: '[Ss]ign in' } },
+    { absent: '#banner .bn' },
     ...CLICK_ALL
   ]);
   expectClean(res);
@@ -114,9 +115,54 @@ test('settings dialog opens and closes', () => {
   const res = run([
     { send: 'snapshot-live.json' },
     { click: '#bSet' },
-    { text: { sel: '#modal', includes: ['Settings'] } },
+    { text: { sel: '#modal', includes: ['Settings', 'League ID', 'Show the tour again'] } },
+    { absent: '#sRef' },
     { click: '#sCancel' },
     { absent: '#sCancel' }
+  ]);
+  expectClean(res);
+});
+
+test('needTeam: shows the team picker, not anyone as mine, and tabs still render', () => {
+  const res = run([
+    { send: 'snapshot-needteam.json' },
+    { text: { sel: '#hero', includes: ['Which team is yours?', FIRST_STANDING] } },
+    { count: { sel: '#hero .onb-team', min: live.standings.length } },
+    { absent: '#youChip:not(:empty)' },
+    ...CLICK_ALL
+  ]);
+  expectClean(res);
+});
+
+test('notMember: banner explains it and offers Switch account and Change league', () => {
+  const res = run([
+    { send: 'snapshot-notmember.json' },
+    { text: { sel: '#banner', includes: ["isn't in league 111111", 'Switch account', 'Change league'] } },
+    { text: { sel: '#hero', includes: ['No matchup to show yet'] } },
+    ...CLICK_ALL
+  ]);
+  expectClean(res);
+});
+
+test('bye week: hero says the team has no matchup and the You chip names the team', () => {
+  const res = run([
+    { send: 'snapshot-bye.json' },
+    { text: { sel: '#hero', includes: ['has no matchup this week'] } },
+    { text: { sel: '#youChip', re: '^You: ' } },
+    { click: '#nPlayers' },
+    { text: { sel: '#vPlayers', includes: ['no matchup this week'], notRe: 'Sign in' } },
+    ...CLICK_ALL
+  ]);
+  expectClean(res);
+});
+
+test('error then healthy: the banner appears and then clears', () => {
+  const res = run([
+    { send: 'snapshot-error.json' },
+    { exists: '#banner .bn' },
+    { text: { sel: '#banner', includes: ['ESPN returned an error'] } },
+    { send: 'snapshot-live.json' },
+    { absent: '#banner .bn' }
   ]);
   expectClean(res);
 });

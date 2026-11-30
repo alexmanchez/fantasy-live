@@ -1,0 +1,66 @@
+/* First run, team picker, status banner, "You:" chip, Settings dialog groups and the quick tour. Colors come from the tokens in styles.css, so both themes work. */
+
+button.link{background:none;border:0;padding:2px 4px;color:var(--me);text-decoration:underline;font-weight:600}
+button.link:hover{color:var(--me2)}
+button.primary.big{padding:10px 26px;font-size:14px;border-radius:10px}
+button.danger{background:var(--alert-box);border-color:var(--alert-box-line);color:var(--alert-box-tx);font-weight:700}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--me);outline-offset:2px}
+
+/* banner */
+#banner .bn{display:flex;align-items:center;gap:6px 14px;flex-wrap:wrap}
+#banner .bn-t{flex:1 1 320px;min-width:0;overflow-wrap:anywhere}
+#banner .bn-b{display:flex;gap:8px;flex-wrap:wrap;margin-left:auto}
+#banner.note{background:var(--card2);border-color:var(--line2);color:var(--tx2);font-size:12px;padding:6px 14px}
+
+/* header chip */
+.you-chip{display:inline-block;max-width:220px;margin-left:8px;padding:2px 9px;border-radius:999px;background:var(--me-bg);color:var(--me);font-size:11.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
+.you-chip:empty{display:none}
+.ball-ic{flex:none}
+@media (max-width:1150px){.you-chip{max-width:120px}#crumb{min-width:0;max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
+
+/* welcome panel and other hero states */
+.onb{max-width:600px;margin:0 auto;padding:26px 10px 20px;text-align:center}
+.onb.onb-wide{max-width:980px}
+.onb.onb-st{padding:30px 10px}
+.onb-mark{display:flex;justify-content:center;margin-bottom:6px}
+.onb h1{margin:0 0 6px;font-size:26px;letter-spacing:-.01em;color:var(--tx-strong)}
+.onb h2{margin:0 0 6px;font-size:20px;color:var(--tx-strong)}
+.onb-lead{margin:0 auto 14px;max-width:520px;color:var(--tx2);font-size:14px}
+.onb-pts{display:inline-block;margin:0 0 18px;padding:0 0 0 18px;text-align:left;color:var(--tx2);font-size:13px;line-height:1.7}
+.onb-cta{display:flex;justify-content:center;gap:10px;flex-wrap:wrap;margin:6px 0 10px}
+.onb-lg{display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;margin-top:16px;padding-top:14px;border-top:1px solid var(--line);font-size:12.5px}
+.onb-lg input{width:130px;background:var(--bg);border:1px solid var(--line2);color:var(--tx);border-radius:8px;padding:6px 9px;font:13px Inter,sans-serif}
+.onb-hint{margin-top:6px;font-size:11.5px;color:var(--mut)}
+.onb-hint.bad,.hint.bad{color:var(--alert-tx)}
+.onb-teams{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px;margin:14px 0 12px;text-align:left}
+.onb-team{display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:10px;background:var(--card2);border:1px solid var(--line2);min-width:0}
+.onb-team:hover:not(:disabled){background:var(--hov);border-color:var(--hov-line)}
+.onb-team.sel{border-color:var(--me);background:var(--me-bg)}
+.onb-team:disabled{cursor:default;opacity:.6}
+.onb-team.sel:disabled{opacity:1}
+.onb-av{flex:none;width:28px;height:28px;border-radius:50%;object-fit:cover}
+.onb-av.ini{display:grid;place-items:center;background:var(--ini-bg);color:var(--ini-tx);font-size:11px;font-weight:700}
+.onb-tn{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+
+/* settings dialog */
+.dlg.set{max-height:calc(100vh - 32px);overflow:auto}
+.dlg.set .sg{margin:0 0 14px;padding:0 0 12px;border-bottom:1px solid var(--line)}
+.dlg.set h3{margin:0 0 4px;font-size:11px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--mut)}
+.dlg.set .srow{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.dlg.set .st{display:inline-flex;align-items:center;gap:7px;margin-right:auto;font-weight:600}
+.dlg.set .dot{width:8px;height:8px;border-radius:50%;background:var(--dim)}
+.dlg.set .dot.ok{background:var(--live)}
+.dlg.set select{width:100%;background:var(--bg);border:1px solid var(--line2);color:var(--tx);border-radius:8px;padding:8px 10px;font:13px Inter,sans-serif}
+.dlg.set .hint{margin-top:4px;font-size:11.5px;color:var(--mut)}
+.dlg.set #sErr:empty{display:none}
+.dlg.set .ck label{display:inline;margin:0;font-size:12.5px;color:var(--tx)}
+.dlg.set .btns{justify-content:flex-end;margin-top:6px}
+
+/* quick tour: a small popover, no overlay */
+.tour{position:fixed;z-index:15;width:280px;padding:12px 14px;border-radius:12px;background:var(--card);border:1px solid var(--me);box-shadow:0 10px 30px var(--shadow)}
+.tour.hid{display:none}
+.tour::before{content:"";position:absolute;top:-6px;left:calc(var(--ax,140px) - 6px);width:10px;height:10px;transform:rotate(45deg);background:var(--card);border-left:1px solid var(--me);border-top:1px solid var(--me)}
+.tour-h{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--me)}
+.tour p{margin:6px 0 10px;font-size:12.5px;color:var(--tx2)}
+.tour-b{display:flex;justify-content:space-between;align-items:center}
+.nav .seg.tour-on{outline:2px solid var(--me);outline-offset:2px;color:var(--tx)}

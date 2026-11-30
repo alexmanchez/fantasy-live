@@ -2,12 +2,13 @@
 
 import { setH, $, esc, f1, pc } from './core.js';
 import { S } from './state.js';
+import { emptyMsg } from './onboarding.js';
 
 /* ---------- season: projected standings, schedule, bracket ---------- */
 let selWeek = null;
 export function renderSeason() {
   const el = $('vSeason'), Z = S && S.season;
-  if (!Z) { setH(el, `<div class="card empty">Running the season simulation… (takes a few seconds after sign-in)</div>`); return; }
+  if (!Z) { setH(el, `<div class="card empty">${emptyMsg('season')}</div>`); return; }
   const myId = S.myId, N = Z.names;
   const bar = (p, col) => `<span class="sbar"><i style="width:${Math.round(p * 100)}%;background:${col}"></i></span><b>${p >= 0.995 ? '>99' : p < 0.005 && p > 0 ? '<1' : Math.round(p * 100)}%</b>`;
   const st = Z.standings;

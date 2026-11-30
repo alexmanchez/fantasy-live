@@ -7,6 +7,7 @@
 import { setH, $, esc, f1 } from './core.js';
 import { S, view } from './state.js';
 import { allPlayers } from './players.js';
+import { emptyMsg } from './onboarding.js';
 
 let selMkt = null, mktMath = false;
 
@@ -205,7 +206,7 @@ function mktPlayerInfo(p, m, av) {
 function renderMkt() {
   const el = $('vMarket');
   if (!el) return;
-  if (!S || !S.me) { setH(el, `<div class="card empty">Sign in to ESPN to see market projections.</div>`); return; }
+  if (!S || !S.me) { setH(el, `<div class="card empty">${emptyMsg('market')}</div>`); return; }
   const P = allPlayers().filter(x => x.who !== 'lg' && x.mkt);
   if (!P.length) {
     const mine = allPlayers().filter(x => x.who !== 'lg');

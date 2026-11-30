@@ -4,6 +4,7 @@ import { setH, $, C, esc, f1, pc, arrow } from './core.js';
 import { S, view, selPlayer, setSelPlayer } from './state.js';
 import { mktTip, pts, stat } from './matchup.js';
 import { gamecast } from './gamecast.js';
+import { emptyMsg } from './onboarding.js';
 
 /* ---------- players page ---------- */
 export const bios = {};
@@ -18,7 +19,7 @@ export function allPlayers() {
 const STATKEY = { TD: o => o.td, 'Rec yds': o => o.recYds, 'Rush yds': o => o.rushYds, 'Pass yds': o => o.passYds, Catches: o => o.rec, 'Pass TD': o => o.passTd };
 export function renderPlayers() {
   const el = $('vPlayers');
-  if (!S || !S.me) { setH(el, `<div class="card empty">Sign in to ESPN to see your players.</div>`); return; }
+  if (!S || !S.me) { setH(el, `<div class="card empty">${emptyMsg('players')}</div>`); return; }
   const P = allPlayers();
   if (selPlayer != null) { const p = P.find(x => x.id === selPlayer); if (p) return renderPlayer(el, p); setSelPlayer(null); }
   const card = x => {
