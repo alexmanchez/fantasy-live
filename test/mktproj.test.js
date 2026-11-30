@@ -77,3 +77,11 @@ test('wide quote uses the midpoint, not a stale last trade', () => {
   assert.strictEqual(r.src, 'mid (wide)');
   assert.ok(Math.abs(r.p - 0.33) < 1e-9);
 });
+
+test('Polymarket anytime-TD rung is averaged with Kalshi at the same line', () => {
+  const td = [{ ser: 'KXNFLTD', ladder: [{ line: '1+', last: 0.40, status: 'active' }, { line: '1+', strike: 0.5, bid: 0.48, ask: 0.52, status: 'active', venue: 'Polymarket' }] }];
+  const r = MP.project(td, { w: W });
+  const g = r.det.stats[0].rungs;
+  assert.deepStrictEqual(g.map(x => x.venue), ['Kalshi', 'Polymarket']);
+  assert.ok(Math.abs(g[0].fair - 0.45) < 1e-9, `fair ${g[0].fair}`);
+});

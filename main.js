@@ -152,7 +152,7 @@ async function pmFor(g) {
 }
 
 // ---------- Kalshi player props ----------
-const PROP_SERIES = [['KXNFLTD', 'TD'], ['KXNFLRECYDS', 'Rec yds'], ['KXNFLRSHYDS', 'Rush yds'], ['KXNFLPASSYDS', 'Pass yds'], ['KXNFLREC', 'Catches'], ['KXNFLPASSTDS', 'Pass TD']];
+const PROP_SERIES = [['KXNFLTD', 'TD'], ['KXNFLRECYDS', 'Rec yds'], ['KXNFLRSHYDS', 'Rush yds'], ['KXNFLPASSYDS', 'Pass yds'], ['KXNFLREC', 'Catches'], ['KXNFLPASSTDS', 'Pass TD'], ['KXNFLFFPTS', 'Fantasy pts']];  // FFPTS: one 'Over x' line per player incl. K & D/ST, Sleeper full-PPR scoring
 const propCache = {};
 const norm = s => String(s || '').toLowerCase().replace(/d\/st/g, 'dst').replace(/\b(jr|sr|ii|iii|iv|v)\b/g, '').replace(/[^a-z]/g, '');
 async function propsForGame(suffix, ttl = 60000) {
@@ -182,7 +182,7 @@ async function propsForGame(suffix, ttl = 60000) {
 }
 function pickProps(markets, p) {
   const key = norm(p.full), isDst = p.pos === 'D/ST';
-  const mine = markets.filter(m => isDst ? (m.seg.startsWith(kc(p.g.ab)) && /DST/.test(m.seg)) : m.key === key);
+  const mine = markets.filter(m => isDst ? ((m.seg.startsWith(kc(p.g.ab)) && /DST/.test(m.seg)) || (key && m.key.endsWith(key))) : m.key === key);
   const items = [];
   for (const [ser, label] of PROP_SERIES) {
     const ms = mine.filter(m => m.ser === ser).sort((a, b) => (a.strike || 0) - (b.strike || 0));
@@ -194,6 +194,31 @@ function pickProps(markets, p) {
     items.push({ ser, label, main: main ? { line: main.line, last: main.last, prev: main.prev, ask: main.ask, ticker: main.ticker } : null, hit: hit.length ? hit[hit.length - 1].line : null, ladder });
   }
   return items;
+}
+
+// ---------- Polymarket player props (anytime TD only) ----------
+// Props sit in a separate event: <game slug>-player-props. Books are thin, so we only keep
+// anytime-TD markets with a real, tight two-sided quote (bid > 0, spread <= 10c).
+const pmPropCache = {}, pmPropBusy = {};
+async function pmPropsFor(slug) {
+  const out = {};
+  const d = await getJSON(`https://gamma-api.polymarket.com/events?slug=${encodeURIComponent(slug + '-player-props')}`, {}, 8000);
+  const ev = Array.isArray(d) ? d[0] : null;
+  for (const m of (ev && ev.markets) || []) {
+    if (m.sportsMarketType !== 'anytime_touchdowns' || m.closed) continue;
+    const q = String(m.question || ''), i = q.indexOf(':');
+    if (i < 0) continue;
+    const bid = Number(m.bestBid), ask = Number(m.bestAsk);
+    if (!(bid > 0) || !(ask > bid) || ask - bid > 0.10) continue;
+    out[norm(q.slice(0, i))] = { bid, ask };
+  }
+  pmPropCache[slug] = { t: Date.now(), v: out };
+  return out;
+}
+function pmPropsCached(slug, live) {
+  const c = pmPropCache[slug];
+  if ((!c || Date.now() - c.t > (live ? 20000 : 90000)) && !pmPropBusy[slug]) { pmPropBusy[slug] = 1; pmPropsFor(slug).catch(() => {}).finally(() => { delete pmPropBusy[slug]; }); }
+  return c ? c.v : null;
 }
 
 // ---------- background (non-blocking) caches ----------
@@ -702,6 +727,19 @@ async function buildSnapshot() {
     for (const g of propGames) { const v = propsCached(g.kalshi.suffix, g.state === 'in'); if (v) mk[g.kalshi.suffix] = v; }
     snap.propsById = {};
     for (const p of roster) { const g = byAb[p.g.ab]; if (g && g.kalshi && mk[g.kalshi.suffix]) { const it = pickProps(mk[g.kalshi.suffix], p); if (it.length) snap.propsById[p.id] = it; } }
+    // Polymarket anytime-TD: added as a second '1+' rung on the TD ladder (the engine averages same-line rungs)
+    const pmp = {};
+    for (const g of propGames.concat(allGames)) if (g.pm && g.pm.slug && !pmp[g.id]) pmp[g.id] = pmPropsCached(g.pm.slug, g.state === 'in') || {};
+    snap.pmTdN = 0;
+    for (const p of roster) {
+      const g = byAb[p.g.ab], q = g && pmp[g.id] && pmp[g.id][norm(p.full)];
+      if (!q || p.pos === 'K' || p.pos === 'D/ST') continue;
+      const items = snap.propsById[p.id] || (snap.propsById[p.id] = []);
+      let td = items.find(i => i.ser === 'KXNFLTD');
+      if (!td) { td = { ser: 'KXNFLTD', label: 'TD', main: null, hit: null, ladder: [], pmOnly: true }; items.push(td); }
+      td.ladder = td.ladder.concat([{ line: '1+', strike: 0.5, bid: q.bid, ask: q.ask, last: null, status: 'active', venue: 'Polymarket' }]);
+      snap.pmTdN++;
+    }
     // market-implied projections (Kalshi ladders -> distribution -> league scoring); see mktproj.js
     for (const p of roster) {
       const it = snap.propsById[p.id];

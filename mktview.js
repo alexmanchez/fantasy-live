@@ -2,7 +2,8 @@
    Loaded after app.js and shares its globals (S, $, setH, esc, f1, allPlayers, setView).
    Data comes from p.mkt.det, computed in main.js by mktproj.js on every tick. */
 'use strict';
-let selMkt = null;
+let selMkt = null, mktMath = false;
+document.addEventListener('click', e => { if (e.target.closest('[data-mmath]')) { mktMath = !mktMath; renderMkt(); } });
 const mktH = {}; // pid -> [{t, mean, floor, ceil, espn}] recorded while the app is open
 
 function recordMkt(d) {
@@ -55,9 +56,57 @@ function mktLineChart(h) {
 function mktLadder(s) {
   const bar = (v, col) => `<span style="display:inline-block;width:60px;height:6px;border-radius:3px;background:var(--line);vertical-align:middle;margin-left:6px;overflow:hidden"><i style="display:block;height:100%;width:${Math.round((v || 0) * 100)}%;background:${col}"></i></span>`;
   return `<div class="card" style="padding:12px 14px"><div class="h"><span>${esc(s.label)}</span><span class="sm" style="text-transform:none;letter-spacing:0">${s.cur ? `now <b style="color:var(--tx)">${s.cur}</b> · ` : ''}expected <b style="color:var(--tx)">${s.exp}</b></span></div>
-    <table style="width:100%;border-collapse:collapse" class="sm"><thead><tr class="mut"><th style="text-align:left;font-weight:500">Line</th><th style="text-align:right;font-weight:500">Kalshi</th><th style="text-align:right;font-weight:500">Cleaned</th><th style="text-align:right;font-weight:500">Model</th></tr></thead><tbody>
-    ${s.rungs.map(r => `<tr style="border-top:1px solid var(--line)"><td style="padding:4px 0"><b>${esc(r.line)}</b></td><td style="text-align:right" title="${esc(r.src === 'mid' ? 'midpoint of bid and ask' : r.src === 'mid (wide)' ? 'midpoint of a wide bid/ask spread: less reliable' : r.src === 'last' ? 'last trade (no two-sided quote)' : r.src)}">${pctS(r.raw)} <span class="dim">${esc(r.src)}</span></td><td style="text-align:right">${pctS(r.fair)}</td><td style="text-align:right">${pctS(r.model)}${bar(r.model, 'var(--blue)')}</td></tr>`).join('')}
+    <table style="width:100%;border-collapse:collapse" class="sm"><thead><tr class="mut"><th style="text-align:left;font-weight:500">Line</th><th style="text-align:right;font-weight:500">Market</th><th style="text-align:right;font-weight:500">Cleaned</th><th style="text-align:right;font-weight:500">Model</th></tr></thead><tbody>
+    ${s.rungs.map(r => `<tr style="border-top:1px solid var(--line)"><td style="padding:4px 0"><b>${esc(r.line)}</b></td><td style="text-align:right" title="${esc(r.src === 'mid' ? 'midpoint of bid and ask' : r.src === 'mid (wide)' ? 'midpoint of a wide bid/ask spread: less reliable' : r.src === 'last' ? 'last trade (no two-sided quote)' : r.src)}">${r.venue === 'Polymarket' ? '<span class="chip" style="font-size:10px;padding:0 5px">Poly</span> ' : ''}${pctS(r.raw)} <span class="dim">${esc(r.src)}</span></td><td style="text-align:right">${pctS(r.fair)}</td><td style="text-align:right">${pctS(r.model)}${bar(r.model, 'var(--blue)')}</td></tr>`).join('')}
     </tbody></table></div>`;
+}
+
+// The projection as a live equation: scored so far + each stat's expected remaining points = total.
+// Bars share one scale with the floor-ceiling band and the ESPN marker; widths animate as prices move.
+const EQC = ['var(--blue)', '#8b7cff', 'var(--gold)', '#3fc1c9', '#ff9f43', 'var(--pink)'];
+function mktEquation(p, m, d, espn) {
+  const live = p.g.state === 'LIVE';
+  const terms = [];
+  if (p.act > 0) terms.push({ k: 'act', lab: 'Scored', sub: live ? 'so far' : '', v: p.act, col: 'var(--green)' });
+  d.stats.forEach((s, i) => {
+    const done = (s.cur || 0) * s.unit, v = Math.max(0, s.pts - done), rem = Math.max(0, s.exp - (s.cur || 0));
+    terms.push({ k: s.key, lab: s.label, sub: `${s.kind === 'cont' ? Math.round(rem) : rem.toFixed(s.key === 'td' ? 2 : 1)} ${live ? 'more ' : ''}× ${s.unit}`, v, col: EQC[i % EQC.length] });
+  });
+  const other = d.rest.proj * d.rest.frac;
+  if (other > 0.05) terms.push({ k: 'other', lab: 'Other', sub: 'ESPN', v: other, col: 'var(--mut)' });
+  const h = mktH[p.id] || [], prev = h.length > 1 ? h[h.length - 2].mean : null, dl = prev != null ? m.mean - prev : 0;
+  const scale = Math.max(m.ceil, espn || 0, m.mean) * 1.08 || 1, pc = v => (v / scale * 100).toFixed(2) + '%';
+  const tr = 'transition:width .6s ease,left .6s ease';
+  let x = 0;
+  const segs = terms.map(t => { const seg = `<div title="${esc(t.lab)}: ${f1(t.v)}" style="position:absolute;top:0;bottom:0;left:${pc(x)};width:${pc(t.v)};background:${t.col};${tr};border-right:2px solid var(--card)"></div>`; x += t.v; return seg; }).join('');
+  const eq = terms.map((t, i) => `${i ? '<span class="mut" style="font-size:22px;padding:0 2px">+</span>' : ''}<div style="text-align:center;min-width:64px"><div class="pts" style="font-size:26px;color:${t.col}">${f1(t.v)}</div><div class="sm"><b>${esc(t.lab)}</b></div><div class="sm dim">${esc(t.sub)}</div></div>`).join('');
+  return `<div class="card">
+    <div class="h"><span>The math, live</span><span class="sm" style="text-transform:none;letter-spacing:0">${live ? 'points scored + market-implied rest of game' : 'each stat: market-expected amount × your league points'}</span></div>
+    <div style="display:flex;align-items:flex-start;gap:6px;flex-wrap:wrap">${eq}<span class="mut" style="font-size:22px;padding:0 4px">=</span>
+      <div style="text-align:center;min-width:80px"><div class="pts bl" style="font-size:34px">${f1(m.mean)}</div><div class="sm"><b>Market proj</b></div><div class="sm ${dl > 0 ? 'g' : dl < 0 ? 'p' : 'dim'}">${dl ? (dl > 0 ? '▲ ' : '▼ ') + f1(Math.abs(dl)) + ' last move' : 'no change yet'}</div></div></div>
+    <div style="position:relative;height:18px;margin:16px 0 4px;background:var(--line);border-radius:4px;overflow:hidden">${segs}</div>
+    <div style="position:relative;height:30px">
+      <div title="Floor to ceiling (10th to 90th percentile)" style="position:absolute;top:4px;height:6px;left:${pc(m.floor)};width:${pc(m.ceil - m.floor)};background:var(--bbg);border:1px solid var(--blue);border-radius:3px;${tr}"></div>
+      <div style="position:absolute;top:0;height:14px;left:${pc(m.mean)};width:2px;background:var(--blue);${tr}"></div>
+      ${espn != null ? `<div title="ESPN" style="position:absolute;top:0;height:14px;left:${pc(espn)};width:0;border-left:2px dashed var(--mut);${tr}"></div>` : ''}
+      <div class="sm" style="position:absolute;top:14px;left:${pc(m.floor)};transform:translateX(-50%);${tr}">floor ${f1(m.floor)}</div>
+      <div class="sm" style="position:absolute;top:14px;left:${pc(m.ceil)};transform:translateX(-50%);${tr}">ceiling ${f1(m.ceil)}</div>
+      ${espn != null ? `<div class="sm mut" style="position:absolute;top:14px;left:${pc(espn)};transform:translateX(${espn < m.mean ? '-100%' : '0'});padding:0 4px;${tr}">ESPN ${f1(espn)}</div>` : ''}
+    </div>
+  </div>`;
+}
+
+// Kalshi's own fantasy-points line (KXNFLFFPTS) as a cross-check. Different scoring (Sleeper full PPR), so not blended in.
+function mktFfCheck(p, m, d) {
+  const it = ((S.propsById || {})[p.id] || []).find(i => i.ser === 'KXNFLFFPTS');
+  if (!it) return '';
+  const rows = it.ladder.filter(r => r.strike != null && r.bid != null && r.bid >= 0.05 && r.ask > 0).map(r => {
+    const mid = (r.bid + r.ask) / 2, { lo, step, bins } = d.hist;
+    let above = 0; bins.forEach((c, i) => { const x0 = lo + i * step; above += x0 >= r.strike ? c : x0 + step > r.strike ? c * (x0 + step - r.strike) / step : 0; });
+    return `<span>Over <b>${f1(r.strike)}</b>: Kalshi <b>${pctS(mid)}</b> <span class="dim">(${Math.round(r.bid * 100)}–${Math.round(r.ask * 100)}¢)</span> · our model <b class="bl">${pctS(above / d.sims)}</b></span>`;
+  });
+  if (!rows.length) return `<div class="card sm mut">Kalshi lists a fantasy-points line for ${esc(p.n)}, but nobody is bidding on it right now, so it's not a usable cross-check.</div>`;
+  return `<div class="card sm"><div class="h"><span>Cross-check: Kalshi fantasy-points line</span><span class="sm" style="text-transform:none;letter-spacing:0">settles on Sleeper full-PPR, not your league's scoring</span></div><div style="display:flex;gap:18px;flex-wrap:wrap">${rows.join('')}</div></div>`;
 }
 
 function renderMkt() {
@@ -98,11 +147,15 @@ function renderMkt() {
           <span class="dim" style="margin-left:auto">${m.asOf ? `Kalshi prices ${Math.max(0, Math.round((S.t - m.asOf) / 1000))}s old · ` : ''}refreshes every ${p.g.state === 'LIVE' ? '15' : '60'}s</span></div>
       </div>
 
+      ${mktEquation(p, m, d, espn)}
+      ${mktFfCheck(p, m, d)}
       <div class="two" style="display:grid;grid-template-columns:1fr 1fr;gap:14px">
         <div class="card"><div class="h"><span>Points distribution</span><span class="sm" style="text-transform:none;letter-spacing:0">${d.sims.toLocaleString()} simulated games · faded = outside floor–ceiling</span></div>${mktHist({ ...d, floor: m.floor, ceil: m.ceil }, m.mean, espn)}</div>
         <div class="card"><div class="h"><span>Over time</span><span class="sm" style="text-transform:none;letter-spacing:0">since the app opened</span></div>${mktLineChart(mktH[p.id])}</div>
       </div>
 
+      <div style="text-align:center"><button id="mMath" data-mmath="1">${mktMath ? 'Hide the full math ▴' : 'Show the full math (stat table and every price ladder) ▾'}</button></div>
+      ${mktMath ? `
       <div class="card"><div class="h"><span>Where the points come from</span><span class="sm" style="text-transform:none;letter-spacing:0">expected stat × your league's points per unit</span></div>
         <table style="width:100%;border-collapse:collapse"><thead><tr class="mut sm"><th style="text-align:left;font-weight:500">Stat</th><th style="text-align:right;font-weight:500">Now</th><th style="text-align:right;font-weight:500">Expected</th><th style="text-align:right;font-weight:500">10–90% range</th><th style="text-align:right;font-weight:500">Pts / unit</th><th style="text-align:right;font-weight:500">Expected pts</th></tr></thead><tbody>
         ${d.stats.map(s => `<tr style="border-top:1px solid var(--line)"><td style="padding:6px 0"><b>${esc(s.label)}</b> <span class="dim sm">Kalshi</span></td><td style="text-align:right">${s.cur || '–'}</td><td style="text-align:right">${s.exp}</td><td style="text-align:right" class="mut">${s.lo}–${s.hi}</td><td style="text-align:right" class="mut">× ${s.unit}</td><td style="text-align:right"><b>${f1(s.pts)}</b></td></tr>`).join('')}
@@ -113,9 +166,10 @@ function renderMkt() {
       </div>
 
       <div><div class="side-h" style="margin:0 2px 8px">Kalshi ladders → fitted model</div>
-        <div class="sm mut" style="margin:0 2px 10px"><b>Kalshi</b> is the market's chance for each line (bid/ask midpoint; last trade only when nobody is quoting both sides). <b>Cleaned</b> fixes lines that contradict each other (a higher line can't be likelier than a lower one) and marks lines already reached as 100%. <b>Model</b> is how often the fitted distribution clears the line in the simulation; close to Cleaned means a good fit.</div>
+        <div class="sm mut" style="margin:0 2px 10px"><b>Market</b> is Kalshi's chance for each line (plus Polymarket's anytime-TD price when its quote is tight; same-line prices are averaged) (bid/ask midpoint; last trade only when nobody is quoting both sides). <b>Cleaned</b> fixes lines that contradict each other (a higher line can't be likelier than a lower one) and marks lines already reached as 100%. <b>Model</b> is how often the fitted distribution clears the line in the simulation; close to Cleaned means a good fit.</div>
         <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px">${d.stats.map(mktLadder).join('')}</div>
       </div>
+` : ''}
     </div>
   </div>`);
 }
