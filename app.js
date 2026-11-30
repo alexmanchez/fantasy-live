@@ -134,6 +134,8 @@ function renderMarket() {
     <div class="mut sm" style="display:flex;gap:14px;margin:2px 0 10px"><span>━ Kalshi</span><span>┅ Polymarket</span>${g.state === 'in' && g.sit.dd ? `<span style="margin-left:auto">${esc(g.sit.dd)}</span>` : ''}</div>
     <table><thead><tr><th>Team</th><th class="r">Chance</th><th class="r">Change</th><th class="r">Kalshi</th><th class="r"></th><th class="r">Polymarket</th><th class="r">Volume</th></tr></thead><tbody>
     ${[['away', g.away, CA], ['home', g.home, CH]].map(([sd, t, col]) => { const x = k[sd]; const pp = pm[sd]; return `<tr><td><img class="tav" src="${esc(t.logo)}" alt=""><b>${esc(t.name)}</b> <span class="mut sm">${esc(t.rec)}</span></td><td class="r ct"><span class="pct" style="color:${col}">${x && x.last != null ? pc(x.last) + '%' : '–'}</span></td><td class="r">${x ? arrow(kd(x)) : '–'}</td><td class="r"><span class="yes">Yes ${x && x.ask != null ? pc(x.ask) + '¢' : '–'}</span></td><td class="r"><span class="no">No ${x && x.noAsk != null ? pc(x.noAsk) + '¢' : '–'}</span></td><td class="r"><b>${pp != null ? pc(pp) + '%' : '–'}</b>${pm.ch1h != null && sd === 'away' ? ` <span class="sm">${arrow(Math.round(pm.ch1h * 100))}</span>` : pm.ch1h != null ? ` <span class="sm">${arrow(-Math.round(pm.ch1h * 100))}</span>` : ''}</td><td class="r mut">${money(x && x.vol)}</td></tr>`; }).join('')}
+    ${k.lines && k.lines.margin != null ? `<tr><td><b>Spread: ${esc(k.lines.margin >= 0 ? g.home.name : g.away.name)} ${sgn(-Math.abs(k.lines.margin))}</b> <span class="mut sm">Kalshi</span></td><td></td><td></td><td></td><td></td><td class="r mut sm">${k.lines.away != null ? `implied ${esc(g.away.ab)} ${f1(k.lines.away)} · ${esc(g.home.ab)} ${f1(k.lines.home)}` : ''}</td><td></td></tr>` : ''}
+    ${k.lines && k.lines.total != null ? `<tr><td><b>Total points: O/U ${half(k.lines.total)}</b> <span class="mut sm">Kalshi</span></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>` : ''}
     ${pm.spread ? `<tr><td><b>${esc(pm.spread.q)}</b> <span class="mut sm">Polymarket</span></td><td class="r ct"><span class="pct">${pc(pm.spread.px[0])}%</span></td><td></td><td></td><td></td><td class="r mut sm">${esc(pm.spread.outs[0] || '')} ${pc(pm.spread.px[0])}% · ${esc(pm.spread.outs[1] || '')} ${pc(pm.spread.px[1])}%</td><td></td></tr>` : ''}
     ${pm.total ? `<tr><td><b>${esc(pm.total.q)}</b> <span class="mut sm">Polymarket</span></td><td class="r ct"><span class="pct">${pc(pm.total.px[0])}%</span></td><td></td><td></td><td></td><td class="r mut sm">${esc(pm.total.outs[0] || '')} ${pc(pm.total.px[0])}% · ${esc(pm.total.outs[1] || '')} ${pc(pm.total.px[1])}%</td><td></td></tr>` : ''}
     </tbody></table>`);
@@ -344,6 +346,16 @@ function field(g) {
   return s + '</svg>';
 }
 
+const half = v => (Math.round(v * 2) / 2).toFixed(1);
+const sgn = v => { const h = Math.round(v * 2) / 2; return h === 0 ? 'PK' : (h > 0 ? '+' : '−') + Math.abs(h).toFixed(1); };
+// Kalshi spread/total ladders (main.js linesCached): margin = home minus away, median of the ladder
+function klineRows(L, live) {
+  if (!L) return '';
+  const cell = t => `<span class="px"><b>${t}</b></span>`;
+  const tip = live ? 'Kalshi-implied final' : 'Kalshi line';
+  return (L.margin != null ? `<span class="src" title="${tip} spread">SPREAD</span>${cell(sgn(L.margin))}${cell(sgn(-L.margin))}` : '')
+    + (L.away != null ? `<span class="src" title="${tip} points (total ${half(L.total)})">${live ? 'FINAL' : 'POINTS'}</span>${cell(f1(L.away))}${cell(f1(L.home))}` : L.total != null ? `<span class="src">TOTAL</span><span class="px" style="grid-column:span 2;justify-content:center"><b>${half(L.total)}</b></span>` : '');
+}
 function kpx(side) {
   if (!side || side.last == null) return '<span class="mut">–</span>';
   const c = Math.round(side.last * 100), dl = side.prev != null ? Math.round((side.last - side.prev) * 100) : 0;
@@ -380,6 +392,7 @@ function gameCard(g0) {
       <span class="src">KALSHI</span><span class="px">${kpx(k && k.away)}</span><span class="px">${kpx(k && k.home)}</span>
       <span class="src">POLY</span><span class="px">${pm && pm.away != null ? `<b>${pc(pm.away)}%</b>` : '<span class="mut">–</span>'}</span><span class="px">${pm && pm.home != null ? `<b>${pc(pm.home)}%</b>` : '<span class="mut">–</span>'}</span>
       ${ew != null ? `<span class="src">ESPN</span><span class="px"><b>${pc(1 - ew)}%</b></span><span class="px"><b>${pc(ew)}%</b></span>` : ''}
+      ${klineRows(k && k.lines, live)}
     </div>
     ${live && g.sit.last ? `<div class="lp" title="${esc(g.sit.last)}">${K ? '<span class="ksrc">KALSHI LIVE</span> ' : ''}Last play: ${esc(g.sit.last)}</div>` : ''}
     ${chips ? `<div class="chips">${chips}</div>` : ''}

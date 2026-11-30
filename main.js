@@ -120,6 +120,66 @@ function kalshiFor(g, events) {
   return { ticker: ev.event_ticker, suffix: String(ev.event_ticker).replace(/^KXNFLGAME-/, ''), away: side(g.away.ab), home: side(g.home.ab) };
 }
 
+// ---------- Kalshi spread / total ladders -> market line + implied final score ----------
+// Each strike is a yes/no market ("CLE wins by over 7.5", "Over 41.5 points"); the 50% crossing of the ladder is the market's median.
+const lineCache = {}, lineQueued = {};
+let lineQ = Promise.resolve();
+const kmid = m => {
+  const b = num(m.yes_bid_dollars), a = num(m.yes_ask_dollars), l = num(m.last_price_dollars);
+  if (b > 0 && a > 0 && a < 1 && a - b <= 0.1) return (b + a) / 2;
+  if (l > 0) return l;
+  return b > 0 && a > 0 ? (b + a) / 2 : null;
+};
+// pts: [[x, P(value > x)]] -> x where P crosses 50% (null if the ladder never brackets it)
+function ladderMedian(pts) {
+  pts = pts.filter(p => p[0] != null && p[1] != null).sort((a, b) => a[0] - b[0]);
+  let lo = 1;
+  for (const p of pts) { lo = Math.min(lo, p[1]); p[1] = lo; }
+  for (let i = 1; i < pts.length; i++) {
+    const [x0, p0] = pts[i - 1], [x1, p1] = pts[i];
+    if (p0 >= 0.5 && p1 < 0.5) return x0 + (x1 - x0) * (p0 - 0.5) / (p0 - p1);
+  }
+  return null;
+}
+function linesFromEvents(spreadMs, totalMs, awayK, homeK) {
+  const sp = [];
+  for (const m of spreadMs || []) {
+    const team = (String(m.ticker).split('-').pop().match(/^[A-Z]+/) || [''])[0], x = num(m.floor_strike), p = kmid(m);
+    if (x == null || p == null) continue;
+    if (team === homeK) sp.push([x, p]);            // P(home margin > x)
+    else if (team === awayK) sp.push([-x, 1 - p]);  // P(home margin > -x) ~ 1 - P(away wins by more than x)
+  }
+  const margin = ladderMedian(sp);
+  const total = ladderMedian((totalMs || []).map(m => [num(m.floor_strike), kmid(m)]));
+  const v = { margin, total, away: null, home: null };
+  if (margin != null && total != null) { v.home = Math.max(0, (total + margin) / 2); v.away = Math.max(0, (total - margin) / 2); }
+  return margin == null && total == null ? null : v;
+}
+async function linesForGame(suffix, awayK, homeK) {
+  const ev = async ser => {
+    const d = await getJSON(`https://api.elections.kalshi.com/trade-api/v2/events/${ser}-${suffix}?with_nested_markets=true`, {}, 10000);
+    return (d.event && d.event.markets && d.event.markets.length) ? d.event.markets : (d.markets || []);
+  };
+  const s = await ev('KXNFLSPREAD').catch(e => { if (e.status === 429) throw e; return []; });
+  await new Promise(r => setTimeout(r, 150));
+  const t = await ev('KXNFLTOTAL').catch(e => { if (e.status === 429) throw e; return []; });
+  return linesFromEvents(s, t, awayK, homeK);
+}
+let lineBackoff = 0;
+function linesCached(g) {
+  const k = g.kalshi; if (!k || !k.suffix || g.state === 'post') return null;
+  const c = lineCache[k.suffix], ttl = g.state === 'in' ? 30000 : 300000;
+  if ((!c || Date.now() - c.t > ttl) && !lineQueued[k.suffix] && Date.now() > lineBackoff) {
+    lineQueued[k.suffix] = 1;
+    lineQ = lineQ.then(() => linesForGame(k.suffix, kc(g.away.ab), kc(g.home.ab)))
+      .then(v => { lineCache[k.suffix] = { t: Date.now(), v }; })
+      .catch(e => { if (e && e.status === 429) lineBackoff = Date.now() + 60000; lineCache[k.suffix] = { t: Date.now(), v: c ? c.v : null }; })
+      .then(() => new Promise(r => setTimeout(r, 200)))
+      .finally(() => { delete lineQueued[k.suffix]; });
+  }
+  return c ? c.v : null;
+}
+
 // ---------- Polymarket ----------
 async function pmFor(g) {
   const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(g.date));
@@ -677,6 +737,7 @@ async function buildSnapshot() {
   // Polymarket for games that matter (or live games if not logged in)
   const pmGames = nfl.filter(g => (relevant.size ? relevant.has(g.id) : g.state === 'in')).slice(0, 12);
   for (const g of pmGames) g.pm = pmCached(g);
+  for (const g of pmGames) if (g.kalshi) g.kalshi = { ...g.kalshi, lines: linesCached(g) };
   snap.games = nfl.map(g => ({ ...g, mine: relevant.has(g.id) }));
 
   // player props for your starters (and theirs)
