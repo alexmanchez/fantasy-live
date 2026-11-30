@@ -51,7 +51,9 @@ function rung(m, kind, ser) {
   if (p == null && m.hit) { p = 1; src = 'hit'; }
   if (p == null) {
     const { bid, ask, last } = m;
-    if (bid != null && ask != null && ask > 0 && ask - bid <= 0.2) { p = (bid + ask) / 2; src = 'mid'; }
+    // Two-sided quote -> midpoint, even when wide: the last trade can be badly stale in-game
+    // (e.g. last 67c against a 26-40c quote). Last trade only when there is no two-sided quote.
+    if (bid != null && ask != null && ask > 0 && bid > 0) { p = (bid + ask) / 2; src = ask - bid > 0.1 ? 'mid (wide)' : 'mid'; }
     else if (last != null && last > 0) { p = last; src = 'last'; }
     else if (ask != null && ask > 0) { p = ask / 2; src = 'ask/2'; } // only an ask posted: it's an upper bound
   }

@@ -56,7 +56,7 @@ function mktLadder(s) {
   const bar = (v, col) => `<span style="display:inline-block;width:60px;height:6px;border-radius:3px;background:var(--line);vertical-align:middle;margin-left:6px;overflow:hidden"><i style="display:block;height:100%;width:${Math.round((v || 0) * 100)}%;background:${col}"></i></span>`;
   return `<div class="card" style="padding:12px 14px"><div class="h"><span>${esc(s.label)}</span><span class="sm" style="text-transform:none;letter-spacing:0">${s.cur ? `now <b style="color:var(--tx)">${s.cur}</b> · ` : ''}expected <b style="color:var(--tx)">${s.exp}</b></span></div>
     <table style="width:100%;border-collapse:collapse" class="sm"><thead><tr class="mut"><th style="text-align:left;font-weight:500">Line</th><th style="text-align:right;font-weight:500">Kalshi</th><th style="text-align:right;font-weight:500">Cleaned</th><th style="text-align:right;font-weight:500">Model</th></tr></thead><tbody>
-    ${s.rungs.map(r => `<tr style="border-top:1px solid var(--line)"><td style="padding:4px 0"><b>${esc(r.line)}</b></td><td style="text-align:right" title="${esc(r.src === 'mid' ? 'midpoint of bid and ask' : r.src === 'last' ? 'last trade (spread too wide or empty)' : r.src)}">${pctS(r.raw)} <span class="dim">${esc(r.src)}</span></td><td style="text-align:right">${pctS(r.fair)}</td><td style="text-align:right">${pctS(r.model)}${bar(r.model, 'var(--blue)')}</td></tr>`).join('')}
+    ${s.rungs.map(r => `<tr style="border-top:1px solid var(--line)"><td style="padding:4px 0"><b>${esc(r.line)}</b></td><td style="text-align:right" title="${esc(r.src === 'mid' ? 'midpoint of bid and ask' : r.src === 'mid (wide)' ? 'midpoint of a wide bid/ask spread: less reliable' : r.src === 'last' ? 'last trade (no two-sided quote)' : r.src)}">${pctS(r.raw)} <span class="dim">${esc(r.src)}</span></td><td style="text-align:right">${pctS(r.fair)}</td><td style="text-align:right">${pctS(r.model)}${bar(r.model, 'var(--blue)')}</td></tr>`).join('')}
     </tbody></table></div>`;
 }
 
@@ -91,11 +91,11 @@ function renderMkt() {
           <div><div class="mut sm">Market proj</div><div class="pts bl" style="font-size:44px">${f1(m.mean)}</div></div>
           <div><div class="mut sm">${p.g.state === 'LIVE' ? 'ESPN live proj' : 'ESPN proj'}</div><div class="pts" style="font-size:30px">${f1(espn)}</div><div class="sm ${m.mean - espn >= 0 ? 'g' : 'p'}">${sgn(m.mean - espn)} vs ESPN</div></div>
           <div class="sm" style="display:grid;grid-template-columns:auto auto;gap:2px 12px"><span class="mut">Floor (10%)</span><b>${f1(m.floor)}</b><span class="mut">25%</span><b>${f1(d.p.p25)}</b><span class="mut">Median</span><b>${f1(d.p.p50)}</b><span class="mut">75%</span><b>${f1(d.p.p75)}</b><span class="mut">Ceiling (90%)</span><b>${f1(m.ceil)}</b></div>
-          ${p.act ? `<div><div class="mut sm">Scored so far</div><div class="pts" style="font-size:30px">${f1(p.act)}</div></div>` : ''}
+          ${p.g.state === 'LIVE' ? `<div><div class="mut sm">Live: scored + market rest of game</div><div class="pts" style="font-size:30px">${f1(p.act)} <span class="mut" style="font-size:20px">+</span> <span class="bl">${f1(Math.max(0, m.mean - p.act))}</span></div><div class="sm dim">${Math.round((1 - (d.rest.frac ?? 1)) * 100)}% of game played</div></div>` : p.act ? `<div><div class="mut sm">Scored so far</div><div class="pts" style="font-size:30px">${f1(p.act)}</div></div>` : ''}
         </div>
         <div class="sm mut" style="margin-top:12px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
           <span class="chip">1 · Kalshi prices</span>→<span class="chip">2 · Clean into fair odds</span>→<span class="chip">3 · Fit a distribution per stat</span>→<span class="chip">4 · Simulate ${d.sims.toLocaleString()} games</span>→<span class="chip">5 · Score with your league</span>
-          <span class="dim" style="margin-left:auto">updates live with every price or stat change</span></div>
+          <span class="dim" style="margin-left:auto">${m.asOf ? `Kalshi prices ${Math.max(0, Math.round((S.t - m.asOf) / 1000))}s old · ` : ''}refreshes every ${p.g.state === 'LIVE' ? '15' : '60'}s</span></div>
       </div>
 
       <div class="two" style="display:grid;grid-template-columns:1fr 1fr;gap:14px">
@@ -113,7 +113,7 @@ function renderMkt() {
       </div>
 
       <div><div class="side-h" style="margin:0 2px 8px">Kalshi ladders → fitted model</div>
-        <div class="sm mut" style="margin:0 2px 10px"><b>Kalshi</b> is the market's chance for each line (bid/ask midpoint, or last trade if the spread is wide). <b>Cleaned</b> fixes lines that contradict each other (a higher line can't be likelier than a lower one) and marks lines already reached as 100%. <b>Model</b> is how often the fitted distribution clears the line in the simulation; close to Cleaned means a good fit.</div>
+        <div class="sm mut" style="margin:0 2px 10px"><b>Kalshi</b> is the market's chance for each line (bid/ask midpoint; last trade only when nobody is quoting both sides). <b>Cleaned</b> fixes lines that contradict each other (a higher line can't be likelier than a lower one) and marks lines already reached as 100%. <b>Model</b> is how often the fitted distribution clears the line in the simulation; close to Cleaned means a good fit.</div>
         <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px">${d.stats.map(mktLadder).join('')}</div>
       </div>
     </div>

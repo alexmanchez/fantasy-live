@@ -155,9 +155,9 @@ async function pmFor(g) {
 const PROP_SERIES = [['KXNFLTD', 'TD'], ['KXNFLRECYDS', 'Rec yds'], ['KXNFLRSHYDS', 'Rush yds'], ['KXNFLPASSYDS', 'Pass yds'], ['KXNFLREC', 'Catches'], ['KXNFLPASSTDS', 'Pass TD']];
 const propCache = {};
 const norm = s => String(s || '').toLowerCase().replace(/d\/st/g, 'dst').replace(/\b(jr|sr|ii|iii|iv|v)\b/g, '').replace(/[^a-z]/g, '');
-async function propsForGame(suffix) {
+async function propsForGame(suffix, ttl = 60000) {
   const c = propCache[suffix];
-  if (c && Date.now() - c.t < 60000) return c.v;
+  if (c && Date.now() - c.t < ttl) return c.v;
   const out = [];
   for (const [ser, label] of PROP_SERIES) {
     try {
@@ -205,11 +205,13 @@ function pmCached(g) {
 }
 let propQ = Promise.resolve();
 const propQueued = {};
-function propsCached(suffix) {
-  const c = propCache[suffix];
-  if ((!c || Date.now() - c.t > 60000) && !propQueued[suffix]) {
+// Props for games in progress refresh every 15 s so live market projections track in-game prices;
+// everything else every 60 s (6 Kalshi calls per game, queued serially to stay clear of 429s).
+function propsCached(suffix, live) {
+  const c = propCache[suffix], ttl = live ? 15000 : 60000;
+  if ((!c || Date.now() - c.t > ttl) && !propQueued[suffix]) {
     propQueued[suffix] = 1;
-    propQ = propQ.then(() => propsForGame(suffix)).catch(() => {}).finally(() => { delete propQueued[suffix]; });
+    propQ = propQ.then(() => propsForGame(suffix, ttl)).catch(() => {}).finally(() => { delete propQueued[suffix]; });
   }
   return c ? c.v : null;
 }
@@ -694,16 +696,21 @@ async function buildSnapshot() {
     const boxes = boxGames.map(g => { const c = boxCache[g.id]; const ttl = g.state === 'post' ? 600000 : 8000; if ((!c || Date.now() - c.t > ttl) && !boxBusy[g.id]) { boxBusy[g.id] = 1; boxFor(g).catch(() => {}).finally(() => { delete boxBusy[g.id]; }); } return c ? c.v : {}; });
     const box = Object.assign({}, ...boxes);
     for (const p of roster) if (box[p.id]) p.box = box[p.id];
-    const suffixes = [...new Set([...starterGames, ...allGames].filter(g => g.kalshi).map(g => g.kalshi.suffix))];
+    // live games first so their refresh isn't stuck behind pre-game ones in the queue
+    const propGames = [...new Set([...starterGames, ...allGames])].filter(g => g.kalshi).sort((a, b) => (b.state === 'in') - (a.state === 'in'));
     const mk = {};
-    for (const s of suffixes) { const v = propsCached(s); if (v) mk[s] = v; }
+    for (const g of propGames) { const v = propsCached(g.kalshi.suffix, g.state === 'in'); if (v) mk[g.kalshi.suffix] = v; }
     snap.propsById = {};
     for (const p of roster) { const g = byAb[p.g.ab]; if (g && g.kalshi && mk[g.kalshi.suffix]) { const it = pickProps(mk[g.kalshi.suffix], p); if (it.length) snap.propsById[p.id] = it; } }
     // market-implied projections (Kalshi ladders -> distribution -> league scoring); see mktproj.js
     for (const p of roster) {
       const it = snap.propsById[p.id];
       if (!it || p.pos === 'K' || p.pos === 'D/ST' || p.out || !['PRE', 'LIVE'].includes(p.g.state)) continue;
-      try { p.mkt = MP.projectCached(it, { w: scoreW, act: p.act, proj: p.proj, frac: p.g.frac, a: sxById[p.id] && sxById[p.id].a, pr: sxById[p.id] && sxById[p.id].pr }); } catch (e) { LOG('mkt err', e && e.stack); }
+      try {
+        const r = MP.projectCached(it, { w: scoreW, act: p.act, proj: p.proj, frac: p.g.frac, a: sxById[p.id] && sxById[p.id].a, pr: sxById[p.id] && sxById[p.id].pr });
+        const g = byAb[p.g.ab], pc = g && g.kalshi && propCache[g.kalshi.suffix];
+        if (r) p.mkt = { ...r, asOf: pc ? pc.t : null };
+      } catch (e) { LOG('mkt err', e && e.stack); }
     }
     for (const s of [snap.me, snap.op]) { s.mktN = s.S.filter(p => p.mkt).length; s.mkt = s.S.reduce((a, p) => a + (p.mkt ? p.mkt.mean : p.live), 0); }
     const build = side => side.S.map(p => {

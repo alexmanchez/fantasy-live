@@ -71,3 +71,9 @@ test('breakdown: per-stat expectations add up to the projection', () => {
   // the fitted model should reproduce the market's ladder closely
   for (const s of r.det.stats) for (const g of s.rungs) assert.ok(Math.abs(g.model - g.fair) < 0.05, `${s.label} ${g.line} ${g.model} vs ${g.fair}`);
 });
+
+test('wide quote uses the midpoint, not a stale last trade', () => {
+  const r = MP._t.rung({ line: '15+', bid: 0.26, ask: 0.40, last: 0.67, status: 'active' }, 'cont', 'KXNFLRECYDS');
+  assert.strictEqual(r.src, 'mid (wide)');
+  assert.ok(Math.abs(r.p - 0.33) < 1e-9);
+});
