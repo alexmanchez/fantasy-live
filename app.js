@@ -7,7 +7,7 @@ function setH(el, html) {
   if (typeof morphdom !== 'function') { el.innerHTML = html; return; }
   const top = el;
   morphdom(el, '<div>' + html + '</div>', { childrenOnly: true,
-    onBeforeElUpdated: (from, to) => { if (from !== top && from.id && KEEP.has(from.id) && from.childNodes.length && !to.childNodes.length) return false; if (from.isEqualNode && from.isEqualNode(to)) return false; return true; },
+    onBeforeElUpdated: (from, to) => { if (from.tagName === 'CANVAS' && from.id && from.id === to.id) return false; if (from !== top && from.id && KEEP.has(from.id) && from.childNodes.length && !to.childNodes.length) return false; if (from.isEqualNode && from.isEqualNode(to)) return false; return true; },
     onBeforeNodeDiscarded: n => !(n.classList && n.classList.contains('celeb')) });
 }
 /* Fantasy Live renderer */
@@ -803,8 +803,9 @@ async function celebrate(x) {
   const tip = document.createElement('div'); tip.className = 'ptip'; tip.style.display = 'none'; document.body.appendChild(tip);
   document.addEventListener('mousemove', e => {
     const t = e.target.closest && e.target.closest('.pl[data-tip]');
-    if (!t) { tip.style.display = 'none'; return; }
-    tip.textContent = t.getAttribute('data-tip'); tip.style.display = '';
+    const txt = t ? t.getAttribute('data-tip') : window.GC && e.target.classList && e.target.classList.contains('gcfx') ? GC.tip(e) : null;
+    if (!txt) { tip.style.display = 'none'; return; }
+    tip.textContent = txt; tip.style.display = '';
     const x = Math.min(window.innerWidth - tip.offsetWidth - 10, e.clientX + 14), y = e.clientY + 16;
     tip.style.left = x + 'px'; tip.style.top = y + 'px';
   });
@@ -813,6 +814,19 @@ async function celebrate(x) {
 
 /* ---------- GameCast (big field + drive panel) ---------- */
 let gcDrive = {}; const driveFetch = {};
+// Big field: a canvas that gamecast.js animates on its own frame loop. We only hand it the latest state here.
+function gcField(id, G, viewing) {
+  if (!window.GC) return field(G);
+  const t = x => ({ ab: x.ab, name: x.name, color: x.color, alt: x.alt, logo: x.logo });
+  const sp = G.state === 'in' ? spot(G) : null, D = G.drive;
+  GC.set(id, { away: t(G.away), home: t(G.home), state: G.state, viewing: !!viewing, red: !!(G.sit && G.sit.red),
+    sp: sp ? { pos: sp.pos, dir: sp.dir || 0, gain: sp.gain } : null,
+    label: G.state === 'in' ? G.detail : G.state === 'post' ? G.detail : 'Kickoff ' + new Date(G.date).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }),
+    drive: D && D.plays && D.plays.length ? { id: D.id, away: !!D.away, start: D.start, live: !!D.live, plays: D.plays } : null });
+  const o = GC.opt;
+  return `<canvas class="gcfx" id="gcfx-${esc(id)}" data-gid="${esc(id)}"></canvas>
+    <div class="gcopt"><span class="gckey" title="Each bar on the field is one play of this drive. Hover a bar for the play."><span><i></i>Run</span><span><i class="pa"></i>Pass</span><span><i class="pe"></i>Penalty</span><span><i class="ki"></i>Kick</span><span><i class="lo"></i>Loss</span><span><i class="sc"></i>Score</span></span><span class="segs"><button class="seg ${o.skin !== 'retro' ? 'on' : ''}" data-gcskin="cast">Sky Cam</button><button class="seg ${o.skin === 'retro' ? 'on' : ''}" data-gcskin="retro">Arcade</button></span><button class="seg ${o.players ? 'on' : ''}" data-gcpl="1" title="Players are a stylized formation, not real tracking">Players</button></div>`;
+}
 function gamecast(g) {
   const G0 = mg(g), K = kl(g);
   const selId = gcDrive[g.id];
@@ -837,12 +851,12 @@ function gamecast(g) {
   const dfilter = gcFilter[g.id] || 'all';
   const dl = drives.filter(d => dfilter === 'all' || (dfilter === 'score' && d.isScore) || (dfilter === 'q' + d.q));
   const qs = [...new Set(drives.map(d => d.q).filter(Boolean))].sort();
-  return `<div class="bigfield gcast">
+  return `<div class="bigfield gcast${window.GC && GC.opt.skin === 'retro' ? ' arc' : ''}">
     <div class="bfh">${sc(G0.away)}<div class="bfs"><span class="bfn">${G0.state === 'pre' ? '' : G0.away.score}</span>${sp && sp.possAway && !viewing ? '<span class="poss">●</span>' : ''}<div class="bfc">${G0.state === 'in' ? `<span class="g">${esc(G0.detail)}</span>` : G0.state === 'post' ? 'Final' : esc(new Date(G0.date).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }))}<div class="mut sm">${esc(G0.tv || '')}</div></div>${sp && sp.possHome && !viewing ? '<span class="poss">●</span>' : ''}<span class="bfn">${G0.state === 'pre' ? '' : G0.home.score}</span></div>${sc(G0.home).replace('class="bft"', 'class="bft r"')}</div>
     <div class="gcgrid">
       <div>
         ${viewing ? `<div class="viewing">Viewing drive: <b>${esc(viewing.ab)}</b> · ${esc(viewing.desc)} · ${esc(viewing.result || 'in progress')} <button class="seg" data-gcd="">Back to live</button></div>` : ''}
-        ${field(G)}
+        ${gcField(g.id, G, viewing)}
         <div class="gcstats">
           <div><span>Down</span><b>${esc(viewing ? '–' : dd || '–')}</b></div>
           <div><span>Ball on</span><b>${esc(ballOn)}</b></div>
@@ -863,7 +877,9 @@ function gamecast(g) {
 const gcFilter = {};
 document.addEventListener('click', e => {
   const d = e.target.closest('[data-gcd]'); if (d) { gcDrive[selGame] = d.dataset.gcd || null; renderMarket(); return; }
-  const f = e.target.closest('[data-gcf]'); if (f) { gcFilter[selGame] = f.dataset.gcf; renderMarket(); }
+  const f = e.target.closest('[data-gcf]'); if (f) { gcFilter[selGame] = f.dataset.gcf; renderMarket(); return; }
+  const k = e.target.closest('[data-gcskin]'); if (k && window.GC) { GC.setOpt('skin', k.dataset.gcskin); renderMarket(); return; }
+  const pb = e.target.closest('[data-gcpl]'); if (pb && window.GC) { GC.setOpt('players', !GC.opt.players); renderMarket(); }
 });
 
 
