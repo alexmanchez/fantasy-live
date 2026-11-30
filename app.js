@@ -27,7 +27,6 @@ const TILE = `<svg width="30" height="30" viewBox="0 0 24 24"><ellipse cx="12" c
 document.addEventListener('error', e => { if (e.target && e.target.tagName === 'IMG') e.target.style.visibility = 'hidden'; }, true);
 let lastKey = '';
 window.fl.onData(d => { const k = JSON.stringify({ ...d, t: 0 }); S = d; if (k === lastKey) return; lastKey = k; recordLive(d); try { recordMkt(d); } catch {} render(); try { checkCelebrations(); } catch {} });
-$('bRefresh').onclick = () => { $('upd').textContent = 'refreshing…'; window.fl.refresh(); };
 $('bLogin').onclick = () => window.fl.login();
 $('bFs').onclick = () => window.fl.fullscreen();
 const themeLbl = () => { $('thFlip').setAttribute('aria-checked', document.documentElement.dataset.theme === 'light' ? 'true' : 'false'); };
@@ -54,7 +53,8 @@ document.addEventListener('click', e => {
   const g = e.target.closest('[data-gid]'); if (g && !e.target.closest('#market')) { selGame = g.dataset.gid; setView('match'); renderMarket(); setTimeout(() => $('market').scrollIntoView({ behavior: 'smooth', block: 'start' }), 30); }
 }, true);
 window.addEventListener('resize', () => S && renderMarket());
-setInterval(() => { if (S) $('upd').textContent = 'updated ' + Math.round((Date.now() - S.t) / 1000) + 's ago'; }, 1000);
+// No "updated Xs ago" timer: the app just stays live. Only say something if snapshots stop arriving (F5 still forces a refresh).
+setInterval(() => { const stale = S && Date.now() - S.t > 15000, el = $('upd'); el.textContent = stale ? 'Reconnecting…' : ''; el.title = stale ? 'No fresh data for ' + Math.round((Date.now() - S.t) / 1000) + ' seconds. The app keeps retrying; press F5 to force a refresh.' : ''; }, 1000);
 
 function render() {
   const d = S;
@@ -133,7 +133,7 @@ function renderMarket() {
   const g = gs.find(x => x.id === selGame);
   loadHist(g.id);
   const k = g.kalshi || {}, pm = g.pm || {};
-  const tabs = gs.map(x => `<button class="seg ${x.id === selGame ? 'on' : ''}" data-g="${x.id}">${esc(x.away.ab)} @ ${esc(x.home.ab)} <span class="dim">${esc(x.state === 'in' ? x.detail.replace(/ - /, ' ') : x.state === 'post' ? 'F' : new Date(x.date).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))}</span></button>`).join('');
+  const tabs = gs.map(x => `<button class="seg ${x.id === selGame ? 'on' : ''}" data-g="${x.id}">${x.away.logo ? `<img class="nlg" src="${esc(x.away.logo)}" alt="">` : ''}${esc(x.away.ab)} @ ${x.home.logo ? `<img class="nlg" src="${esc(x.home.logo)}" alt="">` : ''}${esc(x.home.ab)} <span class="dim">${esc(x.state === 'in' ? x.detail.replace(/ - /, ' ') : x.state === 'post' ? 'F' : new Date(x.date).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))}</span></button>`).join('');
   const pill = g.state === 'in' ? `<span class="pill"><i></i>LIVE</span>` : g.state === 'post' ? `<span class="pill off"><i></i>FINAL</span>` : `<span class="pill off"><i></i>${esc(clk(g))}</span>`;
   const kd = sd => sd && sd.last != null && sd.prev != null ? Math.round((sd.last - sd.prev) * 100) : 0;
   const CA = C('chart-a'), CH = C('chart-b');
@@ -266,15 +266,18 @@ function renderLineupsOld() {
   setH($('lineOp'), lineup(S.op.name, S.op));
 }
 
+// fantasy team avatar (ESPN logo, or initials when a team has none)
+const teamLogo = t => t && t.logo ? `<img class="tlg" src="${esc(t.logo)}" alt="">` : `<span class="tlg ini">${esc(((t && t.name) || '?').split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase())}</span>`;
 function renderLeague() {
   const d = S;
   if (!d.league) { setH($('league'), ''); setH($('standings'), ''); return; }
   setH($('league'), `<div class="h"><span>League scoreboard</span><span class="sm" style="text-transform:none;letter-spacing:0">score · live proj · click a matchup for lineups</span></div><table>${d.league.map(m => {
     const mine = m.h.id === d.myId || m.a.id === d.myId;
-    const r = (t, o) => `<div style="display:flex;justify-content:space-between;gap:8px"><span class="${t.live > o.live ? '' : 'mut'}">${esc(t.name)}</span><span><b>${f1(t.act)}</b> <span class="mut">proj ${f1(t.live)}</span></span></div>`;
+    const r = (t, o) => `<div style="display:flex;justify-content:space-between;gap:8px"><span class="tnm ${t.live > o.live ? '' : 'mut'}">${teamLogo(t)}${esc(t.name)}</span><span><b>${f1(t.act)}</b> <span class="mut">proj ${f1(t.live)}</span></span></div>`;
     return `<tr class="${mine ? 'me-row' : ''} clk2" data-mu="${m.h.id}"><td>${r(m.h, m.a)}${r(m.a, m.h)}</td></tr>`;
   }).join('')}</table>`);
-  setH($('standings'), `<div class="h"><span>Standings if this week plays out</span><span class="sm" style="text-transform:none;letter-spacing:0">top ${d.playoff} make it</span></div><table>${d.standings.map((r, i) => `<tr class="${r.id === d.myId ? 'me-row' : ''} ${i === d.playoff - 1 ? 'cut' : ''}"><td>${i + 1}. ${esc(r.name)}</td><td class="r">${r.w}-${r.l} <span class="mut">→ ${Math.round(r.xw)}-${r.w + r.l + 1 - Math.round(r.xw)} proj</span></td></tr>`).join('')}</table>`);
+  const byId = {}; for (const m of d.league) { byId[m.h.id] = m.h; byId[m.a.id] = m.a; }
+  setH($('standings'), `<div class="h"><span>Standings if this week plays out</span><span class="sm" style="text-transform:none;letter-spacing:0">top ${d.playoff} make it</span></div><table>${d.standings.map((r, i) => `<tr class="${r.id === d.myId ? 'me-row' : ''} ${i === d.playoff - 1 ? 'cut' : ''}"><td><span class="tnm"><span class="rk">${i + 1}.</span>${teamLogo(byId[r.id] || r)}${esc(r.name)}</span></td><td class="r">${r.w}-${r.l} <span class="mut">→ ${Math.round(r.xw)}-${r.w + r.l + 1 - Math.round(r.xw)} proj</span></td></tr>`).join('')}</table>`);
 }
 
 function spot(g) {
