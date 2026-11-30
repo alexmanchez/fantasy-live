@@ -85,3 +85,117 @@ test('Polymarket anytime-TD rung is averaged with Kalshi at the same line', () =
   assert.deepStrictEqual(g.map(x => x.venue), ['Kalshi', 'Polymarket']);
   assert.ok(Math.abs(g[0].fair - 0.45) < 1e-9, `fair ${g[0].fair}`);
 });
+
+// ---------- market-correctness package ----------
+const tdHit = { line: '1+', status: 'active', hit: true, last: 1 };
+
+test('AN-01: a single TD rung that has hit (ESPN lagging) no longer explodes to 16 TDs / 100 points', () => {
+  const opt = { w: W, act: 0, proj: 12, frac: 0.5, a: { st: {}, ap: {} }, pr: { st: {}, ap: { 43: 3 } } };
+  assert.strictEqual(MP.project([{ ser: 'KXNFLTD', ladder: [tdHit] }], opt), null);
+  assert.strictEqual(MP.project([{ ser: 'KXNFLTD', ladder: [tdHit, { line: '2+', status: 'active', last: 0.15 }] }], opt), null);   // one rung left: cannot set a mean
+});
+
+test('a hit TD rung beside a priced ladder: TD stays with ESPN, the lagging touchdown still scores', () => {
+  const r = MP.project([...wr.slice(0, 2), { ser: 'KXNFLTD', ladder: [tdHit] }], { w: W, act: 0, proj: 0, frac: 1, a: { st: {}, ap: {} } });
+  const td = r.coverage.find(c => c.key === 'td');
+  assert.strictEqual(td.src, 'espn'); assert.ok(/hit/.test(td.reason));
+  assert.strictEqual(r.det.rest.lag, 6);
+  const base = MP.project(wr.slice(0, 2), { w: W, act: 0, proj: 0, frac: 1 });
+  assert.ok(Math.abs(r.mean - base.mean - 6) < 0.15, `${r.mean} vs ${base.mean}`);
+});
+
+test('fewer than two informative rungs: no mean from the ladder, the stat is marked ESPN', () => {
+  assert.strictEqual(MP.project([{ ser: 'KXNFLRECYDS', ladder: L([['60+', 0.5]]) }], { w: W }), null);
+  const r = MP.project([wr[0], { ser: 'KXNFLTD', ladder: L([['1+', 0.4]]) }], { w: W, frac: 1 });
+  assert.deepStrictEqual(r.cov, ['Rec yds']);
+  assert.deepStrictEqual(r.coverage.map(c => [c.key, c.src, c.n]), [['recYds', 'market', 4], ['td', 'espn', 1]]);
+  // rungs priced 99.5% say nothing about the shape either
+  assert.strictEqual(MP.project([{ ser: 'KXNFLRECYDS', ladder: L([['20+', 0.995], ['60+', 0.5]]) }], { w: W }), null);
+});
+
+test('rungs without a price are dropped: bare ask, empty book, nothing', () => {
+  const R = m => MP._t.rung({ line: '60+', status: 'active', ...m }, 'cont', 'KXNFLRECYDS');
+  assert.strictEqual(R({ bid: 0, ask: 0.08 }), null);
+  assert.strictEqual(R({ bid: 0, ask: 1 }), null);
+  assert.strictEqual(R({ bid: 0.01, ask: 0.99 }), null);
+  assert.strictEqual(R({}), null);
+  assert.deepStrictEqual(R({ bid: 0, ask: 0.11, last: 0.21 }), { t: 60, p: 0.11, src: 'last' });   // last above the ask is clamped
+});
+
+test('wide quotes count for less than a tight quote at the same strike', () => {
+  const rs = MP._t.ladderFor([{ line: '1+', bid: 0.6, ask: 0.62, status: 'active', venue: 'Kalshi' }, { line: '1+', bid: 0.1, ask: 0.5, status: 'active', venue: 'Polymarket' }], 'count', 'KXNFLTD', 0);
+  const equal = (0.61 + 0.3) / 2;
+  assert.ok(rs[0].p > equal + 0.05, `${rs[0].p} should sit nearer the tight 0.61 than the plain average ${equal}`);
+});
+
+test('a hit rung raises the stat to at least its strike whatever ESPN says', () => {
+  const lad = [{ line: '60+', status: 'active', hit: true, last: 1 }, ...L([['80+', 0.5], ['100+', 0.2], ['120+', 0.08]])];
+  const r = MP.project([{ ser: 'KXNFLRECYDS', ladder: lad }], { w: W, act: 0, proj: 0, frac: 0.5, a: { st: { 42: 0 }, ap: { 42: 0 } } });
+  const s = r.det.stats[0];
+  assert.strictEqual(s.cur, 60); assert.ok(s.lo >= 60, `lo ${s.lo}`); assert.ok(r.floor >= 6 - 1e-9, `floor ${r.floor}`);
+});
+
+test('every per-stat expectation stays inside the physical bounds, whatever the ladder says', () => {
+  let s = 99; const rnd = () => (s = (s * 1664525 + 1013904223) >>> 0) / 4294967296;
+  const SER = { passYds: 'KXNFLPASSYDS', passTd: 'KXNFLPASSTDS', rushYds: 'KXNFLRSHYDS', recYds: 'KXNFLRECYDS', rec: 'KXNFLREC', td: 'KXNFLTD' };
+  for (let i = 0; i < 150; i++) {
+    const items = Object.values(SER).map(ser => {
+      const yds = ser.includes('YDS'), n = 2 + Math.floor(rnd() * 5), step = yds ? 10 + Math.floor(rnd() * 90) : 1 + Math.floor(rnd() * 2);
+      const ps = Array.from({ length: n }, () => 0.02 + rnd() * 0.97).sort((a, b) => b - a);
+      return { ser, ladder: ps.map((p, j) => ({ line: (j + 1) * step + '+', last: p, status: 'active' })) };
+    });
+    const r = MP.project(items, { w: W, frac: 1 });
+    if (!r) continue;
+    for (const st of r.det.stats) {
+      const B = MP.BOUNDS[st.key];
+      assert.ok(st.exp <= B.max, `${st.key} exp ${st.exp} > max ${B.max}`);
+      assert.ok(st.exp - st.cur <= B.maxMean * 1.05 + 0.5, `${st.key} exp ${st.exp} cur ${st.cur} > maxMean ${B.maxMean}`);
+    }
+  }
+});
+
+test('an implausible fit (a ladder expecting far too many TDs) falls back to ESPN instead of exploding', () => {
+  const lad = L([['1+', 0.98], ['2+', 0.96], ['3+', 0.94], ['4+', 0.9], ['5+', 0.85]]);
+  const r = MP.project([wr[0], { ser: 'KXNFLTD', ladder: lad }], { w: W, frac: 1 });
+  const td = r.coverage.find(c => c.key === 'td');
+  assert.strictEqual(td.src, 'espn'); assert.ok(/implausible/.test(td.reason));
+  assert.ok(r.mean < 30, `mean ${r.mean}`);
+});
+
+test('result reports coverage, quality and honest percentile names', () => {
+  const r = MP.project(wr, { w: W, frac: 1 });
+  assert.strictEqual(r.p10, r.floor); assert.strictEqual(r.p90, r.ceil);
+  assert.deepStrictEqual(r.coverage.map(c => c.src), ['market', 'market', 'market']);
+  assert.strictEqual(r.quality, 'good');
+  const thin = MP.project([{ ser: 'KXNFLRECYDS', ladder: L([['40+', 0.7], ['60+', 0.5]]) }], { w: W, frac: 1 });
+  assert.strictEqual(thin.quality, 'thin');
+  assert.strictEqual(thin.det.stats[0].src, 'market'); assert.strictEqual(thin.det.stats[0].n, 2);
+});
+
+test('mostly wide quotes make the projection thin', () => {
+  const wide = [['40+', 0.1, 0.6], ['60+', 0.05, 0.5], ['80+', 0.02, 0.4], ['100+', 0.01, 0.3]].map(([line, bid, ask]) => ({ line, bid, ask, status: 'active' }));
+  assert.strictEqual(MP.project([{ ser: 'KXNFLRECYDS', ladder: wide }], { w: W, frac: 1 }).quality, 'thin');
+});
+
+test('Kalshi fantasy-points items (Sleeper scoring) never reach the engine', () => {
+  assert.strictEqual(MP.project([{ ser: 'KXNFLFFPTS', scoring: 'sleeper-ppr', ladder: L([['Over 10.9', 0.6], ['Over 15.9', 0.3]]) }], { w: W, frac: 1 }), null);
+});
+
+test('scoring: a present scoringItems list is the truth; a missing item scores 0', () => {
+  const w = MP.weightsFrom({ scoringSettings: { scoringItems: [{ statId: 42, points: 0.1 }, { statId: 43, points: 6 }] } });
+  assert.strictEqual(w[53], 0); assert.strictEqual(w[42], 0.1); assert.strictEqual(w[3], 0);
+  assert.deepStrictEqual(MP.weightsFrom(null), MP.weightsFrom({ scoringSettings: { scoringItems: [] } }));
+  assert.strictEqual(MP.weightsFrom(null)[53], 1);   // no settings at all: ESPN PPR defaults
+});
+
+test('scoring: per-slot pointsOverrides are applied to the right players', () => {
+  const w = MP.weightsFrom({ scoringSettings: { scoringItems: [{ statId: 53, points: 1, pointsOverrides: { 6: 1.5 } }, { statId: 42, points: 0.1 }, { statId: 43, points: 6 }] } });
+  assert.strictEqual(MP.weightsFor(w, 6, 'TE')[53], 1.5);
+  assert.strictEqual(MP.weightsFor(w, 4, 'WR')[53], 1);
+  assert.strictEqual(MP.weightsFor(w, 20, 'TE')[53], 1.5);   // bench: the player's own position slot
+  assert.strictEqual(MP.weightsFor(w, 23, 'TE')[53], 1);     // FLEX has no override of its own
+  const lad = [{ ser: 'KXNFLREC', ladder: L([['3+', 0.85], ['5+', 0.55], ['7+', 0.25]]) }];
+  const te = MP.project(lad, { w, slot: 6, pos: 'TE', frac: 1 }), wrp = MP.project(lad, { w, slot: 4, pos: 'WR', frac: 1 });
+  assert.ok(Math.abs(te.mean - wrp.mean * 1.5) < 0.2, `${te.mean} vs ${wrp.mean}`);
+  assert.ok(JSON.stringify(w).includes('"_o"'));   // part of the memo key, so a rules change recomputes
+});

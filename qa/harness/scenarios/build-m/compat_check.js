@@ -1,0 +1,31 @@
+// node qa/harness/scenarios/build-m/compat_check.js
+// Backward compatibility: every field the current renderer reads from the market parts of the snapshot is still there.
+const assert = require('assert');
+const M = require('../../../../mktprice.js'), MP = require('../../../../mktproj.js');
+const has = (name, obj, keys) => { const miss = keys.filter(k => !(k in obj)); console.log(name.padEnd(34), miss.length ? 'MISSING ' + miss.join(',') : 'ok (' + keys.length + ' existing fields kept, +' + (Object.keys(obj).length - keys.length) + ' new)'); assert.deepStrictEqual(miss, []); };
+const ev = { event_ticker: 'KXNFLGAME-26NOV30CARTB', markets: [{ ticker: 'KXNFLGAME-26NOV30CARTB-CAR', last_price_dollars: '0.37', previous_price_dollars: '0.3', yes_bid_dollars: '0.36', yes_ask_dollars: '0.37', no_ask_dollars: '0.64', volume_fp: '10', volume_24h_fp: '5', open_interest_fp: '3' }, { ticker: 'KXNFLGAME-26NOV30CARTB-TB' }] };
+const k = M.kalshiFor({ away: { ab: 'CAR' }, home: { ab: 'TB' }, date: '2026-12-01T01:15:00Z' }, [ev]);
+has('kalshi event', k, ['ticker', 'suffix', 'away', 'home']);
+has('kalshi side', k.away, ['ticker', 'last', 'prev', 'bid', 'ask', 'noAsk', 'vol', 'vol24', 'oi']);
+const lines = M.linesFromEvents([{ ticker: 'KXNFLSPREAD-X-TB3', floor_strike: 2.5, last_price_dollars: '0.6' }, { ticker: 'KXNFLSPREAD-X-TB5', floor_strike: 4.5, last_price_dollars: '0.4' }], [{ floor_strike: 40.5, last_price_dollars: '0.6' }, { floor_strike: 44.5, last_price_dollars: '0.4' }], 'CAR', 'TB', 1);
+has('lines', lines, ['margin', 'total', 'away', 'home']);
+const g = { state: 'pre', away: { ab: 'CAR', name: 'Panthers', loc: 'Carolina' }, home: { ab: 'TB', name: 'Buccaneers', loc: 'Tampa Bay' } };
+const mk = (t, q, o, px, b, a, v, x = {}) => ({ sportsMarketType: t, question: q, outcomes: JSON.stringify(o), outcomePrices: JSON.stringify(px), bestBid: b, bestAsk: a, volumeNum: v, ...x });
+const pm = M.pmGame({ slug: 's', markets: [mk('moneyline', 'm', ['Panthers', 'Buccaneers'], [0.4, 0.6], 0.39, 0.41, 9, { clobTokenIds: '["a","b"]', oneHourPriceChange: 0.01 }), mk('spreads', 'Spread: Panthers (-1.5)', ['Panthers', 'Buccaneers'], [0.45, 0.55], 0.44, 0.46, 3, { line: -1.5 }), mk('totals', 'O/U 41.5', ['Over', 'Under'], [0.5, 0.5], 0.49, 0.51, 3, { line: 41.5 })] }, g, null);
+has('polymarket game', pm, ['away', 'home', 'slug', 'closed', 'tokAway', 'tokHome', 'vol', 'ch1h', 'spread', 'total']);
+has('polymarket spread row', pm.spread, ['q', 'px', 'outs']);
+has('polymarket total row', pm.total, ['q', 'px', 'outs']);
+const row = { ser: 'KXNFLTD', label: 'TD', name: 'A B', key: 'ab', seg: 'CARAB1', line: '1+', strike: 0.5, last: 0.3, prev: 0.2, ask: 0.31, bid: 0.29, status: 'active', result: '', ticker: 'KXNFLTD-X-CARAB1-1' };
+const it = M.pickProps([row], { full: 'A B', pos: 'WR', g: { ab: 'CAR', state: 'PRE' } })[0];
+has('prop item', it, ['ser', 'label', 'main', 'hit', 'ladder']);
+has('prop main', it.main, ['line', 'last', 'prev', 'ask', 'ticker']);
+has('prop rung', it.ladder[0], ['line', 'strike', 'last', 'prev', 'ask', 'bid', 'status', 'hit', 'miss', 'ticker']);
+has('polymarket TD rung', M.pmTdRung({ bid: 0.3, ask: 0.34 }), ['line', 'strike', 'bid', 'ask', 'last', 'status', 'venue']);
+const W = { 3: 0.04, 4: 4, 24: 0.1, 25: 6, 42: 0.1, 43: 6, 53: 1 };
+const r = MP.project([{ ser: 'KXNFLRECYDS', ladder: [['40+', 0.7], ['60+', 0.5], ['80+', 0.3]].map(([line, last]) => ({ line, last, status: 'active' })) }], { w: W, frac: 1 });
+has('player.mkt (mktproj result)', r, ['mean', 'floor', 'ceil', 'cov', 'det']);
+has('player.mkt.det', r.det, ['stats', 'corr', 'sims', 'rest', 'hist', 'p']);
+has('player.mkt.det.stats[0]', r.det.stats[0], ['key', 'label', 'kind', 'unit', 'cur', 'exp', 'lo', 'hi', 'pts', 'rungs']);
+has('player.mkt.det.stats[0].rungs[0]', r.det.stats[0].rungs[0], ['line', 'venue', 't', 'raw', 'src', 'fair', 'model']);
+has('player.mkt.det.rest', r.det.rest, ['act', 'proj', 'frac', 'pts', 'noDetail']);
+console.log('OK');

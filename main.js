@@ -3,6 +3,7 @@
 const { app, BrowserWindow, ipcMain, session, Notification, shell, Menu } = require('electron');
 const path = require('path');
 const MP = require('./mktproj');
+const MPR = require('./mktprice');
 const net = require('./net');
 const fs = require('fs'), fsp = fs.promises;
 
@@ -159,104 +160,60 @@ async function loadKalshi() {
   catch { d = await getJSON('https://external-api.kalshi.com/trade-api/v2' + q, {}, 12000, 1); }
   return d.events || [];
 }
-function kalshiFor(g, events) {
-  const pair = kc(g.away.ab) + kc(g.home.ab);
-  const ev = events.filter(e => String(e.event_ticker).replace(/^KXNFLGAME-\d\d[A-Z]{3}\d\d/, '') === pair)
-    .sort((a, b) => String(a.event_ticker).localeCompare(String(b.event_ticker)))[0];
-  if (!ev) return null;
-  const side = ab => {
-    const m = (ev.markets || []).find(x => String(x.ticker).split('-').pop() === kc(ab));
-    if (!m) return null;
-    const last = num(m.last_price_dollars), prev = num(m.previous_price_dollars);
-    return { ticker: m.ticker, last, prev, bid: num(m.yes_bid_dollars), ask: num(m.yes_ask_dollars), noAsk: num(m.no_ask_dollars), vol: num(m.volume_fp != null ? m.volume_fp : m.volume), vol24: num(m.volume_24h_fp), oi: num(m.open_interest_fp) };
-  };
-  return { ticker: ev.event_ticker, suffix: String(ev.event_ticker).replace(/^KXNFLGAME-/, ''), away: side(g.away.ab), home: side(g.home.ab) };
-}
+// Pure market logic (pricing rule, event matching, props, Polymarket parsing) lives in mktprice.js; see its MARKET CONTRACT.
+const { kalshiFor, norm, PROP_SERIES, pickProps } = MPR;
 
 // ---------- Kalshi spread / total ladders -> market line + implied final score ----------
 // Each strike is a yes/no market ("CLE wins by over 7.5", "Over 41.5 points"); the 50% crossing of the ladder is the market's median.
 const lineCache = {}, lineQueued = {};
 let lineQ = Promise.resolve();
-const kmid = m => {
-  const b = num(m.yes_bid_dollars), a = num(m.yes_ask_dollars), l = num(m.last_price_dollars);
-  if (b > 0 && a > 0 && a < 1 && a - b <= 0.1) return (b + a) / 2;
-  if (l > 0) return l;
-  return b > 0 && a > 0 ? (b + a) / 2 : null;
-};
-// pts: [[x, P(value > x)]] -> x where P crosses 50% (null if the ladder never brackets it)
-function ladderMedian(pts) {
-  pts = pts.filter(p => p[0] != null && p[1] != null).sort((a, b) => a[0] - b[0]);
-  let lo = 1;
-  for (const p of pts) { lo = Math.min(lo, p[1]); p[1] = lo; }
-  for (let i = 1; i < pts.length; i++) {
-    const [x0, p0] = pts[i - 1], [x1, p1] = pts[i];
-    if (p0 >= 0.5 && p1 < 0.5) return x0 + (x1 - x0) * (p0 - 0.5) / (p0 - p1);
-  }
-  return null;
-}
-function linesFromEvents(spreadMs, totalMs, awayK, homeK) {
-  const sp = [];
-  for (const m of spreadMs || []) {
-    const team = (String(m.ticker).split('-').pop().match(/^[A-Z]+/) || [''])[0], x = num(m.floor_strike), p = kmid(m);
-    if (x == null || p == null) continue;
-    if (team === homeK) sp.push([x, p]);            // P(home margin > x)
-    else if (team === awayK) sp.push([-x, 1 - p]);  // P(home margin > -x) ~ 1 - P(away wins by more than x)
-  }
-  const margin = ladderMedian(sp);
-  const total = ladderMedian((totalMs || []).map(m => [num(m.floor_strike), kmid(m)]));
-  const v = { margin, total, away: null, home: null };
-  if (margin != null && total != null) { v.home = Math.max(0, (total + margin) / 2); v.away = Math.max(0, (total - margin) / 2); }
-  return margin == null && total == null ? null : v;
-}
 async function linesForGame(suffix, awayK, homeK) {
   const ev = async ser => {
     const d = await getJSON(`https://api.elections.kalshi.com/trade-api/v2/events/${ser}-${suffix}?with_nested_markets=true`, {}, 10000);
     return (d.event && d.event.markets && d.event.markets.length) ? d.event.markets : (d.markets || []);
   };
-  const s = await ev('KXNFLSPREAD').catch(e => { if (e.status === 429) throw e; return []; });
+  let failed = 0, last = null;
+  const soft = e => { if (e.status === 429) throw e; failed++; last = e; return []; };
+  const s = await ev('KXNFLSPREAD').catch(soft);
   await new Promise(r => setTimeout(r, 150));
-  const t = await ev('KXNFLTOTAL').catch(e => { if (e.status === 429) throw e; return []; });
-  return linesFromEvents(s, t, awayK, homeK);
+  const t = await ev('KXNFLTOTAL').catch(soft);
+  if (failed === 2) throw last;   // both reads failed: keep the last good ladders (with their real age) instead of wiping them
+  return MPR.linesFromEvents(s, t, awayK, homeK, Date.now());
 }
 let lineBackoff = 0;
+// lineCache entry: { t: when the ladders were read (kept when a refresh fails, so asOf never lies), tried: last attempt, v }
 function linesCached(g) {
   const k = g.kalshi; if (!k || !k.suffix || g.state === 'post') return null;
   const c = lineCache[k.suffix], ttl = g.state === 'in' ? 30000 : 300000;
-  if ((!c || Date.now() - c.t > ttl) && !lineQueued[k.suffix] && Date.now() > lineBackoff) {
+  if ((!c || Date.now() - c.tried > ttl) && !lineQueued[k.suffix] && Date.now() > lineBackoff) {
     lineQueued[k.suffix] = 1;
-    lineQ = lineQ.then(() => linesForGame(k.suffix, kc(g.away.ab), kc(g.home.ab)))
-      .then(v => { lineCache[k.suffix] = { t: Date.now(), v }; })
-      .catch(e => { if (e && e.status === 429) lineBackoff = Date.now() + 60000; lineCache[k.suffix] = { t: Date.now(), v: c ? c.v : null }; })
+    lineQ = lineQ.then(() => linesForGame(k.suffix, MPR.kc(g.away.ab), MPR.kc(g.home.ab)))
+      .then(v => { lineCache[k.suffix] = { t: Date.now(), tried: Date.now(), v }; })
+      .catch(e => { if (e && e.status === 429) lineBackoff = Date.now() + 60000; lineCache[k.suffix] = { t: c ? c.t : 0, tried: Date.now(), v: c ? c.v : null }; })
       .then(() => new Promise(r => setTimeout(r, 200)))
       .finally(() => { delete lineQueued[k.suffix]; });
   }
-  return c ? c.v : null;
+  return c ? MPR.applyScore(c.v, g) : null;
 }
 
 // ---------- Polymarket ----------
 async function pmFor(g) {
-  const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(g.date));
   const key = g.id;
   const c = pmCache[key];
   if (c && Date.now() - c.t < 45000) return c.v;
-  const variants = [...new Set([[g.away.ab, g.home.ab], [kc(g.away.ab), kc(g.home.ab)]].map(p => p.join('|')))].map(s => s.split('|'));
+  // The slug date is the Eastern game day, or the UTC day for late kickoffs; the Kalshi team code (JAC, WAS) is tried first.
+  const et = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(g.date)), utc = new Date(g.date).toISOString().slice(0, 10);
+  const days = [...new Set([et, utc])];
+  const pairs = [...new Set([[MPR.kc(g.away.ab), MPR.kc(g.home.ab)], [g.away.ab, g.home.ab]].map(p => p.join('|')))].map(s => s.split('|'));
+  const kl = g.kalshi && lineCache[g.kalshi.suffix] && lineCache[g.kalshi.suffix].v;
   let v = null;
-  for (const [a, h] of variants) {
+  search: for (const [a, h] of pairs) for (const day of days) {
     try {
       const d = await getJSON(`https://gamma-api.polymarket.com/events?slug=nfl-${a.toLowerCase()}-${h.toLowerCase()}-${day}`, {}, 8000);
       const ev = Array.isArray(d) ? d[0] : null;
       if (!ev) continue;
-      const m = (ev.markets || []).find(x => x.sportsMarketType === 'moneyline') || (ev.markets || [])[0];
-      if (!m) continue;
-      const outs = JSON.parse(m.outcomes || '[]'), px = JSON.parse(m.outcomePrices || '[]').map(Number);
-      let ai = outs.findIndex(o => o === g.away.name), hi = outs.findIndex(o => o === g.home.name);
-      if (ai < 0 || hi < 0) { ai = 0; hi = 1; }
-      let toks = []; try { toks = JSON.parse(m.clobTokenIds || '[]'); } catch {}
-      const sp = (ev.markets || []).filter(x => x.sportsMarketType === 'spreads' && !x.closed).map(x => ({ q: x.question, px: JSON.parse(x.outcomePrices || '[]').map(Number), outs: JSON.parse(x.outcomes || '[]') })).sort((a, b) => Math.abs(a.px[0] - 0.5) - Math.abs(b.px[0] - 0.5))[0];
-      const tot = (ev.markets || []).filter(x => x.sportsMarketType === 'totals' && !x.closed).map(x => ({ q: x.question, px: JSON.parse(x.outcomePrices || '[]').map(Number), outs: JSON.parse(x.outcomes || '[]') })).sort((a, b) => Math.abs(a.px[0] - 0.5) - Math.abs(b.px[0] - 0.5))[0];
-      const flip = ai === 1;
-      v = { away: px[ai], home: px[hi], slug: ev.slug, closed: !!m.closed, tokAway: toks[ai], tokHome: toks[hi], vol: Number(m.volumeNum || m.volume || 0), ch1h: m.oneHourPriceChange != null ? Number(m.oneHourPriceChange) * (flip ? -1 : 1) : null, spread: sp || null, total: tot || null };
-      break;
+      v = MPR.pmGame(ev, g, kl);   // null when the outcomes cannot be matched to the two teams: better no line than swapped sides
+      break search;
     } catch {}
   }
   pmCache[key] = { t: Date.now(), v };
@@ -264,9 +221,7 @@ async function pmFor(g) {
 }
 
 // ---------- Kalshi player props ----------
-const PROP_SERIES = [['KXNFLTD', 'TD'], ['KXNFLRECYDS', 'Rec yds'], ['KXNFLRSHYDS', 'Rush yds'], ['KXNFLPASSYDS', 'Pass yds'], ['KXNFLREC', 'Catches'], ['KXNFLPASSTDS', 'Pass TD'], ['KXNFLFFPTS', 'Fantasy pts']];  // FFPTS: one 'Over x' line per player incl. K & D/ST, Sleeper full-PPR scoring
 const propCache = {};
-const norm = s => String(s || '').toLowerCase().replace(/d\/st/g, 'dst').replace(/\b(jr|sr|ii|iii|iv|v)\b/g, '').replace(/[^a-z]/g, '');
 async function propsForGame(suffix, ttl = 60000) {
   const c = propCache[suffix];
   if (c && Date.now() - c.t < ttl) return c.v;
@@ -275,37 +230,12 @@ async function propsForGame(suffix, ttl = 60000) {
     try {
       const d = await getJSON(`https://api.elections.kalshi.com/trade-api/v2/events/${ser}-${suffix}?with_nested_markets=true`, {}, 10000);
       const ms = (d.event && d.event.markets && d.event.markets.length) ? d.event.markets : (d.markets || []);
-      for (const m of ms) {
-        const sub = String(m.yes_sub_title || '');
-        const i = sub.lastIndexOf(':');
-        if (i < 0) continue;
-        const name = sub.slice(0, i).trim(), line = sub.slice(i + 1).trim();
-        const bid = num(m.yes_bid_dollars), ask = num(m.yes_ask_dollars);
-        let last = num(m.last_price_dollars), prev = num(m.previous_price_dollars);
-        if (!(last > 0) && bid != null && ask != null && ask > 0) last = (bid + ask) / 2;
-        if (!(prev > 0)) prev = null;
-        out.push({ ser, label, name, key: norm(name), seg: String(m.ticker).split('-').slice(-2, -1)[0] || '', line, strike: num(m.floor_strike), last, prev, ask: num(m.yes_ask_dollars), bid: num(m.yes_bid_dollars), status: m.status, result: m.result || '', ticker: m.ticker });
-      }
+      for (const m of ms) { const row = MPR.propRow(m, ser, label); if (row) out.push(row); }
     } catch (e) { if (e.status === 429) break; }
     await new Promise(r => setTimeout(r, 120));
   }
   propCache[suffix] = { t: Date.now(), v: out };
   return out;
-}
-function pickProps(markets, p) {
-  const key = norm(p.full), isDst = p.pos === 'D/ST';
-  const mine = markets.filter(m => isDst ? ((m.seg.startsWith(kc(p.g.ab)) && /DST/.test(m.seg)) || (key && m.key.endsWith(key))) : m.key === key);
-  const items = [];
-  for (const [ser, label] of PROP_SERIES) {
-    const ms = mine.filter(m => m.ser === ser).sort((a, b) => (a.strike || 0) - (b.strike || 0));
-    if (!ms.length) continue;
-    const hit = ms.filter(m => m.status === 'finalized' && m.result === 'yes' || (m.last != null && m.last >= 0.99));
-    const open = ms.filter(m => m.status === 'active' && !(m.last != null && m.last >= 0.99));
-    let main = open.slice().sort((a, b) => Math.abs((a.last ?? .5) - 0.5) - Math.abs((b.last ?? .5) - 0.5))[0];
-    const ladder = ms.map(m => ({ line: m.line, strike: m.strike, last: m.last, prev: m.prev, ask: m.ask, bid: m.bid, status: m.status, hit: (m.status === 'finalized' && m.result === 'yes') || (m.last != null && m.last >= 0.99), miss: m.status === 'finalized' && m.result === 'no', ticker: m.ticker }));
-    items.push({ ser, label, main: main ? { line: main.line, last: main.last, prev: main.prev, ask: main.ask, ticker: main.ticker } : null, hit: hit.length ? hit[hit.length - 1].line : null, ladder });
-  }
-  return items;
 }
 
 // ---------- Polymarket player props (anytime TD only) ----------
@@ -313,17 +243,8 @@ function pickProps(markets, p) {
 // anytime-TD markets with a real, tight two-sided quote (bid > 0, spread <= 10c).
 const pmPropCache = {}, pmPropBusy = {};
 async function pmPropsFor(slug) {
-  const out = {};
   const d = await getJSON(`https://gamma-api.polymarket.com/events?slug=${encodeURIComponent(slug + '-player-props')}`, {}, 8000);
-  const ev = Array.isArray(d) ? d[0] : null;
-  for (const m of (ev && ev.markets) || []) {
-    if (m.sportsMarketType !== 'anytime_touchdowns' || m.closed) continue;
-    const q = String(m.question || ''), i = q.indexOf(':');
-    if (i < 0) continue;
-    const bid = Number(m.bestBid), ask = Number(m.bestAsk);
-    if (!(bid > 0) || !(ask > bid) || ask - bid > 0.10) continue;
-    out[norm(q.slice(0, i))] = { bid, ask };
-  }
+  const out = MPR.pmTdFrom(Array.isArray(d) ? d[0] : null);
   pmPropCache[slug] = { t: Date.now(), v: out };
   return out;
 }
@@ -590,8 +511,9 @@ async function marketCandles(ticker) {
   for (const [span, per] of [[8 * 3600, 1], [3 * 86400, 60]]) {
     try {
       const d = await getJSON(`https://api.elections.kalshi.com/trade-api/v2/series/${series}/markets/${ticker}/candlesticks?start_ts=${now - span}&end_ts=${now}&period_interval=${per}`, {}, 12000);
-      v = (d.candlesticks || []).map(x => [x.end_period_ts * 1000, num(x.price && (x.price.close_dollars ?? x.price.previous_dollars)), num(x.yes_bid && x.yes_bid.close_dollars), num(x.yes_ask && x.yes_ask.close_dollars), num(x.volume_fp)]);
-      if (v.filter(x => x[1] != null).length > 3) break;
+      v = (d.candlesticks || []).map(MPR.candle).filter(Boolean);
+      if (v.length) v[0][7] = { kind: 'first', ts: v[0][0], p: v[0][1], window: span <= 8 * 3600 ? '8h' : '3d' };   // what a chart's change is measured against
+      if (v.length > 3) break;
     } catch {}
   }
   mhCache[ticker] = { t: Date.now(), v };
@@ -614,7 +536,7 @@ async function marketHistory(g) {
     if (!t) continue;
     try {
       const d = await getJSON(`https://api.elections.kalshi.com/trade-api/v2/series/KXNFLGAME/markets/${t}/candlesticks?start_ts=${start}&end_ts=${now}&period_interval=${period}`, {}, 12000);
-      v.kalshi[side] = (d.candlesticks || []).map(x => [x.end_period_ts * 1000, num(x.price && (x.price.close_dollars ?? x.price.previous_dollars))]).filter(x => x[1] != null);
+      v.kalshi[side] = (d.candlesticks || []).map(MPR.candle).filter(Boolean).map(x => [x[0], x[1]]);
     } catch {}
   }
   const pm = g.pm;
@@ -623,7 +545,7 @@ async function marketHistory(g) {
     if (!tok) continue;
     try {
       const d = await getJSON(`https://clob.polymarket.com/prices-history?market=${tok}&startTs=${start}&endTs=${now}&fidelity=${period}`, {}, 12000);
-      v.pm[side] = (d.history || []).map(x => [x.t * 1000, Number(x.p)]);
+      v.pm[side] = (d.history || []).map(x => [x.t * 1000, Number(x.p)]).filter(x => isFinite(x[0]) && isFinite(x[1]));
     } catch {}
   }
   histCache[key] = { t: Date.now(), v };
@@ -1007,26 +929,36 @@ async function buildSnapshot() {
     const pmp = {};
     for (const g of propGames.concat(allGames)) if (g.pm && g.pm.slug && !pmp[g.id]) pmp[g.id] = pmPropsCached(g.pm.slug, g.state === 'in') || {};
     snap.pmTdN = 0;
+    const pmUsed = new Set();
     for (const p of roster) {
       const g = byAb[p.g.ab], q = g && pmp[g.id] && pmp[g.id][norm(p.full)];
       if (!q || p.pos === 'K' || p.pos === 'D/ST') continue;
       const items = snap.propsById[p.id] || (snap.propsById[p.id] = []);
       let td = items.find(i => i.ser === 'KXNFLTD');
       if (!td) { td = { ser: 'KXNFLTD', label: 'TD', main: null, hit: null, ladder: [], pmOnly: true }; items.push(td); }
-      td.ladder = td.ladder.concat([{ line: '1+', strike: 0.5, bid: q.bid, ask: q.ask, last: null, status: 'active', venue: 'Polymarket' }]);
+      td.ladder = td.ladder.concat([MPR.pmTdRung(q)]);
       snap.pmTdN++;
+      pmUsed.add(p.id);
     }
     // market-implied projections (Kalshi ladders -> distribution -> league scoring); see mktproj.js
     for (const p of roster) {
       const it = snap.propsById[p.id];
       if (!it || p.pos === 'K' || p.pos === 'D/ST' || p.out || !['PRE', 'LIVE'].includes(p.g.state)) continue;
       try {
-        const r = MP.projectCached(it, { w: scoreW, act: p.act, proj: p.proj, frac: p.g.frac, a: sxById[p.id] && sxById[p.id].a, pr: sxById[p.id] && sxById[p.id].pr });
-        const g = byAb[p.g.ab], pc = g && g.kalshi && propCache[g.kalshi.suffix];
-        if (r) p.mkt = { ...r, asOf: pc ? pc.t : null };
+        const r = MP.projectCached(it, { w: scoreW, slot: p.slot, pos: p.pos, act: p.act, proj: p.proj, frac: p.g.frac, a: sxById[p.id] && sxById[p.id].a, pr: sxById[p.id] && sxById[p.id].pr });
+        const g = byAb[p.g.ab], pc = g && g.kalshi && propCache[g.kalshi.suffix], pmc = g && g.pm && g.pm.slug && pmPropCache[g.pm.slug];
+        // asOf: the oldest price time behind this projection (Polymarket's too when its TD rung is in the ladder)
+        const ts = [pc && pc.t, pmUsed.has(p.id) && pmc && pmc.t].filter(x => x);
+        if (r) p.mkt = { ...r, asOf: ts.length ? Math.min(...ts) : null };
       } catch (e) { LOG('mkt err', e && e.stack); }
     }
-    for (const s of [snap.me, snap.op]) { s.mktN = s.S.filter(p => p.mkt).length; s.mkt = s.S.reduce((a, p) => a + (p.mkt ? p.mkt.mean : p.live), 0); }
+    for (const s of [snap.me, snap.op]) {
+      const fit = s.S.filter(p => p.mkt);
+      s.mktN = fit.length; s.mkt = s.S.reduce((a, p) => a + (p.mkt ? p.mkt.mean : p.live), 0);
+      s.mktOf = s.S.filter(p => !p.out && ['PRE', 'LIVE'].includes(p.g.state)).length;   // starters still to play or playing: "market (N of mktOf)"
+      s.mktAsOf = fit.length ? Math.min(...fit.map(p => p.mkt.asOf || Infinity)) : null;
+      if (s.mktAsOf === Infinity) s.mktAsOf = null;
+    }
     const build = side => side.S.map(p => {
       const g = byAb[p.g.ab];
       if (!g || !g.kalshi || !mk[g.kalshi.suffix]) return null;
