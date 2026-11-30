@@ -1,0 +1,6 @@
+node_modules/
+dist/
+*.log
+last.json
+.env
+config.json

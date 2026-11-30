@@ -1,0 +1,8 @@
+﻿{
+  "name": "fantasy-live",
+  "version": "1.0.0",
+  "description": "Live fantasy football game-day viewer",
+  "main": "main.js",
+  "scripts": { "start": "electron ." },
+  "devDependencies": { "electron": "^33.2.0" }
+}
