@@ -1,12 +1,15 @@
 /* Market tab: how each market-implied projection is built, live.
-   Loaded after app.js and reads its globals (S, $, setH, esc, f1, allPlayers, view). Everything here lives
-   inside this IIFE so no name can collide with app.js top-level declarations (a clash makes the browser
-   refuse the whole script). The only export is window.mktView = { render, select }.
+   Reads the shared state (S, view) and helpers from the other renderer modules. Its names are module-scoped, so
+   they cannot collide with the other modules. The only thing it publishes is window.mktView = { render, select },
+   which setView and the click handler in src/renderer/main.js look for. initMktView() registers its listeners.
    Data comes from p.mkt.det, computed in main.js by mktproj.js on every tick. */
-(() => {
-'use strict';
+
+import { setH, $, esc, f1 } from './core.js';
+import { S, view } from './state.js';
+import { allPlayers } from './players.js';
+
 let selMkt = null, mktMath = false;
-document.addEventListener('click', e => { if (e.target.closest('[data-mmath]')) { mktMath = !mktMath; safeRender(); } });
+
 const mktH = {}; // pid -> [{t, mean, floor, ceil, espn}] recorded while the app is open
 
 function recordMkt(d) {
@@ -282,7 +285,10 @@ function safeRender() {
   try { renderMkt(); }
   catch (e) { console.error('market tab', e); setH(el, `<div class="card empty">The Market tab hit an error (${esc(e && e.message)}). Details are in renderer.log.</div>`); }
 }
-// Own data listener (preload allows several): record history, then redraw if the tab is open.
-window.fl.onData(d => { try { recordMkt(d); } catch (e) { console.error('market rec', e); } if (typeof view !== 'undefined' && view === 'market') safeRender(); });
-window.mktView = { render: safeRender, select: id => { selMkt = id; } };
-})();
+
+export function initMktView() {
+  document.addEventListener('click', e => { if (e.target.closest('[data-mmath]')) { mktMath = !mktMath; safeRender(); } });
+  // Own data listener (preload allows several): record history, then redraw if the tab is open.
+  window.fl.onData(d => { try { recordMkt(d); } catch (e) { console.error('market rec', e); } if (typeof view !== 'undefined' && view === 'market') safeRender(); });
+  window.mktView = { render: safeRender, select: id => { selMkt = id; } };
+}

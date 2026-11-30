@@ -1,4 +1,4 @@
-// Smoke tests: the real renderer (index.html + app.js + preload.js) runs in a hidden Electron window fed with the
+// Smoke tests: the real renderer (index.html + src/renderer + preload.js) runs in a hidden Electron window fed with the
 // sanitised fixtures in test/fixtures. Each case is one Electron launch running harness-main.js with a plan.
 // Run: node --test test/smoke/*.test.js
 'use strict';

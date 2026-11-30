@@ -1,0 +1,184 @@
+/* Sidebar game cards, the small SVG field, field position (spot), Kalshi live-data helpers and the Around the NFL list. */
+
+import { setH, $, esc, f1, pc, arrow, BALL, half, sgn, ORD } from './core.js';
+import { S } from './state.js';
+import { gcField } from './gamecast.js';
+import { DRAG, gameOrder } from './layout.js';
+import { GC } from './gcengine.js';
+
+export function spot(g) {
+  const K = g.klive;
+  if (K && K.pos != null && K.possHome != null) {
+    const dir = K.possHome ? -1 : 1;
+    const gain = K.goal ? (dir > 0 ? 100 : 0) : K.yfd ? Math.min(100, Math.max(0, K.pos + dir * K.yfd)) : null;
+    return { pos: K.pos, dir, gain, possHome: K.possHome, possAway: !K.possHome };
+  }
+  const s = g.sit || {};
+  const m = /([A-Z]{2,3})\s+(\d{1,2})/.exec(s.possText || '') || /at ([A-Z]{2,3}) (\d{1,2})/.exec(s.dd || '');
+  let pos = null;
+  if (m) { const n = Number(m[2]); pos = m[1] === g.away.ab ? n : m[1] === g.home.ab ? 100 - n : null; }
+  else if (/\b50\b/.test(s.possText || s.dd || '')) pos = 50;
+  if (pos == null) return null;
+  const possHome = String(s.poss) === String(g.home.id), possAway = String(s.poss) === String(g.away.id);
+  const dir = possHome ? -1 : possAway ? 1 : 0;
+  let gain = null;
+  if (dir && s.dist > 0) gain = /goal/i.test(s.dd || '') ? (dir > 0 ? 100 : 0) : Math.min(100, Math.max(0, pos + dir * s.dist));
+  return { pos, dir, gain, possHome, possAway };
+}
+
+export function field(g) {
+  const W = 360, H = 84, ez = 28, fw = W - 2 * ez, X = y => ez + fw * y / 100;
+  let s = `<svg class="field" viewBox="0 0 ${W} ${H}">`;
+  for (let i = 0; i < 10; i++) s += `<rect x="${X(i * 10)}" y="0" width="${fw / 10}" height="${H}" fill="${i % 2 ? '#1d5f35' : '#216a3b'}"/>`;
+  s += `<rect x="0" y="0" width="${ez}" height="${H}" fill="${esc(g.away.color)}"/><rect x="${W - ez}" y="0" width="${ez}" height="${H}" fill="${esc(g.home.color)}"/>`;
+  s += `<text transform="translate(${ez / 2 + 4},${H / 2}) rotate(-90)" text-anchor="middle" font-size="12" font-weight="800" fill="rgba(255,255,255,.85)" letter-spacing="2">${esc(g.away.ab)}</text>`;
+  s += `<text transform="translate(${W - ez / 2 - 4},${H / 2}) rotate(90)" text-anchor="middle" font-size="12" font-weight="800" fill="rgba(255,255,255,.85)" letter-spacing="2">${esc(g.home.ab)}</text>`;
+  for (let y = 0; y <= 100; y += 10) s += `<line x1="${X(y)}" x2="${X(y)}" y1="0" y2="${H}" stroke="rgba(255,255,255,${y === 50 ? .55 : .3})" stroke-width="${y % 50 === 0 ? 1.4 : .8}"/>`;
+  for (let y = 5; y < 100; y += 10) for (const yy of [8, H - 8]) s += `<line x1="${X(y)}" x2="${X(y)}" y1="${yy - 2}" y2="${yy + 2}" stroke="rgba(255,255,255,.25)"/>`;
+  for (let y = 10; y < 100; y += 10) s += `<text x="${X(y)}" y="${H - 14}" text-anchor="middle" font-size="8" fill="rgba(255,255,255,.35)" font-weight="700">${y > 50 ? 100 - y : y}</text>`;
+  if (g.state === 'in') {
+    const sp = spot(g);
+    if (sp) {
+      const rz = sp.dir && (sp.dir > 0 ? sp.pos >= 80 : sp.pos <= 20);
+      if (rz) {
+        const x0 = sp.dir > 0 ? X(80) : X(0), x1 = sp.dir > 0 ? X(100) : X(20);
+        const ezx = sp.dir > 0 ? W - ez : 0;
+        s += `<defs><linearGradient id="rzg${g.id}" x1="${sp.dir > 0 ? 0 : 1}" x2="${sp.dir > 0 ? 1 : 0}" y1="0" y2="0"><stop offset="0" stop-color="#ff2d2d" stop-opacity=".08"/><stop offset="1" stop-color="#ff2d2d" stop-opacity=".55"/></linearGradient></defs>`;
+        s += `<rect class="rzpulse" x="${x0}" y="0" width="${x1 - x0}" height="${H}" fill="url(#rzg${g.id})"/>`;
+        s += `<rect class="rzpulse" x="${ezx + 1}" y="1" width="${ez - 2}" height="${H - 2}" fill="none" stroke="#ff2d2d" stroke-width="2.5"/>`;
+        s += `<text x="${(x0 + x1) / 2}" y="13" text-anchor="middle" font-size="8.5" font-weight="800" letter-spacing="1.5" fill="#ffd0d0">RED ZONE</text>`;
+      }
+      const D = g.drive;
+      if (D && D.plays && D.plays.length && D.live) {
+        const tcol = D.away ? g.away.color : g.home.color;
+        const n = D.plays.length, top = 18, bot = H - 22, lane = Math.min(5.2, (bot - top) / n), th = Math.max(2.2, lane * 0.72);
+        if (D.start != null) s += `<line x1="${X(D.start)}" x2="${X(D.start)}" y1="${top - 4}" y2="${top + n * lane + 2}" stroke="#fff" stroke-width="1.2" stroke-dasharray="2 2" opacity=".8"/>`;
+        D.plays.forEach((pl, i) => {
+          const y = top + i * lane, a0 = X(pl.s), a1 = X(pl.e ?? pl.s), w = Math.abs(a1 - a0);
+          const neg = pl.y < 0, zero = Math.abs(pl.s - (pl.e ?? pl.s)) < 0.5;
+          const fill = pl.sc ? '#f5c542' : neg ? '#ff4d4d' : zero ? 'rgba(255,255,255,.55)' : esc(tcol);
+          const tip = esc(`${pl.dd ? pl.dd + ' — ' : ''}${pl.t}`);
+          s += zero ? `<circle class="pl" data-tip="${tip}" cx="${a0}" cy="${y + th / 2}" r="${th / 1.6}" fill="${fill}" stroke="#fff" stroke-width=".5"/>`
+            : `<rect class="pl" data-tip="${tip}" x="${Math.min(a0, a1)}" y="${y}" width="${Math.max(1.5, w)}" height="${th}" rx="${th / 2}" fill="${fill}" stroke="#fff" stroke-width=".6"/>`;
+        });
+        const tot = D.start != null ? Math.round((sp.pos - D.start) * sp.dir) : null;
+        const lbl = `${tot != null ? (tot >= 0 ? '+' : '') + tot + ' yd drive · ' : ''}${esc((D.desc || '').split(',')[0])}`;
+        s += `<rect x="${W / 2 - 64}" y="${H - 20}" width="128" height="12" rx="6" fill="rgba(0,0,0,.6)"/><text x="${W / 2}" y="${H - 11}" text-anchor="middle" font-size="8.5" font-weight="700" fill="#fff">${lbl}</text>`;
+      } else if (!D) {
+      const dm = /([A-Z]{2,3})\s+(\d{1,2})/.exec(g.sit.driveStart || '');
+      let ds = null; if (dm) { const n = Number(dm[2]); ds = dm[1] === g.away.ab ? n : dm[1] === g.home.ab ? 100 - n : null; } else if (/\b50\b/.test(g.sit.driveStart || '')) ds = 50;
+      if (ds != null && sp.dir && Math.abs(ds - sp.pos) <= 100) {
+        const tcol = sp.dir > 0 ? g.away.color : g.home.color;
+        const a0 = X(ds), a1 = X(sp.pos), yb = H / 2 + 14;
+        s += `<line x1="${a0}" x2="${a0}" y1="${yb - 7}" y2="${yb + 7}" stroke="#fff" stroke-width="1.5" opacity=".8"/>`;
+        s += `<rect x="${Math.min(a0, a1)}" y="${yb - 3.5}" width="${Math.max(1, Math.abs(a1 - a0))}" height="7" rx="3.5" fill="${esc(tcol)}" stroke="#fff" stroke-width=".8" opacity=".95"/>`;
+        const yds = Math.round((sp.pos - ds) * sp.dir);
+        s += `<rect x="${(a0 + a1) / 2 - 62}" y="${yb + 8}" width="124" height="12" rx="6" fill="rgba(0,0,0,.55)"/>`;
+        s += `<text x="${(a0 + a1) / 2}" y="${yb + 17}" text-anchor="middle" font-size="8.5" font-weight="700" fill="#fff">${yds >= 0 ? '+' : ''}${yds} yd drive${g.sit.driveDesc ? ' · ' + esc(g.sit.driveDesc.split(',')[0]) : ''}</text>`;
+      }
+      }
+      if (sp.gain != null) s += `<line x1="${X(sp.gain)}" x2="${X(sp.gain)}" y1="0" y2="${H}" stroke="#f5c542" stroke-width="2"/>`;
+      s += `<line x1="${X(sp.pos)}" x2="${X(sp.pos)}" y1="0" y2="${H}" stroke="#4c8dff" stroke-width="2"/>`;
+      if (sp.dir) { const ax = X(sp.pos) + sp.dir * 14; s += `<path d="M${ax},${H / 2 - 5} L${ax + sp.dir * 7},${H / 2} L${ax},${H / 2 + 5}Z" fill="rgba(255,255,255,.8)"/>`; }
+      s += BALL(X(sp.pos), H / 2 - 2, 1.25);
+    } else s += `<text x="${W / 2}" y="${H / 2 + 4}" text-anchor="middle" font-size="12" fill="#fff" font-weight="600">${esc(g.detail)}</text>`;
+  } else {
+    s += `<rect x="${W / 2 - 70}" y="${H / 2 - 13}" width="140" height="24" rx="6" fill="rgba(0,0,0,.45)"/><text x="${W / 2}" y="${H / 2 + 3}" text-anchor="middle" font-size="12" fill="#fff" font-weight="600">${esc(g.state === 'post' ? g.detail : 'Kickoff ' + new Date(g.date).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }))}</text>`;
+  }
+  return s + '</svg>';
+}
+
+// Kalshi spread/total ladders (main.js linesCached): margin = home minus away, median of the ladder
+function klineRows(L, live) {
+  if (!L) return '';
+  const cell = (t, fav) => `<span class="px${fav ? ' fav' : ''}"><b>${t}</b></span>`;
+  const fh = L.margin != null && Math.round(L.margin * 2) > 0, fa = L.margin != null && Math.round(L.margin * 2) < 0;
+  const tip = live ? 'Kalshi-implied final' : 'Kalshi line';
+  return (L.margin != null ? `<span class="src" title="${tip} spread">SPREAD</span>${cell(sgn(L.margin), fa)}${cell(sgn(-L.margin), fh)}` : '')
+    + (L.away != null ? `<span class="src" title="${tip} points (total ${half(L.total)})">${live ? 'FINAL' : 'POINTS'}</span>${cell(f1(L.away), fa)}${cell(f1(L.home), fh)}` : L.total != null ? `<span class="src">TOTAL</span><span class="px" style="grid-column:span 2;justify-content:center"><b>${half(L.total)}</b></span>` : '');
+}
+// Odds cell: a faint fill as wide as the win chance; the favorite's fill is tinted, the underdog's is neutral.
+function oddsCell(p, inner) {
+  if (p == null || isNaN(p)) return `<span class="px">${inner}</span>`;
+  return `<span class="px odds ${p >= .5 ? 'fav' : 'dog'}" style="--p:${Math.max(0, Math.min(100, Math.round(p * 100)))}%">${inner}</span>`;
+}
+// Timeouts left for one team: filled dot = still available, hollow = used.
+export const toPips = n => { n = Math.max(0, Math.min(3, n)); return `${'●'.repeat(n)}<span class="dim">${'○'.repeat(3 - n)}</span>`; };
+function toDots(ab, n) { return n == null ? '' : `<span class="to1"><b>${esc(ab)}</b> ${toPips(n)}</span>`; }
+function kpx(side) {
+  if (!side || side.last == null) return '<span class="mut">–</span>';
+  const c = Math.round(side.last * 100), dl = side.prev != null ? Math.round((side.last - side.prev) * 100) : 0;
+  return `<b>${c}¢</b> ${arrow(dl)}`;
+}
+
+export function kl(g) {
+  const K = g.klive; if (!K || K.away == null) return null;
+  const q = K.quarter > 4 ? 'OT' : ORD(K.quarter || 1);
+  const dd = K.down ? `${ORD(K.down)} & ${K.goal ? 'Goal' : K.yfd}` + (K.pos != null ? ` at ${K.pos === 50 ? '50' : K.pos < 50 ? g.away.ab + ' ' + K.pos : g.home.ab + ' ' + (100 - K.pos)}` : '') : '';
+  return { ...K, detail: `${K.clock} - ${q}`, dd };
+}
+export function mg(g0) { const K = kl(g0); return K && g0.state === 'in' ? { ...g0, detail: g0.half ? g0.detail : K.detail, away: { ...g0.away, score: K.away }, home: { ...g0.home, score: K.home }, sit: { ...g0.sit, dd: K.dd || g0.sit.dd, last: K.last || g0.sit.last } } : g0; }
+function gameCard(g0) {
+  const d = S, K = kl(g0);
+  const g = mg(g0);
+  const bg = d.byGame && d.byGame[g.id];
+  const live = g.state === 'in', sp = live ? spot(g) : null;
+  const ballA = sp && sp.possAway ? '<span class="poss">●</span>' : '', ballH = sp && sp.possHome ? '<span class="poss">●</span>' : '';
+  const k = g.kalshi, pm = g.pm;
+  const ew = g.espnHomeWP;
+  const net = bg ? bg.net : 0, sumRem = a => a.reduce((t, p) => t + Math.max(0, p.rem || 0), 0);
+  const myRem = bg ? sumRem(bg.me) : 0, opRem = bg ? sumRem(bg.op) : 0;
+  const chips = bg ? [...bg.me.map(p => `<span class="pc">${esc(p.n)} <b>${f1(p.act)}</b>${p.rem > .2 ? ` <span class="mut">→${f1(p.live)}</span>` : ''}</span>`), ...bg.op.map(p => `<span class="pc op">${esc(p.n)} <b>${f1(p.act)}</b>${p.rem > .2 ? ` <span class="mut">→${f1(p.live)}</span>` : ''}</span>`)].join('') : '';
+  return `<div class="gc ${live ? 'live' : ''} clk2" data-gid="${g.id}">
+    <div class="row">
+      <div class="t"><img src="${esc(g.away.logo)}" alt=""><div><div class="ab">${esc(g.away.ab)}${ballA}</div><div class="rec">${esc(g.away.rec)}</div></div><div class="sc" style="margin-left:auto">${g.state === 'pre' ? '' : g.away.score}</div></div>
+      <div class="clk">${live ? `<span class="g">${esc(g.detail)}</span>` : g.state === 'post' ? 'Final' : esc(new Date(g.date).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))}<div class="mut">${esc(g.tv || '')}</div></div>
+      <div class="t r"><img src="${esc(g.home.logo)}" alt=""><div><div class="ab">${ballH}${esc(g.home.ab)}</div><div class="rec">${esc(g.home.rec)}</div></div><div class="sc" style="margin-right:auto">${g.state === 'pre' ? '' : g.home.score}</div></div>
+    </div>
+    ${live && (g.sit.dd || g.sit.red || K) ? `<div class="dd"><span><b>${esc(g.sit.dd)}</b>${K && K.review ? ' <span class="rz">UNDER REVIEW</span>' : ''}</span><span>${g.sit.red ? '<span class="rz">RED ZONE</span> ' : ''}${K ? `<span class="tos" title="Timeouts left: ${esc(g.away.ab)} ${K.toA ?? '?'}, ${esc(g.home.ab)} ${K.toH ?? '?'}">${toDots(g.away.ab, K.toA)} ${toDots(g.home.ab, K.toH)}</span>` : ''}</span></div>` : '<div style="height:8px"></div>'}
+    ${live ? gcField(g.id, g, null, true) : field(g)}
+    <div class="mk">
+      <span></span><span class="mut sm">${esc(g.away.ab)}</span><span class="mut sm">${esc(g.home.ab)}</span>
+      <span class="src">KALSHI</span>${oddsCell(k && k.away && k.away.last, kpx(k && k.away))}${oddsCell(k && k.home && k.home.last, kpx(k && k.home))}
+      <span class="src">POLY</span>${oddsCell(pm && pm.away, pm && pm.away != null ? `<b>${pc(pm.away)}%</b>` : '<span class="mut">–</span>')}${oddsCell(pm && pm.home, pm && pm.home != null ? `<b>${pc(pm.home)}%</b>` : '<span class="mut">–</span>')}
+      ${ew != null ? `<span class="src">ESPN</span>${oddsCell(1 - ew, `<b>${pc(1 - ew)}%</b>`)}${oddsCell(ew, `<b>${pc(ew)}%</b>`)}` : ''}
+      ${klineRows(k && k.lines, live)}
+    </div>
+    ${live && g.sit.last ? `<div class="lp" title="${esc(g.sit.last)}">Last play: ${esc(g.sit.last)}</div>` : ''}
+    ${chips ? `<div class="chips">${chips}</div>` : ''}
+    ${bg && g.state !== 'post' && Math.abs(net) > .2 ? `<div class="sm" style="margin-top:6px" title="Projected fantasy points your players and your opponent's players still have left to score in this game. The difference is how much this game should move your matchup from here.">Still to score here: you <b>${f1(myRem)}</b> · opp <b>${f1(opRem)}</b> · <b class="${net > 0 ? 'g' : 'p'}">+${f1(Math.abs(net))} for ${net > 0 ? 'you' : 'them'}</b></div>` : ''}
+  </div>`;
+}
+export function renderGames() {
+  const d = S, all = d.games || [];
+  const so = g => ({ in: 0, pre: 1, post: 2 }[g.state] ?? 3) * 1e13 + new Date(g.date).getTime();
+  let mine = all.filter(g => g.mine);
+  if (!d.me) mine = all.filter(g => g.state === 'in');
+  // live first, then upcoming, then final; a dragged order only applies inside each group
+  const grp = g => ({ in: 0, pre: 1, post: 2 }[g.state] ?? 3);
+  const go = gameOrder(); mine.sort((a, b) => { if (grp(a) !== grp(b)) return grp(a) - grp(b); const ia = go.indexOf(String(a.id)), ib = go.indexOf(String(b.id)); if (ia >= 0 || ib >= 0) return (ia < 0 ? 1e9 : ia) - (ib < 0 ? 1e9 : ib); return so(a) - so(b); });
+  $('gcount').textContent = mine.length ? `${mine.filter(g => g.state === 'in').length} live · ${mine.length} total` : '';
+  if (!DRAG.on) setH($('games'), mine.length ? mine.map(g => `<div class="gwrap" data-wg="${g.id}">${gameCard(g).replace('<div class="gc ', '<div class="gc ')}</div>`).join('') : `<div class="card empty">No games to show yet.</div>`);
+  const rest = all.filter(g => !mine.includes(g)).sort((a, b) => so(a) - so(b));
+  setH($('ticker'), rest.map(g => {
+    const k = g.kalshi;
+    const kp = s => s && s.last != null ? `${Math.round(s.last * 100)}¢` : '–';
+    return `<div class="tk clk2" data-gid="${g.id}"><div class="tt"><span><img src="${esc(g.away.logo)}" alt="">${esc(g.away.ab)}</span><span><img src="${esc(g.home.logo)}" alt="">${esc(g.home.ab)}</span></div>
+      <div class="kp"><b>${g.state === 'pre' ? '' : g.away.score}</b><b>${g.state === 'pre' ? '' : g.home.score}</b></div>
+      <div class="kp"><span>${kp(k && k.away)}</span><span>${kp(k && k.home)}</span></div>
+      <div class="mut sm" style="grid-column:1/-1">${esc(g.state === 'in' ? (g.detail + (g.sit.dd ? ' · ' + g.sit.dd : '')) : g.state === 'post' ? g.detail : new Date(g.date).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }))}</div></div>`;
+  }).join('') || '<div class="mut" style="padding:8px 0">—</div>');
+}
+
+/* ---------- per-play tooltips on the field ---------- */
+export function initFieldTip() {
+  const tip = document.createElement('div'); tip.className = 'ptip'; tip.style.display = 'none'; document.body.appendChild(tip);
+  document.addEventListener('mousemove', e => {
+    const t = e.target.closest && e.target.closest('.pl[data-tip]');
+    const txt = t ? t.getAttribute('data-tip') : window.GC && e.target.classList && e.target.classList.contains('gcfx') ? GC.tip(e) : null;
+    if (!txt) { tip.style.display = 'none'; return; }
+    tip.textContent = txt; tip.style.display = '';
+    const x = Math.min(window.innerWidth - tip.offsetWidth - 10, e.clientX + 14), y = e.clientY + 16;
+    tip.style.left = x + 'px'; tip.style.top = y + 'px';
+  });
+}
