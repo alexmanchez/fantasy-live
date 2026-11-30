@@ -56,3 +56,9 @@ test('rung falls back to floor_strike and bid/ask mid', () => {
 test('no usable ladder -> null', () => {
   assert.strictEqual(MP.project([{ ser: 'KXNFLRECYDS', ladder: [] }], { w: W }), null);
 });
+
+test('no per-stat ESPN projection -> does not add the whole ESPN projection on top', () => {
+  const base = MP.project(wr, { w: W, act: 0, proj: 0, frac: 1 });
+  const r = MP.project(wr, { w: W, act: 0, proj: 15, frac: 1 });
+  assert.strictEqual(r.mean, base.mean);
+});

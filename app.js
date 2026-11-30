@@ -562,7 +562,7 @@ async function renderPlayer(el, p) {
     <div class="card tw" style="margin-top:14px">
       <div class="twl">
         <div class="h"><span>This week</span></div>
-        <div style="display:flex;gap:26px;align-items:flex-end"><div><div class="mut sm">Fantasy pts</div><div class="pts" style="font-size:52px">${f1(p.act)}</div></div><div><div class="mut sm">ESPN proj</div><div class="pts" style="font-size:30px">${f1(p.proj)}</div></div><div><div class="mut sm">Live proj</div><div class="pts" style="font-size:30px">${f1(p.live)}</div></div>${p.mkt ? `<div title="${esc(mktTip(p.mkt))}"><div class="mut sm">Market proj</div><div class="pts bl" style="font-size:30px">${f1(p.mkt.mean)}</div><div class="sm dim">${f1(p.mkt.floor)}–${f1(p.mkt.ceil)}</div></div>` : ''}</div>
+        <div style="display:flex;gap:26px;align-items:flex-end"><div><div class="mut sm">Fantasy pts</div><div class="pts" style="font-size:52px">${f1(p.act)}</div></div><div><div class="mut sm">ESPN proj</div><div class="pts" style="font-size:30px">${f1(p.proj)}</div></div><div><div class="mut sm">Live proj</div><div class="pts" style="font-size:30px">${f1(p.live)}</div></div>${p.mkt ? `<div title="${esc(mktTip(p.mkt))}"><div class="mut sm">Market proj</div><div class="pts bl" style="font-size:30px">${f1(p.mkt.mean)} <span class="sm dim" style="font:11.5px Inter,sans-serif">${f1(p.mkt.floor)}–${f1(p.mkt.ceil)}</span></div></div>` : ''}</div>
         <div style="margin-top:12px">${stat(p)}</div>
         ${bx.line || p.brk ? '' : '<div class="dim sm" style="margin-top:6px">No stats yet</div>'}
         <div class="h" style="margin-top:18px"><span>${esc(b.statsTitle || 'Season stats')}</span></div>

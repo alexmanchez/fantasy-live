@@ -222,7 +222,11 @@ function project(items, opt) {
   // Everything Kalshi doesn't price: ESPN actual so far + ESPN projection for the rest of the game.
   const ids = keys.flatMap(k => STATS[k].ids);
   const frac = clamp(opt.frac == null ? 1 : opt.frac, 0, 1);
-  const rest = ((opt.act || 0) - ptsOf(opt.a, ids, w)) + ((opt.proj || 0) - ptsOf(opt.pr, ids, w)) * frac;
+  // If ESPN's projection has no per-stat detail we can't tell which part Kalshi already covers;
+  // count none of it rather than double-count the whole projection.
+  const hasPr = !!opt.pr && ids.some(id => (opt.pr.ap && opt.pr.ap[id] != null) || (opt.pr.st && opt.pr.st[id] != null));
+  const restProj = hasPr ? Math.max(0, (opt.proj || 0) - ptsOf(opt.pr, ids, w)) : 0;
+  const rest = Math.max(0, (opt.act || 0) - ptsOf(opt.a, ids, w)) + restProj * frac;
 
   const n = keys.length;
   const C = keys.map((a, i) => keys.map((b, j) => (i === j ? 1 : RHO[[a, b].sort().join('|')] || 0)));
