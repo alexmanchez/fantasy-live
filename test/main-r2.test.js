@@ -139,12 +139,12 @@ test('identity: a legacy bare teamId in config.json migrates once, only when thi
   assert.strictEqual(M.getCfg().teamId, 3);
   let s = await load(); assert.strictEqual(s.myId, 1);
   assert.ok(!('teamId' in M.getCfg()) && !M.getCfg().pick, 'removed without becoming a pick');
-  // owns nothing: migrated into a pick, then removed
+  // owns nothing: the legacy id is dropped and the picker asks (a non-member must never inherit someone else's team)
   fs.writeFileSync(cfgPath, JSON.stringify({ leagueId: 100, season: 0, teamId: 3 })); M.loadCfg(); fresh(F, '{NOBODY}');
-  s = await load(); assert.strictEqual(s.myId, 3);
-  const k = M.getCfg(); assert.ok(!('teamId' in k)); assert.strictEqual(k.pick.teamId, 3); assert.strictEqual(k.pick.swid, (s => require('crypto').createHash('sha256').update(s).digest('hex').slice(0, 16))('{nobody}'));
+  s = await load(); assert.strictEqual(s.myId, null); assert.strictEqual(s.needTeam, true);
+  const k = M.getCfg(); assert.ok(!('teamId' in k) && !k.pick);
   await sleep(100);
-  const saved = JSON.parse(fs.readFileSync(cfgPath, 'utf8')); assert.strictEqual(saved.pick.teamId, 3); assert.ok(!('teamId' in saved));
+  const saved = JSON.parse(fs.readFileSync(cfgPath, 'utf8')); assert.ok(!saved.pick && !('teamId' in saved));
   // owns the same team: migrated
   fs.writeFileSync(cfgPath, JSON.stringify({ leagueId: 100, season: 0, teamId: 1 })); M.loadCfg(); fresh(F, A);
   s = await load(); assert.strictEqual(s.myId, 1); assert.strictEqual(M.getCfg().pick.teamId, 1);

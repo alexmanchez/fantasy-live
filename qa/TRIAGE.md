@@ -128,3 +128,61 @@ Packages: **R** reliability and data layer (main process) · **M** market correc
 Rendering is patched in place (scroll, selected drive, bench, feed mode and theme survive 55 replayed snapshots, about 7 ms per render).
 No renderer memory leak over 1,500 snapshots. All tabs fit at 980, 1280, 2560 and 3440 px wide in both themes except T-46.
 All strings are escaped except T-55. The projection engine matched hand calculations for a Poisson catches ladder and recovered a lognormal yardage truth; its 12 tests pass.
+
+---
+
+# Outcome after the fix packages (Nov 30 2026)
+
+Twelve packages landed on the integration branch (see the PR description for the list). Verification: 160 automated tests
+(unit + Electron smoke), a 30-minute run of the real app with zero log lines and flat memory (`qa/soak.txt`), a full Round 2
+regression by the six testers (`qa/round2/`), a fix wave for what Round 2 found, and an independent Round 3 check of the
+Round 2 blocker and highs (`qa/round3/verify.md`).
+
+## Round 1 items as judged by the testers in Round 2 (before the Round 2 fix wave)
+
+| Tester | Round 1 findings | Fixed | Partly | Not fixed | Cannot verify |
+|---|---|---|---|---|---|
+| Sweat | 23 | 14 | 6 | 3 (1 measured-only, 2 feature ideas) | 0 |
+| Sharp | 25 | 17 | 7 | 1 | 0 |
+| Commissioner | 28 | 16 | 11 | 0 | 1 |
+| Breaker | 33 | 26 | 4 | 2 | 1 |
+| Analyst | 30 | 11 | 10 | 8 (6 deferred by plan) | 1 |
+| Designer | 30 | 16 | 14 | 0 | 0 |
+
+All five Round 1 blockers (T-01 to T-05) were confirmed fixed.
+
+## Round 2 new findings and what happened to them
+
+Round 2 raised 89 new rows: 1 blocker, 6 high, 30 medium, 52 low.
+
+| ID | Severity | Item | Status |
+|---|---|---|---|
+| CM2-01 | blocker | A stored team pick outlived league changes, sign-out and account switches | Fixed. Picks are keyed to league, season and a hash of the account. Round 3 found one remaining hole (a legacy bare team id migrating for a non-member); closed afterwards, with a unit test. |
+| CM2-02 | high | Settings offered the old league's teams when the league changed | Fixed (Round 3: 20 payload cases pass). |
+| SW2-01 | high | Game card could show Kalshi's older score with a "live" tag | Fixed (Round 3 confirmed). |
+| SW2-02 | high | One Kalshi 429 wiped props and projections | Fixed (Round 3 confirmed). |
+| SW2-03 | high | Kicker extra point shown as a touchdown; two celebrations per play | Mostly fixed. Round 3: kicker, extra-point and two-point rows no longer celebrate. Still open (medium): the passer's small "TD PASS" toast can show before the scorer's celebration and delay it about 4 s. |
+| SW2-04 | high | Touchdowns missed when ESPN's points arrive after the next play | Fixed for late points (matched against recent plays for three minutes). Still open (medium): a D/ST touchdown whose play text has no team name does not celebrate; a touchdown overturned after 60 s leaves a 0-point row. |
+| SH2-01 | high | Mid of a very wide or near-empty book shown as a confident chance | Fixed (Round 3: no mid from a book wider than 30¢; 481 of 607 real headline chips are tight mids, the rest are tagged). |
+
+Medium findings fixed in the same wave: SW2-05, SW2-06, SW2-07, SH2-02, SH2-03, SH2-04, SH2-06, SH2-07, SH2-10, SH2-13,
+CM2-03, CM2-05, CM2-06, CM2-08, BR2-01, BR2-02, BR2-03, BR2-05, BR2-06, AN2-01, AN2-02, AN2-03, AN2-05, DS2-01 to DS2-08.
+
+## Known issues still open
+
+- Celebration edge cases listed above (SW2-03, SW2-04 leftovers).
+- Season odds: team strength comes from ESPN rest-of-season projections with no strength uncertainty (AN2-06); head-to-head and
+  division tiebreaks are not modelled (stated on the Season tab).
+- The matchup win model in the main process is still uncalibrated and is not shown; the hero uses ESPN's number (AN-05, AN-06).
+- Market projections run synchronously for all priced players when prices move (about 200 ms on a busy slate, SW-21): measured, not changed.
+- Yardage bonuses are not modelled in market projections (T-40 in part).
+- Low-severity Round 2 rows (52) were not worked: see each tester's Round 2 report.
+- Not verified on a live game with the final build: the new touchdown matching and the Kalshi/ESPN score rule were tested with
+  recorded play texts and mocked snapshots, not during a real game.
+- Not verified: the GitHub Actions release workflow has never run (it runs on the first `v*` tag), and the installer was built and
+  the packaged app was run, but the installer itself was not executed.
+
+## Deferred to P4 (approved ideas, not built)
+
+Win-chance leverage per player, start/sit comparison, venue consensus with a "venues differ" flag, "if I win / if I lose"
+playoff odds, red-zone strip, celebration sound, persisted projection history.

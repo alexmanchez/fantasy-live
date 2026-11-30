@@ -537,9 +537,9 @@ function assembleFantasy(raw, ck, nflByAb) {
   for (const t of st.teams) teams[t.id] = { id: t.id, name: (t.name || `${t.location || ''} ${t.nickname || ''}`).trim(), abbrev: t.abbrev, logo: t.logo || '', w: t.record.overall.wins, l: t.record.overall.losses, pf: t.record.overall.pointsFor, pa: t.record.overall.pointsAgainst, t: t.record.overall.ties || 0, streak: t.record.overall.streakType ? (t.record.overall.streakType === 'WIN' ? 'W' : t.record.overall.streakType === 'LOSS' ? 'L' : 'T') + t.record.overall.streakLength : '', owners: t.owners || [] };
   // my team: a valid explicit pick (this league, season and account, team exists), else the team owned by the signed-in SWID, else none
   const byOwner = swid ? Object.keys(teams).find(id => teams[id].owners.some(o => String(o).toLowerCase() === swid)) : null;
-  if (cfg.teamId != null) {   // legacy bare teamId: keep it as a pick only when this account does not own a different team here
+  if (cfg.teamId != null) {   // legacy bare teamId: kept only when this account itself owns that team; otherwise dropped (the picker asks)
     const lt = Number(cfg.teamId); delete cfg.teamId;
-    if (swid && teams[lt] && (byOwner == null || Number(byOwner) === lt) && !pickTeam(teams)) cfg.pick = { leagueId: cfg.leagueId, season: cfg.season, swid: curSwidN(), teamId: lt };
+    if (swid && teams[lt] && byOwner != null && Number(byOwner) === lt && !pickTeam(teams)) cfg.pick = { leagueId: cfg.leagueId, season: cfg.season, swid: curSwidN(), teamId: lt };
     saveCfg();
   }
   const pk = pickTeam(teams);
