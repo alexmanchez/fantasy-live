@@ -53,12 +53,12 @@ function saveCfg() { try { fs.writeFileSync(ud('config.json'), JSON.stringify(cf
 // The point feed is rebuilt from score changes, so persist it (and the last-seen points) per week:
 // a restart keeps the Big Plays ticker and point updates instead of starting empty, and points
 // scored while the app was closed still show up as one update on the next tick.
-let feedWeek = null, feedSaved = 0;
+let feedWeek = null, feedSaved = 0; const FEED_MAX = 500;   // league-wide point updates kept (newest first)
 function feedRestore(week) {
   feed.length = 0; for (const k in lastAct) delete lastAct[k];
   try {
     const j = JSON.parse(fs.readFileSync(ud('feed.json'), 'utf8'));
-    if (j && j.week === week && j.league === cfg.leagueId && j.season === cfg.season) { feed.push(...(j.feed || []).slice(0, 200)); Object.assign(lastAct, j.lastAct || {}); }
+    if (j && j.week === week && j.league === cfg.leagueId && j.season === cfg.season) { feed.push(...(j.feed || []).slice(0, FEED_MAX)); Object.assign(lastAct, j.lastAct || {}); }
   } catch {}
   feedWeek = week;
 }
@@ -765,7 +765,7 @@ async function buildSnapshot() {
       }
       lastAct[p.id] = p.act;
     }
-    if (feed.length > 200) feed.length = 200;
+    if (feed.length > FEED_MAX) feed.length = FEED_MAX;
     snap.feed = feed;
     if (Date.now() - feedSaved > 10000) { feedSaved = Date.now(); feedSave(); }
     const rec = {};

@@ -751,9 +751,14 @@ let feedMode = 'match';
 function renderFeed() {
   const el = $('feed'); if (!el) return;
   const F = (S.feed || []).filter(x => feedMode === 'league' || x.mine || x.opp);
-  const ago = t => { const s2 = Math.round((Date.now() - t) / 1000); return s2 < 60 ? s2 + 's' : Math.round(s2 / 60) + 'm'; };
+  const ago = t => { const s2 = Math.round((Date.now() - t) / 1000); return s2 < 60 ? s2 + 's' : s2 < 3600 ? Math.round(s2 / 60) + 'm' : Math.floor(s2 / 3600) + 'h ' + Math.round(s2 % 3600 / 60) + 'm'; };
+  // keep the reader's place: if they've scrolled down, new updates arriving on top must not push the list
+  const fe0 = el.querySelector('.feed'), st0 = fe0 ? fe0.scrollTop : 0, sh0 = fe0 ? fe0.scrollHeight : 0, mode0 = el.dataset.mode;
   setH(el, `<div class="h"><span>Point updates</span><span class="segs"><button class="seg fm ${feedMode === 'match' ? 'on' : ''}" data-f="match">My matchup</button><button class="seg fm ${feedMode === 'league' ? 'on' : ''}" data-f="league">League</button></span></div>
-    <div class="feed">${F.slice(0, 120).map(x => `<div class="fi ${x.mine ? 'mine' : x.opp ? 'opp' : ''}">${x.head ? `<img src="${esc(x.head)}" alt="" data-pid="${x.id}">` : '<div class="ph2" style="width:34px;height:34px"></div>'}<div class="fb"><div><b class="lnk" data-pid="${x.id}">${esc(x.n)}</b> <span class="mut sm">${esc(x.pos)} · ${esc(x.ab)} · ${esc(x.team)}</span></div>${x.play ? `<div class="sm fp">${esc(x.play)}</div>` : ''}</div><div class="fd"><b class="${x.d >= 0 ? 'g' : 'p'}">${x.d >= 0 ? '+' : ''}${f1(x.d)}</b><div class="dim sm">${f1(x.act)} pts · ${ago(x.t)}</div></div>${x.tot != null ? `<div class="ftot" data-mu="${x.tid}"><span class="${x.mine ? 'g' : x.opp ? 'p' : ''}">${esc(x.team)}</span> <b>${f1(x.tot)}</b> <span class="dim">–</span> <b>${f1(x.oppTot)}</b> <span class="mut">${esc(x.oppName)}</span></div>` : ''}</div>`).join('') || '<div class="mut sm" style="padding:8px 0">Scoring changes show up here the moment ESPN posts them.</div>'}</div>`);
+    <div class="feed">${F.slice(0, 300).map(x => `<div class="fi ${x.mine ? 'mine' : x.opp ? 'opp' : ''}">${x.head ? `<img src="${esc(x.head)}" alt="" data-pid="${x.id}">` : '<div class="ph2" style="width:34px;height:34px"></div>'}<div class="fb"><div><b class="lnk" data-pid="${x.id}">${esc(x.n)}</b> <span class="mut sm">${esc(x.pos)} · ${esc(x.ab)} · ${esc(x.team)}</span></div>${x.play ? `<div class="sm fp">${esc(x.play)}</div>` : ''}</div><div class="fd"><b class="${x.d >= 0 ? 'g' : 'p'}">${x.d >= 0 ? '+' : ''}${f1(x.d)}</b><div class="dim sm">${f1(x.act)} pts · ${ago(x.t)}</div></div>${x.tot != null ? `<div class="ftot" data-mu="${x.tid}"><span class="${x.mine ? 'g' : x.opp ? 'p' : ''}">${esc(x.team)}</span> <b>${f1(x.tot)}</b> <span class="dim">–</span> <b>${f1(x.oppTot)}</b> <span class="mut">${esc(x.oppName)}</span></div>` : ''}</div>`).join('') || '<div class="mut sm" style="padding:8px 0">Scoring changes show up here the moment ESPN posts them.</div>'}</div>`);
+  const fe1 = el.querySelector('.feed');
+  if (fe1) { if (mode0 !== feedMode) fe1.scrollTop = 0; else if (st0 > 2) fe1.scrollTop = st0 + (fe1.scrollHeight - sh0); }
+  el.dataset.mode = feedMode;
   el.querySelectorAll('.fm').forEach(b => b.onclick = () => { feedMode = b.dataset.f; renderFeed(); });
   updateTicker();
 }
