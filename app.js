@@ -75,7 +75,7 @@ function renderHero() {
       <div class="tm r">${logo(op)}<div style="min-width:0"><div class="nm">${esc(op.name)}</div><div class="rc">${op.rec}${op.streak ? ` · <span class="${op.streak[0] === 'W' ? 'g' : 'p'}">${op.streak}</span>` : ''}</div>${dots(op)}</div></div>
     </div>
     ${showWP && me.winProb != null ? `<div class="wpbar"><span class="g"><b>${pc(me.winProb)}%</b></span><div class="wpt"><i style="width:${pc(me.winProb)}%"></i></div><span class="p"><b>${100 - pc(me.winProb)}%</b></span></div><div class="mut sm" style="text-align:center;margin-top:2px">ESPN chance to win</div><div id="wpcv"></div>` : ''}
-    <div class="subrow"><span>Proj total <b>${f1(me.espn ?? me.live)}</b> <span class="dim">· clock-based ${f1(me.live)}</span></span><span>${(me.espn ?? me.live) >= (op.espn ?? op.live) ? `Projected to win by <b class="g">${f1((me.espn ?? me.live) - (op.espn ?? op.live))}</b>` : `Need <b class="gold">${f1((op.espn ?? op.live) - (me.espn ?? me.live))}</b> more than projected`}</span><span><span class="dim">clock-based ${f1(op.live)} ·</span> Proj total <b>${f1(op.espn ?? op.live)}</b></span></div>`);
+    <div class="subrow"><span>Proj total <b>${f1(me.espn ?? me.live)}</b> <span class="dim">· clock-based ${f1(me.live)}</span>${me.mktN ? ` <span class="bl" title="Starters with Kalshi props use the market-implied projection; the rest use the clock-based one.">· market ${f1(me.mkt)}</span>` : ''}</span><span>${(me.espn ?? me.live) >= (op.espn ?? op.live) ? `Projected to win by <b class="g">${f1((me.espn ?? me.live) - (op.espn ?? op.live))}</b>` : `Need <b class="gold">${f1((op.espn ?? op.live) - (me.espn ?? me.live))}</b> more than projected`}</span><span>${op.mktN ? `<span class="bl">market ${f1(op.mkt)} ·</span> ` : ''}<span class="dim">clock-based ${f1(op.live)} ·</span> Proj total <b>${f1(op.espn ?? op.live)}</b></span></div>`);
 }
 const ord = x => ({ LIVE: 0, PRE: 1, FINAL: 2, BYE: 3 }[x.g.state] ?? 4);
 
@@ -432,10 +432,12 @@ async function openSettings() {
 
 /* ---------- head-to-head lineup ---------- */
 const SLOT_ORD = ['QB', 'RB', 'WR', 'TE', 'FLEX', 'D/ST', 'K'];
+function mktTip(m) { return `Market-implied from Kalshi props (${m.cov.join(', ')}); everything else from ESPN. Floor/ceiling = 10th/90th percentile.`; }
+function mktLine(x) { const m = x.mkt; return m ? `<div class="sm bl" title="${esc(mktTip(m))}">mkt ${f1(m.mean)} <span class="dim">${f1(m.floor)}–${f1(m.ceil)}</span></div>` : ''; }
 function pts(x) {
-  if (x.g.state === 'PRE') return `<span class="pts dim">–</span><div class="mut sm">proj ${f1(x.proj)}</div>`;
+  if (x.g.state === 'PRE') return `<span class="pts dim">–</span><div class="mut sm">proj ${f1(x.proj)}</div>${mktLine(x)}`;
   if (x.g.state === 'BYE') return `<span class="pts dim">BYE</span>`;
-  return `<span class="pts">${f1(x.act)}</span><div class="mut sm">${x.g.state === 'LIVE' ? 'proj ' + f1(x.live) : 'final'}</div>`;
+  return `<span class="pts">${f1(x.act)}</span><div class="mut sm">${x.g.state === 'LIVE' ? 'proj ' + f1(x.live) : 'final'}</div>${x.g.state === 'LIVE' ? mktLine(x) : ''}`;
 }
 function gameOfAb(ab) { return (S.games || []).find(g => g.home.ab === ab || g.away.ab === ab); }
 function phase(x) {
@@ -560,7 +562,7 @@ async function renderPlayer(el, p) {
     <div class="card tw" style="margin-top:14px">
       <div class="twl">
         <div class="h"><span>This week</span></div>
-        <div style="display:flex;gap:26px;align-items:flex-end"><div><div class="mut sm">Fantasy pts</div><div class="pts" style="font-size:52px">${f1(p.act)}</div></div><div><div class="mut sm">ESPN proj</div><div class="pts" style="font-size:30px">${f1(p.proj)}</div></div><div><div class="mut sm">Live proj</div><div class="pts" style="font-size:30px">${f1(p.live)}</div></div></div>
+        <div style="display:flex;gap:26px;align-items:flex-end"><div><div class="mut sm">Fantasy pts</div><div class="pts" style="font-size:52px">${f1(p.act)}</div></div><div><div class="mut sm">ESPN proj</div><div class="pts" style="font-size:30px">${f1(p.proj)}</div></div><div><div class="mut sm">Live proj</div><div class="pts" style="font-size:30px">${f1(p.live)}</div></div>${p.mkt ? `<div title="${esc(mktTip(p.mkt))}"><div class="mut sm">Market proj</div><div class="pts bl" style="font-size:30px">${f1(p.mkt.mean)}</div><div class="sm dim">${f1(p.mkt.floor)}–${f1(p.mkt.ceil)}</div></div>` : ''}</div>
         <div style="margin-top:12px">${stat(p)}</div>
         ${bx.line || p.brk ? '' : '<div class="dim sm" style="margin-top:6px">No stats yet</div>'}
         <div class="h" style="margin-top:18px"><span>${esc(b.statsTitle || 'Season stats')}</span></div>
