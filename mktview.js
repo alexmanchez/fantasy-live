@@ -166,7 +166,7 @@ function renderMkt() {
       </div>
 
       <div><div class="side-h" style="margin:0 2px 8px">Kalshi ladders → fitted model</div>
-        <div class="sm mut" style="margin:0 2px 10px"><b>Market</b> is Kalshi's chance for each line (plus Polymarket's anytime-TD price when its quote is tight; same-line prices are averaged) (bid/ask midpoint; last trade only when nobody is quoting both sides). <b>Cleaned</b> fixes lines that contradict each other (a higher line can't be likelier than a lower one) and marks lines already reached as 100%. <b>Model</b> is how often the fitted distribution clears the line in the simulation; close to Cleaned means a good fit.</div>
+        <div class="sm mut" style="margin:0 2px 10px"><b>Market</b> is the chance for each line: Kalshi's bid/ask midpoint (last trade only when nobody quotes both sides), averaged with Polymarket's anytime-TD price when its quote is tight. <b>Cleaned</b> fixes lines that contradict each other (a higher line can't be likelier than a lower one) and marks lines already reached as 100%. <b>Model</b> is how often the fitted distribution clears the line in the simulation; close to Cleaned means a good fit.</div>
         <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px">${d.stats.map(mktLadder).join('')}</div>
       </div>
 ` : ''}
