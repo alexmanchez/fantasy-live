@@ -23,22 +23,22 @@ const TILE = `<svg width="30" height="30" viewBox="0 0 24 24"><ellipse cx="12" c
 
 document.addEventListener('error', e => { if (e.target && e.target.tagName === 'IMG') e.target.style.visibility = 'hidden'; }, true);
 let lastKey = '';
-window.fl.onData(d => { const k = JSON.stringify({ ...d, t: 0 }); S = d; if (k === lastKey) return; lastKey = k; recordLive(d); try { recordMkt(d); } catch {} render(); try { checkCelebrations(); } catch {} });
+window.fl.onData(d => { const k = JSON.stringify({ ...d, t: 0 }); S = d; if (k === lastKey) return; lastKey = k; recordLive(d); render(); try { checkCelebrations(); } catch {} });
 $('bRefresh').onclick = () => { $('upd').textContent = 'refreshing…'; window.fl.refresh(); };
 $('bLogin').onclick = () => window.fl.login();
 $('bFs').onclick = () => window.fl.fullscreen();
 $('bSet').onclick = openSettings;
 let view = 'match', selPlayer = null, showBench = false;
 let showWP = true; try { showWP = localStorage.getItem('showWP') !== '0'; } catch {}
-function setView(v) { view = v; $('vMatch').classList.toggle('hid', v !== 'match'); $('vPlayers').classList.toggle('hid', v !== 'players'); $('vSeason').classList.toggle('hid', v !== 'season'); $('vMarket').classList.toggle('hid', v !== 'market'); $('nMarket').classList.toggle('on', v === 'market'); if (v === 'market' && S) renderMkt(); $('nMatch').classList.toggle('on', v === 'match'); $('nPlayers').classList.toggle('on', v === 'players'); $('nSeason').classList.toggle('on', v === 'season'); if (v === 'players' && S) renderPlayers(); if (v === 'season' && S) renderSeason(); window.scrollTo(0, 0); if (v === 'match' && S) renderMarket(); }
+function setView(v) { view = v; $('vMatch').classList.toggle('hid', v !== 'match'); $('vPlayers').classList.toggle('hid', v !== 'players'); $('vSeason').classList.toggle('hid', v !== 'season'); const vm = $('vMarket'), nm = $('nMarket'); if (vm) vm.classList.toggle('hid', v !== 'market'); if (nm) nm.classList.toggle('on', v === 'market'); if (v === 'market' && S && window.mktView) window.mktView.render(); $('nMatch').classList.toggle('on', v === 'match'); $('nPlayers').classList.toggle('on', v === 'players'); $('nSeason').classList.toggle('on', v === 'season'); if (v === 'players' && S) renderPlayers(); if (v === 'season' && S) renderSeason(); window.scrollTo(0, 0); if (v === 'match' && S) renderMarket(); }
 $('nMatch').onclick = () => setView('match');
 $('nPlayers').onclick = () => { selPlayer = null; setView('players'); };
 $('nSeason').onclick = () => setView('season');
-$('nMarket').onclick = () => setView('market');
+if ($('nMarket')) $('nMarket').onclick = () => setView('market');
 document.addEventListener('click', e => {
   const mu = e.target.closest('[data-mu]'); if (mu) { focusTeam(Number(mu.dataset.mu)); return; }
   const tk = e.target.closest('[data-tk]'); if (tk) { e.stopPropagation(); openMarket(tk.dataset.tk, tk.dataset.lbl || ''); return; }
-  const mk = e.target.closest('[data-mkp]'); if (mk) { e.stopPropagation(); selMkt = Number(mk.dataset.mkp); openMu = null; $('modal').classList.add('hid'); setH($('modal'), ''); setView('market'); return; }
+  const mk = e.target.closest('[data-mkp]'); if (mk) { e.stopPropagation(); if (window.mktView) window.mktView.select(Number(mk.dataset.mkp)); openMu = null; $('modal').classList.add('hid'); setH($('modal'), ''); setView('market'); return; }
   const t = e.target.closest('[data-pid]'); if (t) { selPlayer = Number(t.dataset.pid); openMu = null; $('modal').classList.add('hid'); setH($('modal'), ''); setView('players'); return; }
   const g = e.target.closest('[data-gid]'); if (g && !e.target.closest('#market')) { selGame = g.dataset.gid; setView('match'); renderMarket(); setTimeout(() => $('market').scrollIntoView({ behavior: 'smooth', block: 'start' }), 30); }
 }, true);
@@ -53,7 +53,7 @@ function render() {
   else if (d.errors && d.errors.length) { ban.className = 'err'; ban.textContent = d.errors.join(' · '); }
   else setH(ban, '');
   $('crumb').textContent = d.week ? `${d.leagueName || 'League'} · Week ${d.week}` : 'NFL live';
-  renderStrip(); renderHero(); renderFeed(); if (openMu != null && openMatchup.redraw) openMatchup.redraw(); renderH2H(); renderMarket(); renderProps(); renderInsights(); renderLeague(); renderGames(); if (view === 'players') renderPlayers(); if (view === 'market') renderMkt(); if (view === 'season') renderSeason();
+  renderStrip(); renderHero(); renderFeed(); if (openMu != null && openMatchup.redraw) openMatchup.redraw(); renderH2H(); renderMarket(); renderProps(); renderInsights(); renderLeague(); renderGames(); if (view === 'players') renderPlayers(); if (view === 'market' && window.mktView) window.mktView.render(); if (view === 'season') renderSeason();
 }
 
 function renderHero() {

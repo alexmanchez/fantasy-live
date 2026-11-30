@@ -1,9 +1,12 @@
 /* Market tab: how each market-implied projection is built, live.
-   Loaded after app.js and shares its globals (S, $, setH, esc, f1, allPlayers, setView).
+   Loaded after app.js and reads its globals (S, $, setH, esc, f1, allPlayers, view). Everything here lives
+   inside this IIFE so no name can collide with app.js top-level declarations (a clash makes the browser
+   refuse the whole script). The only export is window.mktView = { render, select }.
    Data comes from p.mkt.det, computed in main.js by mktproj.js on every tick. */
+(() => {
 'use strict';
 let selMkt = null, mktMath = false;
-document.addEventListener('click', e => { if (e.target.closest('[data-mmath]')) { mktMath = !mktMath; renderMkt(); } });
+document.addEventListener('click', e => { if (e.target.closest('[data-mmath]')) { mktMath = !mktMath; safeRender(); } });
 const mktH = {}; // pid -> [{t, mean, floor, ceil, espn}] recorded while the app is open
 
 function recordMkt(d) {
@@ -114,7 +117,16 @@ function renderMkt() {
   if (!el) return;
   if (!S || !S.me) { setH(el, `<div class="card empty">Sign in to ESPN to see market projections.</div>`); return; }
   const P = allPlayers().filter(x => x.who !== 'lg' && x.mkt);
-  if (!P.length) { setH(el, `<div class="card empty">No market projections yet. They appear once Kalshi lists props for your players' games (usually a few days before kickoff).</div>`); return; }
+  if (!P.length) {
+    const mine = allPlayers().filter(x => x.who !== 'lg');
+    const open = mine.filter(x => x.g && (x.g.state === 'PRE' || x.g.state === 'LIVE'));
+    const withProps = open.filter(x => ((S.propsById || {})[x.id] || []).length);
+    const why = !open.length ? `Every game with a player in this matchup is final or on bye. Market projections only cover games that haven't finished.`
+      : !withProps.length ? `${open.length} player${open.length > 1 ? 's are' : ' is'} in upcoming or live games, but Kalshi has no player props for them yet. Props usually appear a few days before kickoff; this fills in on its own once they do.`
+      : `Kalshi has props for ${withProps.length} player${withProps.length > 1 ? 's' : ''}, but none could be priced (no two-sided quotes right now). This updates on its own.`;
+    setH(el, `<div class="card empty"><b>No market projections right now.</b><div class="mut" style="margin-top:6px">${esc(why)}</div></div>`);
+    return;
+  }
   if (selMkt == null || !P.some(x => x.id === selMkt)) selMkt = (P.find(x => x.who === 'me' && !x.bench) || P[0]).id;
   const p = P.find(x => x.id === selMkt), m = p.mkt, d = m.det, espn = p.g.state === 'LIVE' ? p.live : p.proj;
 
@@ -173,3 +185,15 @@ function renderMkt() {
     </div>
   </div>`);
 }
+
+// Draw the tab, never leaving it blank: any failure shows a message instead.
+function safeRender() {
+  const el = $('vMarket');
+  if (!el) return;
+  try { renderMkt(); }
+  catch (e) { console.error('market tab', e); setH(el, `<div class="card empty">The Market tab hit an error (${esc(e && e.message)}). Details are in renderer.log.</div>`); }
+}
+// Own data listener (preload allows several): record history, then redraw if the tab is open.
+window.fl.onData(d => { try { recordMkt(d); } catch (e) { console.error('market rec', e); } if (typeof view !== 'undefined' && view === 'market') safeRender(); });
+window.mktView = { render: safeRender, select: id => { selMkt = id; } };
+})();
