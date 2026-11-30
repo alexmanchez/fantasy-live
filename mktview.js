@@ -116,12 +116,13 @@ function mktFfCheck(p, m, d) {
   return `<div class="card sm"><div class="h"><span>Cross-check: Kalshi fantasy-points line</span><span class="sm" style="text-transform:none;letter-spacing:0">settles on Sleeper full-PPR, not your league's scoring</span></div><div style="display:flex;gap:18px;flex-wrap:wrap">${rows.join('')}</div></div>`;
 }
 
-const avgs = {}; // pid -> { v, n } from the ESPN game log (league scoring); fetched once per player
+const avgs = {}, logs = {}, bioC = {}; // per player: season avg, full game log, ESPN bio; fetched once each
 function seasonAvg(p) {
   if (p.id <= 0) return null;
   if (!(p.id in avgs)) {
     avgs[p.id] = null;
     window.fl.gamelog(p.id).then(g => {
+      logs[p.id] = g || { rows: [] };
       const played = ((g && g.rows) || []).filter(r => r.played && r.fpts != null);
       const v = g && g.avg != null ? g.avg : played.length ? played.reduce((a, r) => a + r.fpts, 0) / played.length : null;
       avgs[p.id] = v != null ? { v, n: played.length } : null;
@@ -129,6 +130,73 @@ function seasonAvg(p) {
     }).catch(() => {});
   }
   return avgs[p.id];
+}
+function bioOf(p) {
+  if (p.id <= 0) return null;
+  if (!(p.id in bioC)) { bioC[p.id] = null; window.fl.player(p.id).then(b => { bioC[p.id] = b || {}; if (view === 'market') safeRender(); }).catch(() => {}); }
+  return bioC[p.id];
+}
+
+// Points per game this season (league scoring) with the season average, last-3 form and this week's market projection.
+function mktLogChart(rows, avg, m, wk) {
+  const W = 560, H = 150, P = 24, games = rows.filter(r => r.wk < wk || r.played);
+  const maxV = Math.max(m.ceil, ...games.map(r => r.fpts || 0), avg || 0, 1) * 1.1;
+  const n = games.length + 1, bw = (W - 2 * P) / n, Y = v => H - 20 - v / maxV * (H - 34);
+  const bars = games.map((r, i) => {
+    const x = P + i * bw;
+    if (!r.played) return `<text x="${x + bw / 2}" y="${H - 24}" fill="var(--dim)" font-size="9" text-anchor="middle">${r.opp === 'BYE' ? 'bye' : 'dnp'}</text><text x="${x + bw / 2}" y="${H - 6}" fill="var(--dim)" font-size="9" text-anchor="middle">${r.wk}</text>`;
+    const v = r.fpts || 0, col = avg != null && v >= avg ? 'var(--green)' : 'var(--pink)';
+    return `<rect x="${(x + 2).toFixed(1)}" y="${Y(v).toFixed(1)}" width="${(bw - 4).toFixed(1)}" height="${(H - 20 - Y(v)).toFixed(1)}" rx="2" fill="${col}" opacity=".8"><title>Wk ${r.wk} ${r.opp}: ${f1(v)} pts${r.proj != null ? ` (ESPN proj ${f1(r.proj)})` : ''}</title></rect>
+      ${r.proj != null ? `<line x1="${(x + 2).toFixed(1)}" x2="${(x + bw - 2).toFixed(1)}" y1="${Y(r.proj).toFixed(1)}" y2="${Y(r.proj).toFixed(1)}" stroke="var(--tx)" stroke-width="1.5" opacity=".55"/>` : ''}
+      <text x="${x + bw / 2}" y="${H - 6}" fill="var(--dim)" font-size="9" text-anchor="middle">${r.wk}</text>`;
+  }).join('');
+  const x = P + games.length * bw;
+  const now = `<rect x="${(x + 2).toFixed(1)}" y="${Y(m.ceil).toFixed(1)}" width="${(bw - 4).toFixed(1)}" height="${(Y(m.floor) - Y(m.ceil)).toFixed(1)}" rx="2" fill="var(--bbg)" stroke="var(--blue)" stroke-dasharray="3 2"><title>This week: market ${f1(m.mean)} (floor ${f1(m.floor)}, ceiling ${f1(m.ceil)})</title></rect>
+    <line x1="${(x + 2).toFixed(1)}" x2="${(x + bw - 2).toFixed(1)}" y1="${Y(m.mean).toFixed(1)}" y2="${Y(m.mean).toFixed(1)}" stroke="var(--blue)" stroke-width="2.5"/><text x="${x + bw / 2}" y="${H - 6}" fill="var(--blue)" font-size="9" text-anchor="middle">${wk}</text>`;
+  const avgL = avg != null ? `<line x1="${P}" x2="${W - P}" y1="${Y(avg).toFixed(1)}" y2="${Y(avg).toFixed(1)}" stroke="var(--gold)" stroke-width="1.5" stroke-dasharray="2 3"/><text x="${W - P + 2}" y="${Y(avg) + 3}" fill="var(--gold)" font-size="10">${f1(avg)}</text>` : '';
+  return `<svg viewBox="0 0 ${W + 10} ${H}" width="100%" style="display:block">${bars}${now}${avgL}</svg>
+    <div class="sm mut" style="display:flex;gap:14px;flex-wrap:wrap;margin-top:4px"><span><span class="g">■</span>/<span class="p">■</span> above / below season avg</span><span>─ ESPN proj that week</span><span class="gold">┄ season avg</span><span class="bl">▭ this week: market floor–ceiling, line = projection</span></div>`;
+}
+
+function mktPlayerInfo(p, m, av) {
+  const g = logs[p.id], b = bioOf(p) || {}, wk = S.week || 99;
+  const rows = (g && g.rows) || [];
+  const played = rows.filter(r => r.played && r.fpts != null);
+  const last3 = played.slice(-3), l3 = last3.length ? last3.reduce((a, r) => a + r.fpts, 0) / last3.length : null;
+  const beat = played.filter(r => r.fpts >= m.mean).length;
+  const hi = played.length ? Math.max(...played.map(r => r.fpts)) : null, lo = played.length ? Math.min(...played.map(r => r.fpts)) : null;
+  const touches = r => (r.car || 0) + (r.tgt != null ? r.tgt : (r.rec || 0));
+  const tAvg = played.length ? played.reduce((a, r) => a + touches(r), 0) / played.length : null, tL3 = last3.length ? last3.reduce((a, r) => a + touches(r), 0) / last3.length : null;
+  const pos = (g && g.pos) || p.pos;
+  const cols = pos === 'QB' ? [['C/A', r => r.att != null ? `${r.cmp ?? 0}/${r.att}` : null], ['Pass yds', r => r.passYds], ['Pass TD', r => r.passTd], ['INT', r => r.int], ['Car', r => r.car], ['Rush yds', r => r.rushYds], ['Rush TD', r => r.rushTd]]
+    : pos === 'RB' ? [['Car', r => r.car], ['Rush yds', r => r.rushYds], ['Rush TD', r => r.rushTd], ['Tgt', r => r.tgt], ['Rec', r => r.rec], ['Rec yds', r => r.recYds], ['Rec TD', r => r.recTd]]
+    : [['Tgt', r => r.tgt], ['Rec', r => r.rec], ['Rec yds', r => r.recYds], ['Rec TD', r => r.recTd], ['Car', r => r.car], ['Rush yds', r => r.rushYds]];
+  const v = x => x == null ? '<span class="dim">–</span>' : typeof x === 'number' ? (Number.isInteger(x) ? x : x.toFixed(1)) : esc(x);
+  const info = [['Team', b.team || p.g.ab], ['Position', b.pos || p.pos], ['Age', b.age], ['Ht / Wt', b.height && `${b.height}, ${b.weight}`], ['Experience', b.exp], ['College', b.college], ['Status', p.inj && p.inj !== 'ACTIVE' ? p.inj.replace(/_/g, ' ') : 'Active'], ['Rostered', g && g.owned != null ? Math.round(g.owned) + '%' : null], ['This week', `${p.g.vs || ''} · ${p.g.state === 'LIVE' ? (p.g.clock || 'live') : p.g.kick || ''}`]].filter(x => x[1]);
+  const tile = (lab, val, sub, cls = '') => `<div><div class="mut sm">${lab}</div><div class="pts ${cls}" style="font-size:24px">${val}</div>${sub ? `<div class="sm dim">${sub}</div>` : ''}</div>`;
+  return `<div class="card">
+    <div class="h"><span>Player</span><span class="sm" style="text-transform:none;letter-spacing:0">ESPN game log · your league's scoring</span></div>
+    <div style="display:grid;grid-template-columns:minmax(220px,300px) 1fr;gap:20px;align-items:start">
+      <div>
+        <div style="display:flex;gap:12px;align-items:center;margin-bottom:10px">${b.head || p.head ? `<img src="${esc(b.head || p.head)}" alt="" style="width:64px;height:64px;border-radius:50%;object-fit:cover;background:var(--card2)">` : ''}
+          <div><b style="font-size:16px">${esc(b.name || p.full || p.n)}</b><div class="mut sm">${esc([b.jersey, b.posAb || p.pos, b.teamAb || p.g.ab].filter(Boolean).join(' · '))}</div></div></div>
+        <div class="sm" style="display:grid;grid-template-columns:auto 1fr;gap:4px 12px">${info.map(([k, x]) => `<span class="mut">${esc(k)}</span><span${k === 'Status' && x !== 'Active' ? ' class="p"' : ''}>${esc(x)}</span>`).join('')}</div>
+      </div>
+      <div>
+        <div style="display:flex;gap:24px;flex-wrap:wrap;margin-bottom:8px">
+          ${tile('Season avg', av ? f1(av.v) : '–', av ? `${av.n} games` : '', 'gold')}
+          ${tile('Last 3', l3 != null ? f1(l3) : '–', l3 != null && av ? `${sgn(l3 - av.v)} vs avg` : '')}
+          ${tile('High / low', hi != null ? `${f1(hi)} / ${f1(lo)}` : '–', '')}
+          ${tile(`Beat ${f1(m.mean)}`, played.length ? `${beat}/${played.length}` : '–', 'games at or above this week\'s market proj', 'bl')}
+          ${tile(pos === 'QB' ? 'Rush att / g' : 'Touches / g', tAvg != null ? f1(pos === 'QB' ? played.reduce((a, r) => a + (r.car || 0), 0) / played.length : tAvg) : '–', tL3 != null && pos !== 'QB' ? `last 3: ${f1(tL3)}` : pos === 'QB' ? '' : 'carries + targets')}
+        </div>
+        ${g ? (played.length ? mktLogChart(rows, av && av.v, m, wk) : '<div class="dim sm">No games played this season yet.</div>') : '<div class="dim sm">Loading game log…</div>'}
+      </div>
+    </div>
+    ${played.length ? `<div style="overflow-x:auto;margin-top:12px"><table class="sm" style="width:100%;border-collapse:collapse;white-space:nowrap"><thead><tr class="mut"><th style="text-align:left;font-weight:500">Wk</th><th style="text-align:left;font-weight:500">Opp</th><th style="text-align:right;font-weight:500">Pts</th><th style="text-align:right;font-weight:500">ESPN proj</th>${cols.map(c => `<th style="text-align:right;font-weight:500">${c[0]}</th>`).join('')}</tr></thead><tbody>
+      ${rows.filter(r => r.wk < wk || r.played).slice().reverse().map(r => `<tr style="border-top:1px solid var(--line)${r.played ? '' : ';opacity:.5'}"><td style="padding:5px 0">${r.wk}</td><td>${esc(r.opp)}</td><td style="text-align:right"><b class="${!r.played ? '' : av && r.fpts >= av.v ? 'g' : 'p'}">${r.played ? f1(r.fpts) : r.opp === 'BYE' ? 'bye' : 'dnp'}</b></td><td style="text-align:right" class="mut">${r.proj != null ? f1(r.proj) : '–'}</td>${cols.map(c => `<td style="text-align:right">${r.played ? v(c[1](r)) : ''}</td>`).join('')}</tr>`).join('')}
+    </tbody></table></div>` : ''}
+  </div>`;
 }
 
 function renderMkt() {
@@ -186,6 +254,7 @@ function renderMkt() {
         <div class="card"><div class="h"><span>Over time</span><span class="sm" style="text-transform:none;letter-spacing:0">since the app opened</span></div>${mktLineChart(mktH[p.id], av && av.v)}</div>
       </div>
 
+      ${mktPlayerInfo(p, m, av)}
       <div style="text-align:center"><button id="mMath" data-mmath="1">${mktMath ? 'Hide the full math ▴' : 'Show the full math (stat table and every price ladder) ▾'}</button></div>
       ${mktMath ? `
       <div class="card"><div class="h"><span>Where the points come from</span><span class="sm" style="text-transform:none;letter-spacing:0">expected stat × your league's points per unit</span></div>
