@@ -365,7 +365,8 @@ function gameCard(g0) {
   const ballA = sp && sp.possAway ? '<span class="poss">●</span>' : '', ballH = sp && sp.possHome ? '<span class="poss">●</span>' : '';
   const k = g.kalshi, pm = g.pm;
   const ew = g.espnHomeWP;
-  const net = bg ? bg.net : 0;
+  const net = bg ? bg.net : 0, sumRem = a => a.reduce((t, p) => t + Math.max(0, p.rem || 0), 0);
+  const myRem = bg ? sumRem(bg.me) : 0, opRem = bg ? sumRem(bg.op) : 0;
   const chips = bg ? [...bg.me.map(p => `<span class="pc">${esc(p.n)} <b>${f1(p.act)}</b>${p.rem > .2 ? ` <span class="mut">→${f1(p.live)}</span>` : ''}</span>`), ...bg.op.map(p => `<span class="pc op">${esc(p.n)} <b>${f1(p.act)}</b>${p.rem > .2 ? ` <span class="mut">→${f1(p.live)}</span>` : ''}</span>`)].join('') : '';
   return `<div class="gc ${live ? 'live' : ''} clk2" data-gid="${g.id}">
     <div class="row">
@@ -381,9 +382,9 @@ function gameCard(g0) {
       <span class="src">POLY</span><span class="px">${pm && pm.away != null ? `<b>${pc(pm.away)}%</b>` : '<span class="mut">–</span>'}</span><span class="px">${pm && pm.home != null ? `<b>${pc(pm.home)}%</b>` : '<span class="mut">–</span>'}</span>
       ${ew != null ? `<span class="src">ESPN</span><span class="px"><b>${pc(1 - ew)}%</b></span><span class="px"><b>${pc(ew)}%</b></span>` : ''}
     </div>
-    ${live && g.sit.last ? `<div class="lp" title="${esc(g.sit.last)}">${K ? '<span class="ksrc">KALSHI LIVE</span> ' : ''}Last play: ${esc(g.sit.last)}</div>` : ''}
+    ${live && g.sit.last ? `<div class="lp" title="${esc(g.sit.last)}">Last play: ${esc(g.sit.last)}</div>` : ''}
     ${chips ? `<div class="chips">${chips}</div>` : ''}
-    ${bg && g.state !== 'post' && Math.abs(net) > .2 ? `<div class="sm" style="margin-top:6px">Net for you: <b class="${net > 0 ? 'g' : 'p'}">${net > 0 ? '+' : ''}${f1(net)}</b> projected</div>` : ''}
+    ${bg && g.state !== 'post' && Math.abs(net) > .2 ? `<div class="sm" style="margin-top:6px" title="Projected fantasy points your players and your opponent's players still have left to score in this game. The difference is how much this game should move your matchup from here.">Still to score here: you <b>${f1(myRem)}</b> · opp <b>${f1(opRem)}</b> · <b class="${net > 0 ? 'g' : 'p'}">+${f1(Math.abs(net))} for ${net > 0 ? 'you' : 'them'}</b></div>` : ''}
   </div>`;
 }
 function renderGames() {
@@ -391,7 +392,9 @@ function renderGames() {
   const so = g => ({ in: 0, pre: 1, post: 2 }[g.state] ?? 3) * 1e13 + new Date(g.date).getTime();
   let mine = all.filter(g => g.mine);
   if (!d.me) mine = all.filter(g => g.state === 'in');
-  const go = gameOrder(); mine.sort((a, b) => { const ia = go.indexOf(String(a.id)), ib = go.indexOf(String(b.id)); if (ia >= 0 || ib >= 0) return (ia < 0 ? 1e9 : ia) - (ib < 0 ? 1e9 : ib); return so(a) - so(b); });
+  // live first, then upcoming, then final; a dragged order only applies inside each group
+  const grp = g => ({ in: 0, pre: 1, post: 2 }[g.state] ?? 3);
+  const go = gameOrder(); mine.sort((a, b) => { if (grp(a) !== grp(b)) return grp(a) - grp(b); const ia = go.indexOf(String(a.id)), ib = go.indexOf(String(b.id)); if (ia >= 0 || ib >= 0) return (ia < 0 ? 1e9 : ia) - (ib < 0 ? 1e9 : ib); return so(a) - so(b); });
   $('gcount').textContent = mine.length ? `${mine.filter(g => g.state === 'in').length} live · ${mine.length} total` : '';
   if (!DRAG.on) setH($('games'), mine.length ? mine.map(g => `<div class="gwrap" data-wg="${g.id}">${gameCard(g).replace('<div class="gc ', '<div class="gc ')}</div>`).join('') : `<div class="card empty">No games to show yet.</div>`);
   const rest = all.filter(g => !mine.includes(g)).sort((a, b) => so(a) - so(b));
@@ -571,7 +574,7 @@ async function renderPlayer(el, p) {
         return `<div class="bigfield clk2" data-gid="${G.id}" style="margin:0">
           <div class="bfh">${sc(G.away)}<div class="bfs"><span class="bfn">${G.state === 'pre' ? '' : G.away.score}</span>${sp && sp.possAway ? '<span class="poss">●</span>' : ''}<div class="bfc">${G.state === 'in' ? `<span class="g">${esc(G.detail)}</span>` : G.state === 'post' ? 'Final' : esc(new Date(G.date).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }))}<div class="mut sm">${esc(G.sit.dd || '')}${G.sit.red && G.state === 'in' ? ' · <span class="rz">RED ZONE</span>' : ''}</div></div>${sp && sp.possHome ? '<span class="poss">●</span>' : ''}<span class="bfn">${G.state === 'pre' ? '' : G.home.score}</span></div>${sc(G.home).replace('class="bft"', 'class="bft r"')}</div>
           ${field(G)}
-          ${G.state === 'in' && G.sit.last ? `<div class="lp" style="font-size:12.5px;white-space:normal">${K ? '<span class="ksrc">KALSHI LIVE</span> ' : ''}${esc(G.sit.last)}</div>` : ''}
+          ${G.state === 'in' && G.sit.last ? `<div class="lp" style="font-size:12.5px;white-space:normal">${esc(G.sit.last)}</div>` : ''}
         </div>`; })() : '<div class="mut">No game this week.</div>'}</div>
     </div>
     <div class="side-h" style="margin:16px 2px 8px">Kalshi props <span class="mut sm" style="font-weight:400">· click any line for its price chart</span></div>
@@ -849,7 +852,7 @@ function gamecast(g) {
           <div><span>${viewing ? 'Drive' : 'This drive'}</span><b>${esc((viewing || cur || {}).desc || '–')}</b></div>
           <div><span>Result</span><b class="${/Touchdown|Field Goal|TD|FG/i.test(resultTxt) ? 'gold' : ''}">${esc(resultTxt)}</b></div>
         </div>
-        ${G0.state === 'in' && G0.sit.last && !viewing ? `<div class="lastplay"><span class="mut sm">LAST PLAY</span>${K ? ' <span class="ksrc">KALSHI LIVE</span>' : ''}<div>${esc(G0.sit.last)}</div></div>` : ''}
+        ${G0.state === 'in' && G0.sit.last && !viewing ? `<div class="lastplay"><span class="mut sm">LAST PLAY</span><div>${esc(G0.sit.last)}</div></div>` : ''}
       </div>
       <div class="gcside">
         <table class="lsc"><thead><tr><th></th><th>1</th><th>2</th><th>3</th><th>4</th><th>OT</th><th>T</th></tr></thead><tbody>
@@ -942,8 +945,9 @@ function flip(container, sel, mutate) {
 }
 document.addEventListener('pointerdown', e => {
   if (e.button !== 0) return;
-  const h = e.target.closest('.dh');
-  if (h) { const w = h.closest('.wdg'); if (!w) return; e.preventDefault(); e.stopPropagation(); DRAG.pending = { el: w, kind: 'wdg', x: e.clientX, y: e.clientY }; return; }
+  // widgets: grab the header (title row); buttons and links in it still click
+  const h = e.target.closest('.wdg .h, .wdg .side-h');
+  if (h && !e.target.closest('button, a, input, select, [data-pid], [data-tk], [data-gid]')) { const w = h.closest('.wdg'); if (!w) return; DRAG.pending = { el: w, kind: 'wdg', x: e.clientX, y: e.clientY }; return; }
   // game cards: grab anywhere on the card; a plain click still opens the game / player / prop
   const g = e.target.closest('#games > .gwrap');
   if (g) DRAG.pending = { el: g, kind: 'game', x: e.clientX, y: e.clientY };
@@ -959,7 +963,10 @@ function startDrag(p, e) {
   document.body.appendChild(ghost); DRAG.ghost = ghost;
   el.style.display = 'none';
   document.body.classList.add('is-dragging');
+  const sel = window.getSelection && window.getSelection(); if (sel) sel.removeAllRanges();
 }
+// a drag must never start a text selection or the browser's own drag image (the faded copy of selected text)
+for (const ev of ['selectstart', 'dragstart']) document.addEventListener(ev, e => { if (DRAG.pending || DRAG.on) e.preventDefault(); });
 let scrollTimer = null;
 document.addEventListener('pointermove', e => {
   if (DRAG.pending && !DRAG.on) { if (Math.hypot(e.clientX - DRAG.pending.x, e.clientY - DRAG.pending.y) < 5) return; startDrag(DRAG.pending, e); }
@@ -1001,5 +1008,5 @@ function endDrag() {
 document.addEventListener('pointerup', endDrag);
 window.addEventListener('blur', endDrag);
 // swallow the click that follows a drag on a game card
-window.addEventListener('click', e => { if ((e.target.closest && e.target.closest('.dh')) || (DRAG.on || (DRAG.justDragged && Date.now() - DRAG.justDragged < 400))) { e.stopPropagation(); e.preventDefault(); } }, true);
+window.addEventListener('click', e => { if ((DRAG.on || (DRAG.justDragged && Date.now() - DRAG.justDragged < 400))) { e.stopPropagation(); e.preventDefault(); } }, true);
 applyLayout();

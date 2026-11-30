@@ -437,9 +437,6 @@ body{padding-bottom:62px}
 
 /* draggable widgets */
 .wdg{position:relative;min-width:0;display:flex;flex-direction:column;gap:10px}
-.dh{position:absolute;top:6px;left:50%;transform:translateX(-50%);z-index:4;width:44px;height:16px;display:grid;place-items:center;font-size:13px;line-height:1;color:var(--dim);background:var(--card2);border:1px solid var(--line2);border-radius:6px;cursor:grab;opacity:0;transition:opacity .15s;user-select:none}
-.wdg:hover>.dh,.gc:hover>.dh{opacity:1}
-.dh:active{cursor:grabbing}
 .wdg.dragging,.gwrap.dragging{opacity:.35}
 .wcol.drop-target{outline:2px dashed rgba(0,194,122,.35);outline-offset:4px;border-radius:14px}
 .gc{position:relative}
@@ -451,7 +448,10 @@ body{padding-bottom:62px}
 .dghost .dh{opacity:1}
 body.is-dragging{cursor:grabbing !important}
 body.is-dragging *{cursor:grabbing !important}
-.dh{width:56px;height:18px;top:4px}
+/* widgets drag by their header (no grip box); nothing selects while a drag is pending or running */
+.wdg .h,.wdg .side-h{cursor:grab;user-select:none;-webkit-user-select:none}
+.wdg .h button,.wdg .side-h button{cursor:pointer}
+body.is-dragging,body.is-dragging *{user-select:none !important;-webkit-user-select:none !important}
 
 #games .gc{user-select:none;-webkit-user-select:none;cursor:grab}
 #games .gc .clk2,#games .gc [data-tk],#games .gc [data-pid]{cursor:pointer}
