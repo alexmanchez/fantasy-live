@@ -46,17 +46,17 @@ function rung(m, kind, ser) {
   else if (m.strike != null && isFinite(m.strike)) t = Math.floor(Number(m.strike)) + 1;
   else if (ser === 'KXNFLTD') t = 1; // "anytime TD" with no number
   if (t == null || !isFinite(t)) return null;
-  let p = null;
-  if (m.status === 'finalized' || m.status === 'settled') p = m.result === 'yes' ? 1 : m.result === 'no' ? 0 : null;
-  if (p == null && m.hit) p = 1;
+  let p = null, src = '';
+  if (m.status === 'finalized' || m.status === 'settled') { p = m.result === 'yes' ? 1 : m.result === 'no' ? 0 : null; src = 'settled'; }
+  if (p == null && m.hit) { p = 1; src = 'hit'; }
   if (p == null) {
     const { bid, ask, last } = m;
-    if (bid != null && ask != null && ask > 0 && ask - bid <= 0.2) p = (bid + ask) / 2;
-    else if (last != null && last > 0) p = last;
-    else if (ask != null && ask > 0) p = ask / 2; // only an ask posted: it's an upper bound
+    if (bid != null && ask != null && ask > 0 && ask - bid <= 0.2) { p = (bid + ask) / 2; src = 'mid'; }
+    else if (last != null && last > 0) { p = last; src = 'last'; }
+    else if (ask != null && ask > 0) { p = ask / 2; src = 'ask/2'; } // only an ask posted: it's an upper bound
   }
   if (p == null || !isFinite(p)) return null;
-  return { t, p: clamp(p, 0, 1) };
+  return { t, p: clamp(p, 0, 1), src };
 }
 
 // Pool-adjacent-violators: make survival probs non-increasing in t.
@@ -199,11 +199,11 @@ function ptsOf(o, ids, w) {
  * @param opt    { w: weights, act, proj, frac, a: {st, ap}, pr: {st, ap} }
  *               act/proj = ESPN totals; frac = share of the game left (1 pre-game);
  *               a / pr = ESPN actual / projected stat + appliedStat maps (by stat id)
- * @returns { mean, floor, ceil, cov: [labels] } or null when no ladder is usable
+ * @returns { mean, floor, ceil, cov: [labels], det: breakdown for the Market tab } or null when no ladder is usable
  */
 function project(items, opt) {
   const w = opt.w || DEF_W;
-  const dists = [], keys = [];
+  const dists = [], keys = [], raws = [];
   for (const it of items || []) {
     const k = BY_SER[it.ser];
     if (!k || keys.includes(k)) continue;
@@ -214,6 +214,10 @@ function project(items, opt) {
     const d = S.kind === 'cont' ? contDist(rs, cur) : countDist(rs, cur);
     if (!d) continue;
     dists.push(d); keys.push(k);
+    // what we read off the ladder, for the breakdown view
+    const fair = new Map(rs.map(r => [r.t, r.p]));
+    raws.push({ cur, rungs: (it.ladder || []).map(m => ({ m, r: rung(m, S.kind, S.ser) })).filter(x => x.r).sort((a, b) => a.r.t - b.r.t)
+      .map(({ m, r }) => ({ line: String(m.line || r.t + '+'), t: r.t, raw: Math.round(r.p * 1000) / 1000, src: r.src, fair: r.t <= cur ? 1 : (fair.has(r.t) ? Math.round(fair.get(r.t) * 1000) / 1000 : null) })) });
   }
   if (!keys.length) return null;
 
@@ -233,6 +237,7 @@ function project(items, opt) {
   const L = cholesky(C) || C.map((r, i) => r.map((_, j) => (i === j ? 1 : 0)));
   const rand = rng(hash(keys.join("|"))); // fixed seed per stat set: stable numbers, and ESPN-side changes shift the result exactly
   const z = new Array(n), out = new Float64Array(N_SIMS);
+  const xs = keys.map(() => new Float64Array(N_SIMS));
   let sum = 0;
   for (let s = 0; s < N_SIMS; s++) {
     for (let i = 0; i < n; i++) { // Box-Muller
@@ -243,13 +248,39 @@ function project(items, opt) {
     for (let i = 0; i < n; i++) {
       let c = 0;
       for (let j = 0; j <= i; j++) c += L[i][j] * z[j];
-      pts += unit[i] * dists[i].q(clamp(Phi(c), 1e-6, 1 - 1e-6));
+      const x = dists[i].q(clamp(Phi(c), 1e-6, 1 - 1e-6));
+      xs[i][s] = x;
+      pts += unit[i] * x;
     }
     out[s] = pts; sum += pts;
   }
   out.sort();
   const r1 = x => Math.round(x * 10) / 10;
-  return { mean: r1(sum / N_SIMS), floor: r1(out[Math.floor(0.1 * N_SIMS)]), ceil: r1(out[Math.floor(0.9 * N_SIMS)]), cov: keys.map(k => STATS[k].label) };
+  const q = (arr, f) => arr[Math.min(arr.length - 1, Math.floor(f * arr.length))];
+  // ---- breakdown for the Market tab ----
+  const stats = keys.map((k, i) => {
+    const S = STATS[k], a = xs[i];
+    let m = 0; for (let s = 0; s < N_SIMS; s++) m += a[s]; m /= N_SIMS;
+    const sorted = Float64Array.from(a).sort();
+    const cont = S.kind === 'cont';
+    const rungs = raws[i].rungs.map(r => {
+      const thr = cont ? r.t - 0.5 : r.t;
+      let c = 0; for (let s = 0; s < N_SIMS; s++) if (a[s] >= thr) c++;
+      return { ...r, model: Math.round(c / N_SIMS * 1000) / 1000 };
+    });
+    return { key: k, label: S.label, kind: S.kind, unit: Math.round(unit[i] * 1000) / 1000, cur: raws[i].cur, exp: Math.round(m * (cont ? 1 : 100)) / (cont ? 1 : 100), lo: Math.round(q(sorted, 0.1)), hi: Math.round(q(sorted, 0.9)), pts: r1(m * unit[i]), rungs };
+  });
+  const lo = q(out, 0.01), hi = Math.max(lo + 1, q(out, 0.99)), NB = 24, step = (hi - lo) / NB, bins = new Array(NB).fill(0);
+  for (let s = 0; s < N_SIMS; s++) bins[clamp(Math.floor((out[s] - lo) / step), 0, NB - 1)]++;
+  const corr = [];
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) if (C[i][j]) corr.push([STATS[keys[i]].label, STATS[keys[j]].label, C[i][j]]);
+  const det = {
+    stats, corr, sims: N_SIMS,
+    rest: { act: r1(Math.max(0, (opt.act || 0) - ptsOf(opt.a, ids, w))), proj: r1(restProj), frac: Math.round(frac * 100) / 100, pts: r1(rest), noDetail: !hasPr && (opt.proj || 0) > 0 },
+    hist: { lo: r1(lo), step: Math.round(step * 100) / 100, bins },
+    p: { p25: r1(q(out, 0.25)), p50: r1(q(out, 0.5)), p75: r1(q(out, 0.75)) },
+  };
+  return { mean: r1(sum / N_SIMS), floor: r1(q(out, 0.1)), ceil: r1(q(out, 0.9)), cov: keys.map(k => STATS[k].label), det };
 }
 
 // Memoized wrapper: identical inputs (same prices, stats, game fraction) reuse the last result.

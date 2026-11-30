@@ -49,7 +49,7 @@ test('anytime TD at 39% fits a Poisson mean near 0.5', () => {
 });
 
 test('rung falls back to floor_strike and bid/ask mid', () => {
-  assert.deepStrictEqual(MP._t.rung({ line: 'over', strike: 59.5, bid: 0.48, ask: 0.52, status: 'active' }, 'cont', 'KXNFLRECYDS'), { t: 60, p: 0.5 });
+  assert.deepStrictEqual(MP._t.rung({ line: 'over', strike: 59.5, bid: 0.48, ask: 0.52, status: 'active' }, 'cont', 'KXNFLRECYDS'), { t: 60, p: 0.5, src: 'mid' });
   assert.strictEqual(MP._t.rung({ line: 'x', status: 'active' }, 'cont', 'KXNFLRECYDS'), null);
 });
 
@@ -61,4 +61,13 @@ test('no per-stat ESPN projection -> does not add the whole ESPN projection on t
   const base = MP.project(wr, { w: W, act: 0, proj: 0, frac: 1 });
   const r = MP.project(wr, { w: W, act: 0, proj: 15, frac: 1 });
   assert.strictEqual(r.mean, base.mean);
+});
+
+test('breakdown: per-stat expectations add up to the projection', () => {
+  const r = MP.project(wr, { w: W, act: 0, proj: 15, frac: 1, pr: { st: {}, ap: { 42: 6, 53: 4, 43: 3 } } });
+  const sum = r.det.stats.reduce((a, s) => a + s.pts, 0) + r.det.rest.pts;
+  assert.ok(Math.abs(sum - r.mean) < 0.3, `${sum} vs ${r.mean}`);
+  assert.strictEqual(r.det.hist.bins.reduce((a, b) => a + b, 0), r.det.sims);
+  // the fitted model should reproduce the market's ladder closely
+  for (const s of r.det.stats) for (const g of s.rungs) assert.ok(Math.abs(g.model - g.fair) < 0.05, `${s.label} ${g.line} ${g.model} vs ${g.fair}`);
 });
