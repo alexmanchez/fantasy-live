@@ -368,10 +368,11 @@ const sgn = v => { const h = Math.round(v * 2) / 2; return h === 0 ? 'PK' : (h >
 // Kalshi spread/total ladders (main.js linesCached): margin = home minus away, median of the ladder
 function klineRows(L, live) {
   if (!L) return '';
-  const cell = t => `<span class="px"><b>${t}</b></span>`;
+  const cell = (t, fav) => `<span class="px${fav ? ' fav' : ''}"><b>${t}</b></span>`;
+  const fh = L.margin != null && Math.round(L.margin * 2) > 0, fa = L.margin != null && Math.round(L.margin * 2) < 0;
   const tip = live ? 'Kalshi-implied final' : 'Kalshi line';
-  return (L.margin != null ? `<span class="src" title="${tip} spread">SPREAD</span>${cell(sgn(L.margin))}${cell(sgn(-L.margin))}` : '')
-    + (L.away != null ? `<span class="src" title="${tip} points (total ${half(L.total)})">${live ? 'FINAL' : 'POINTS'}</span>${cell(f1(L.away))}${cell(f1(L.home))}` : L.total != null ? `<span class="src">TOTAL</span><span class="px" style="grid-column:span 2;justify-content:center"><b>${half(L.total)}</b></span>` : '');
+  return (L.margin != null ? `<span class="src" title="${tip} spread">SPREAD</span>${cell(sgn(L.margin), fa)}${cell(sgn(-L.margin), fh)}` : '')
+    + (L.away != null ? `<span class="src" title="${tip} points (total ${half(L.total)})">${live ? 'FINAL' : 'POINTS'}</span>${cell(f1(L.away), fa)}${cell(f1(L.home), fh)}` : L.total != null ? `<span class="src">TOTAL</span><span class="px" style="grid-column:span 2;justify-content:center"><b>${half(L.total)}</b></span>` : '');
 }
 // Odds cell: a faint fill as wide as the win chance; the favorite's fill is tinted, the underdog's is neutral.
 function oddsCell(p, inner) {
