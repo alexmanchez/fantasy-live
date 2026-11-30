@@ -743,6 +743,7 @@ function renderStrip() {
   const fid = pendingFocus != null ? pendingFocus : (S.focusId || S.myId);
   if (pendingFocus != null && S.focusId === pendingFocus) pendingFocus = null;
   const lg = [...S.league].sort((a, b) => ((b.h.id === S.myId || b.a.id === S.myId) - (a.h.id === S.myId || a.a.id === S.myId)));
+  el.style.setProperty('--sn', lg.length); el.style.setProperty('--sh', Math.ceil(lg.length / 2));
   const tl = t => t.logo ? `<img src="${esc(t.logo)}" alt="">` : `<span class="ini">${esc(t.name.split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase())}</span>`;
   setH(el, lg.map(m => { const on = m.h.id === fid || m.a.id === fid, mine = m.h.id === S.myId || m.a.id === S.myId;
     const row = t => `<div class="sr" ${mine ? '' : `data-mu="${t.id}"`}>${tl(t)}<span class="sn ${t.id === S.myId ? 'g' : ''}">${esc(t.name)}</span><b>${(Math.round(t.act * 100) / 100).toFixed(2)}</b></div>`;

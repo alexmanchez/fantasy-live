@@ -281,6 +281,11 @@ body{padding-bottom:44px}
 .sr img,.sr .ini{width:22px;height:22px;border-radius:5px;object-fit:cover;font-size:9px}
 .sn{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sr b{font-variant-numeric:tabular-nums}
+/* league strip: one row sharing the full width on wide windows, two even rows below 1500px; never a scrollbar (--sn / --sh = matchups per row, set in renderStrip) */
+#strip{display:grid;grid-template-columns:repeat(var(--sn,6),minmax(0,1fr));overflow:hidden}
+@media (max-width:1500px){#strip{grid-template-columns:repeat(var(--sh,3),minmax(0,1fr))}}
+#strip .sm3{min-width:0;box-shadow:0 1px 0 var(--line)}
+#strip .sr{gap:6px}
 .fi{grid-template-columns:34px 1fr auto}
 .ftot{grid-column:2/-1;font-size:11.5px;margin-top:-2px;cursor:pointer;font-variant-numeric:tabular-nums}
 .tbar .tt{font-weight:700;color:var(--tx);font-variant-numeric:tabular-nums}
