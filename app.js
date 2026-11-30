@@ -23,20 +23,22 @@ const TILE = `<svg width="30" height="30" viewBox="0 0 24 24"><ellipse cx="12" c
 
 document.addEventListener('error', e => { if (e.target && e.target.tagName === 'IMG') e.target.style.visibility = 'hidden'; }, true);
 let lastKey = '';
-window.fl.onData(d => { const k = JSON.stringify({ ...d, t: 0 }); S = d; if (k === lastKey) return; lastKey = k; recordLive(d); render(); try { checkCelebrations(); } catch {} });
+window.fl.onData(d => { const k = JSON.stringify({ ...d, t: 0 }); S = d; if (k === lastKey) return; lastKey = k; recordLive(d); try { recordMkt(d); } catch {} render(); try { checkCelebrations(); } catch {} });
 $('bRefresh').onclick = () => { $('upd').textContent = 'refreshing…'; window.fl.refresh(); };
 $('bLogin').onclick = () => window.fl.login();
 $('bFs').onclick = () => window.fl.fullscreen();
 $('bSet').onclick = openSettings;
 let view = 'match', selPlayer = null, showBench = false;
 let showWP = true; try { showWP = localStorage.getItem('showWP') !== '0'; } catch {}
-function setView(v) { view = v; $('vMatch').classList.toggle('hid', v !== 'match'); $('vPlayers').classList.toggle('hid', v !== 'players'); $('vSeason').classList.toggle('hid', v !== 'season'); $('nMatch').classList.toggle('on', v === 'match'); $('nPlayers').classList.toggle('on', v === 'players'); $('nSeason').classList.toggle('on', v === 'season'); if (v === 'players' && S) renderPlayers(); if (v === 'season' && S) renderSeason(); window.scrollTo(0, 0); if (v === 'match' && S) renderMarket(); }
+function setView(v) { view = v; $('vMatch').classList.toggle('hid', v !== 'match'); $('vPlayers').classList.toggle('hid', v !== 'players'); $('vSeason').classList.toggle('hid', v !== 'season'); $('vMarket').classList.toggle('hid', v !== 'market'); $('nMarket').classList.toggle('on', v === 'market'); if (v === 'market' && S) renderMkt(); $('nMatch').classList.toggle('on', v === 'match'); $('nPlayers').classList.toggle('on', v === 'players'); $('nSeason').classList.toggle('on', v === 'season'); if (v === 'players' && S) renderPlayers(); if (v === 'season' && S) renderSeason(); window.scrollTo(0, 0); if (v === 'match' && S) renderMarket(); }
 $('nMatch').onclick = () => setView('match');
 $('nPlayers').onclick = () => { selPlayer = null; setView('players'); };
 $('nSeason').onclick = () => setView('season');
+$('nMarket').onclick = () => setView('market');
 document.addEventListener('click', e => {
   const mu = e.target.closest('[data-mu]'); if (mu) { focusTeam(Number(mu.dataset.mu)); return; }
   const tk = e.target.closest('[data-tk]'); if (tk) { e.stopPropagation(); openMarket(tk.dataset.tk, tk.dataset.lbl || ''); return; }
+  const mk = e.target.closest('[data-mkp]'); if (mk) { e.stopPropagation(); selMkt = Number(mk.dataset.mkp); openMu = null; $('modal').classList.add('hid'); setH($('modal'), ''); setView('market'); return; }
   const t = e.target.closest('[data-pid]'); if (t) { selPlayer = Number(t.dataset.pid); openMu = null; $('modal').classList.add('hid'); setH($('modal'), ''); setView('players'); return; }
   const g = e.target.closest('[data-gid]'); if (g && !e.target.closest('#market')) { selGame = g.dataset.gid; setView('match'); renderMarket(); setTimeout(() => $('market').scrollIntoView({ behavior: 'smooth', block: 'start' }), 30); }
 }, true);
@@ -51,7 +53,7 @@ function render() {
   else if (d.errors && d.errors.length) { ban.className = 'err'; ban.textContent = d.errors.join(' · '); }
   else setH(ban, '');
   $('crumb').textContent = d.week ? `${d.leagueName || 'League'} · Week ${d.week}` : 'NFL live';
-  renderStrip(); renderHero(); renderFeed(); if (openMu != null && openMatchup.redraw) openMatchup.redraw(); renderH2H(); renderMarket(); renderProps(); renderInsights(); renderLeague(); renderGames(); if (view === 'players') renderPlayers(); if (view === 'season') renderSeason();
+  renderStrip(); renderHero(); renderFeed(); if (openMu != null && openMatchup.redraw) openMatchup.redraw(); renderH2H(); renderMarket(); renderProps(); renderInsights(); renderLeague(); renderGames(); if (view === 'players') renderPlayers(); if (view === 'market') renderMkt(); if (view === 'season') renderSeason();
 }
 
 function renderHero() {
@@ -433,7 +435,7 @@ async function openSettings() {
 /* ---------- head-to-head lineup ---------- */
 const SLOT_ORD = ['QB', 'RB', 'WR', 'TE', 'FLEX', 'D/ST', 'K'];
 function mktTip(m) { return `Market-implied from Kalshi props (${m.cov.join(', ')}); everything else from ESPN. Floor/ceiling = 10th/90th percentile.`; }
-function mktLine(x) { const m = x.mkt; return m ? `<div class="sm bl" title="${esc(mktTip(m))}">mkt ${f1(m.mean)} <span class="dim">${f1(m.floor)}–${f1(m.ceil)}</span></div>` : ''; }
+function mktLine(x) { const m = x.mkt; return m ? `<div class="sm bl" data-mkp="${x.id}" style="cursor:pointer" title="${esc(mktTip(m))} Click for the breakdown.">mkt ${f1(m.mean)} <span class="dim">${f1(m.floor)}–${f1(m.ceil)}</span></div>` : ''; }
 function pts(x) {
   if (x.g.state === 'PRE') return `<span class="pts dim">–</span><div class="mut sm">proj ${f1(x.proj)}</div>${mktLine(x)}`;
   if (x.g.state === 'BYE') return `<span class="pts dim">BYE</span>`;
@@ -562,7 +564,7 @@ async function renderPlayer(el, p) {
     <div class="card tw" style="margin-top:14px">
       <div class="twl">
         <div class="h"><span>This week</span></div>
-        <div style="display:flex;gap:26px;align-items:flex-end"><div><div class="mut sm">Fantasy pts</div><div class="pts" style="font-size:52px">${f1(p.act)}</div></div><div><div class="mut sm">ESPN proj</div><div class="pts" style="font-size:30px">${f1(p.proj)}</div></div><div><div class="mut sm">Live proj</div><div class="pts" style="font-size:30px">${f1(p.live)}</div></div>${p.mkt ? `<div title="${esc(mktTip(p.mkt))}"><div class="mut sm">Market proj</div><div class="pts bl" style="font-size:30px">${f1(p.mkt.mean)} <span class="sm dim" style="font:11.5px Inter,sans-serif">${f1(p.mkt.floor)}–${f1(p.mkt.ceil)}</span></div></div>` : ''}</div>
+        <div style="display:flex;gap:26px;align-items:flex-end"><div><div class="mut sm">Fantasy pts</div><div class="pts" style="font-size:52px">${f1(p.act)}</div></div><div><div class="mut sm">ESPN proj</div><div class="pts" style="font-size:30px">${f1(p.proj)}</div></div><div><div class="mut sm">Live proj</div><div class="pts" style="font-size:30px">${f1(p.live)}</div></div>${p.mkt ? `<div data-mkp="${p.id}" style="cursor:pointer" title="${esc(mktTip(p.mkt))} Click for the breakdown."><div class="mut sm">Market proj</div><div class="pts bl" style="font-size:30px">${f1(p.mkt.mean)} <span class="sm dim" style="font:11.5px Inter,sans-serif">${f1(p.mkt.floor)}–${f1(p.mkt.ceil)}</span></div></div>` : ''}</div>
         <div style="margin-top:12px">${stat(p)}</div>
         ${bx.line || p.brk ? '' : '<div class="dim sm" style="margin-top:6px">No stats yet</div>'}
         <div class="h" style="margin-top:18px"><span>${esc(b.statsTitle || 'Season stats')}</span></div>
