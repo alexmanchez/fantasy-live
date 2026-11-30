@@ -1,10 +1,11 @@
 /* Sidebar game cards, the small SVG field, field position (spot), Kalshi live-data helpers and the Around the NFL list. */
 
-import { setH, $, esc, f1, pc, arrow, BALL, half, sgn, ORD } from './core.js';
+import { setH, $, esc, f1, BALL, half, sgn, ORD } from './core.js';
 import { S } from './state.js';
 import { gcField } from './gamecast.js';
 import { DRAG, gameOrder } from './layout.js';
 import { GC } from './gcengine.js';
+import { fairOf, chanceH, chgH, ageH } from './markets.js';
 
 export function spot(g) {
   const K = g.klive;
@@ -18,8 +19,13 @@ export function spot(g) {
   let pos = null;
   if (m) { const n = Number(m[2]); pos = m[1] === g.away.ab ? n : m[1] === g.home.ab ? 100 - n : null; }
   else if (/\b50\b/.test(s.possText || s.dd || '')) pos = 50;
+  // neither source gives a ball position: use where the last play of the current drive ended
+  const D = g.drive, lp = D && D.plays && D.plays.length ? D.plays[D.plays.length - 1] : null;
+  let fromDrive = false;
+  if (pos == null && lp) { const e = lp.e != null ? lp.e : lp.s; if (typeof e === 'number' && isFinite(e)) { pos = e; fromDrive = true; } }
   if (pos == null) return null;
-  const possHome = String(s.poss) === String(g.home.id), possAway = String(s.poss) === String(g.away.id);
+  const hasPoss = String(s.poss) === String(g.home.id) || String(s.poss) === String(g.away.id);
+  const possHome = hasPoss ? String(s.poss) === String(g.home.id) : fromDrive && D.away === false, possAway = hasPoss ? String(s.poss) === String(g.away.id) : fromDrive && D.away === true;
   const dir = possHome ? -1 : possAway ? 1 : 0;
   let gain = null;
   if (dir && s.dist > 0) gain = /goal/i.test(s.dd || '') ? (dir > 0 ? 100 : 0) : Math.min(100, Math.max(0, pos + dir * s.dist));
@@ -88,14 +94,17 @@ export function field(g) {
   return s + '</svg>';
 }
 
-// Kalshi spread/total ladders (main.js linesCached): margin = home minus away, median of the ladder
+// Kalshi-implied spread and final score: medians of the Kalshi ladders (main.js linesCached), margin = home minus away, to half a point.
 function klineRows(L, live) {
-  if (!L) return '';
+  if (!L || (L.margin == null && L.away == null && L.total == null)) return '';
   const cell = (t, fav) => `<span class="px${fav ? ' fav' : ''}"><b>${t}</b></span>`;
   const fh = L.margin != null && Math.round(L.margin * 2) > 0, fa = L.margin != null && Math.round(L.margin * 2) < 0;
-  const tip = live ? 'Kalshi-implied final' : 'Kalshi line';
-  return (L.margin != null ? `<span class="src" title="${tip} spread">SPREAD</span>${cell(sgn(L.margin), fa)}${cell(sgn(-L.margin), fh)}` : '')
-    + (L.away != null ? `<span class="src" title="${tip} points (total ${half(L.total)})">${live ? 'FINAL' : 'POINTS'}</span>${cell(f1(L.away), fa)}${cell(f1(L.home), fh)}` : L.total != null ? `<span class="src">TOTAL</span><span class="px" style="grid-column:span 2;justify-content:center"><b>${half(L.total)}</b></span>` : '');
+  const old = L.asOf != null && S && S.t - L.asOf > 120000;
+  const tip = `Kalshi-implied (median of the Kalshi ladders), to half a point${old ? ', read ' + Math.round((S.t - L.asOf) / 60000) + ' min ago' : ''}${live && L.clamped ? '; raised to the live score' : ''}. Not a posted line.`;
+  const lbl = t => `<span class="src impl${old ? ' stale' : ''}" title="${esc(tip)}">${t}</span>`;
+  return (L.margin != null ? `${lbl('IMPLIED SPREAD')}${cell(sgn(L.margin), fa)}${cell(sgn(-L.margin), fh)}` : '')
+    + (L.away != null ? `${lbl(live ? 'IMPLIED FINAL' : 'IMPLIED PTS')}${cell(half(L.away), fa)}${cell(half(L.home), fh)}` : L.total != null ? `${lbl('IMPLIED TOTAL')}<span class="px" style="grid-column:span 2;justify-content:center"><b>${half(L.total)}</b></span>` : '')
+    + `<span class="mcap" style="grid-column:1/-1">Kalshi median${ageH(L.asOf, S && S.t) ? ' · ' + ageH(L.asOf, S && S.t) : ''}</span>`;
 }
 // Odds cell: a faint fill as wide as the win chance; the favorite's fill is tinted, the underdog's is neutral.
 function oddsCell(p, inner) {
@@ -106,18 +115,34 @@ function oddsCell(p, inner) {
 export const toPips = n => { n = Math.max(0, Math.min(3, n)); return `${'●'.repeat(n)}<span class="dim">${'○'.repeat(3 - n)}</span>`; };
 function toDots(ab, n) { return n == null ? '' : `<span class="to1"><b>${esc(ab)}</b> ${toPips(n)}</span>`; }
 function kpx(side) {
-  if (!side || side.last == null) return '<span class="mut">–</span>';
-  const c = Math.round(side.last * 100), dl = side.prev != null ? Math.round((side.last - side.prev) * 100) : 0;
-  return `<b>${c}¢</b> ${arrow(dl)}`;
+  if (!side || fairOf(side).p == null) return '<span class="mut">–</span>';
+  return `<span>${chanceH(side)}</span>${chgH(side, { sfx: 1 })}`;
 }
+const pmSide = (pm, sd) => (pm && pm.fair && pm.fair[sd]) || { p: pm ? pm[sd] : null };
 
+const fin = x => typeof x === 'number' && isFinite(x);
+const clkSec = c => { const m = /^(\d+):(\d\d)$/.exec(String(c || '')); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
+// Kalshi's live feed, but only when it is fresh (updated within 20 s of this snapshot) and not behind ESPN's own game clock.
+function freshK(g) {
+  const K = g.klive;
+  if (!K || K.away == null || K.home == null || g.state !== 'in' || !S) return null;
+  const ts = K.upd != null ? K.upd : K.lastTs;
+  if (!fin(ts) || !fin(S.t) || S.t - ts > 20000) return null;
+  if (fin(g.period) && fin(K.quarter)) {
+    if (K.quarter < g.period) return null;
+    const kc = clkSec(K.clock);
+    if (K.quarter === g.period && fin(g.clockSec) && kc != null && kc > g.clockSec) return null;
+  }
+  return K;
+}
 export function kl(g) {
-  const K = g.klive; if (!K || K.away == null) return null;
+  const K = freshK(g); if (!K) return null;
   const q = K.quarter > 4 ? 'OT' : ORD(K.quarter || 1);
   const dd = K.down ? `${ORD(K.down)} & ${K.goal ? 'Goal' : K.yfd}` + (K.pos != null ? ` at ${K.pos === 50 ? '50' : K.pos < 50 ? g.away.ab + ' ' + K.pos : g.home.ab + ' ' + (100 - K.pos)}` : '') : '';
   return { ...K, detail: `${K.clock} - ${q}`, dd };
 }
-export function mg(g0) { const K = kl(g0); return K && g0.state === 'in' ? { ...g0, detail: g0.half ? g0.detail : K.detail, away: { ...g0.away, score: K.away }, home: { ...g0.home, score: K.home }, sit: { ...g0.sit, dd: K.dd || g0.sit.dd, last: K.last || g0.sit.last } } : g0; }
+// The game with Kalshi's score, clock and down-and-distance when its feed is fresh; otherwise ESPN's own values and no Kalshi live data.
+export function mg(g0) { const K = kl(g0); return K && g0.state === 'in' ? { ...g0, detail: g0.half ? g0.detail : K.detail, away: { ...g0.away, score: K.away }, home: { ...g0.home, score: K.home }, sit: { ...g0.sit, dd: K.dd || g0.sit.dd, last: K.last || g0.sit.last } } : g0.klive ? { ...g0, klive: null } : g0; }
 function gameCard(g0) {
   const d = S, K = kl(g0);
   const g = mg(g0);
@@ -132,16 +157,16 @@ function gameCard(g0) {
   return `<div class="gc ${live ? 'live' : ''} clk2" data-gid="${g.id}">
     <div class="row">
       <div class="t"><img src="${esc(g.away.logo)}" alt=""><div><div class="ab">${esc(g.away.ab)}${ballA}</div><div class="rec">${esc(g.away.rec)}</div></div><div class="sc" style="margin-left:auto">${g.state === 'pre' ? '' : g.away.score}</div></div>
-      <div class="clk">${live ? `<span class="g">${esc(g.detail)}</span>` : g.state === 'post' ? 'Final' : esc(new Date(g.date).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))}<div class="mut">${esc(g.tv || '')}</div></div>
+      <div class="clk" data-clk="${K ? 'kalshi' : 'espn'}">${live ? `<span class="g">${esc(g.detail)}</span>${K ? '<i class="ktag" title="Score and clock from Kalshi\'s live feed, updated within the last 20 seconds">KALSHI LIVE</i>' : ''}` : g.state === 'post' ? 'Final' : esc(new Date(g.date).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))}<div class="mut">${esc(g.tv || '')}</div></div>
       <div class="t r"><img src="${esc(g.home.logo)}" alt=""><div><div class="ab">${ballH}${esc(g.home.ab)}</div><div class="rec">${esc(g.home.rec)}</div></div><div class="sc" style="margin-right:auto">${g.state === 'pre' ? '' : g.home.score}</div></div>
     </div>
     ${live && (g.sit.dd || g.sit.red || K) ? `<div class="dd"><span><b>${esc(g.sit.dd)}</b>${K && K.review ? ' <span class="rz">UNDER REVIEW</span>' : ''}</span><span>${g.sit.red ? '<span class="rz">RED ZONE</span> ' : ''}${K ? `<span class="tos" title="Timeouts left: ${esc(g.away.ab)} ${K.toA ?? '?'}, ${esc(g.home.ab)} ${K.toH ?? '?'}">${toDots(g.away.ab, K.toA)} ${toDots(g.home.ab, K.toH)}</span>` : ''}</span></div>` : '<div style="height:8px"></div>'}
     ${live ? gcField(g.id, g, null, true) : field(g)}
     <div class="mk">
       <span></span><span class="mut sm">${esc(g.away.ab)}</span><span class="mut sm">${esc(g.home.ab)}</span>
-      <span class="src">KALSHI</span>${oddsCell(k && k.away && k.away.last, kpx(k && k.away))}${oddsCell(k && k.home && k.home.last, kpx(k && k.home))}
-      <span class="src">POLY</span>${oddsCell(pm && pm.away, pm && pm.away != null ? `<b>${pc(pm.away)}%</b>` : '<span class="mut">–</span>')}${oddsCell(pm && pm.home, pm && pm.home != null ? `<b>${pc(pm.home)}%</b>` : '<span class="mut">–</span>')}
-      ${ew != null ? `<span class="src">ESPN</span>${oddsCell(1 - ew, `<b>${pc(1 - ew)}%</b>`)}${oddsCell(ew, `<b>${pc(ew)}%</b>`)}` : ''}
+      <span class="src" title="Kalshi fair price (midpoint of bid and ask); the arrow is the change vs yesterday's close">KALSHI</span>${oddsCell(fairOf(k && k.away).p, kpx(k && k.away))}${oddsCell(fairOf(k && k.home).p, kpx(k && k.home))}
+      <span class="src" title="Polymarket fair price">POLY</span>${oddsCell(pmSide(pm, 'away').p, `<span>${chanceH(pmSide(pm, 'away'))}</span>`)}${oddsCell(pmSide(pm, 'home').p, `<span>${chanceH(pmSide(pm, 'home'))}</span>`)}
+      ${ew != null ? `<span class="src">ESPN</span>${oddsCell(1 - ew, `<b>${Math.round((1 - ew) * 100)}%</b>`)}${oddsCell(ew, `<b>${Math.round(ew * 100)}%</b>`)}` : ''}
       ${klineRows(k && k.lines, live)}
     </div>
     ${live && g.sit.last ? `<div class="lp" title="${esc(g.sit.last)}">Last play: ${esc(g.sit.last)}</div>` : ''}
@@ -162,7 +187,7 @@ export function renderGames() {
   const rest = all.filter(g => !mine.includes(g)).sort((a, b) => so(a) - so(b));
   setH($('ticker'), rest.map(g => {
     const k = g.kalshi;
-    const kp = s => s && s.last != null ? `${Math.round(s.last * 100)}¢` : '–';
+    const kp = s => { const q = fairOf(s).p; return q == null ? '–' : `${Math.round(q * 100)}%`; };
     return `<div class="tk clk2" data-gid="${g.id}"><div class="tt"><span><img src="${esc(g.away.logo)}" alt="">${esc(g.away.ab)}</span><span><img src="${esc(g.home.logo)}" alt="">${esc(g.home.ab)}</span></div>
       <div class="kp"><b>${g.state === 'pre' ? '' : g.away.score}</b><b>${g.state === 'pre' ? '' : g.home.score}</b></div>
       <div class="kp"><span>${kp(k && k.away)}</span><span>${kp(k && k.home)}</span></div>
