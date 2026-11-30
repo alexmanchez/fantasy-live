@@ -458,7 +458,9 @@ body.is-dragging *{cursor:grabbing !important}
 #games .gc:active{cursor:grabbing}
 
 /* GameCast canvas field (gamecast.js): Sky Cam + Cartridge arcade mode */
-.gcfx{display:block;width:100%;aspect-ratio:1000/420;border-radius:8px}
+.gcbox{position:relative;width:100%;min-width:0;aspect-ratio:1000/420;overflow:hidden;border-radius:8px}
+.gcbox.mini{aspect-ratio:1000/300}
+.gcfx{position:absolute;inset:0;width:100%;height:100%;display:block}
 .gcopt{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:6px 8px;margin:6px 0 2px}
 .gckey{display:flex;flex-wrap:wrap;gap:4px 12px;margin-right:auto;font-size:11px;color:var(--mut)}
 .gckey span{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
