@@ -868,15 +868,19 @@ document.addEventListener('click', e => {
 
 
 /* ---------- rolling "big plays" ticker (ESPN-style crawl) ---------- */
-const TK = { off: 0, last: 0, key: '', hover: false, w: 0, newIds: new Set(), seen: new Set() };
-function tickerItem(x) {
-  const isNew = TK.newIds.has(x.t + ':' + x.id);
-  const ago = Math.round((Date.now() - x.t) / 60000);
-  return `<div class="tci ${x.mine ? 'mine' : x.opp ? 'opp' : ''} ${isNew ? 'new' : ''}" data-pid="${x.id}">
-    ${x.head ? `<img src="${esc(x.head)}" alt="">` : ''}
-    <div class="tcb"><div class="tcl1"><b class="tn">${esc(x.n)}</b> <span class="tteam">${esc(x.team)}</span>${x.tot != null ? ` <span class="tt">${f1(x.tot)}–${f1(x.oppTot)}</span>` : ''} <span class="tag">${x.mine ? 'YOUR PLAYER' : x.opp ? 'OPPONENT' : ''}</span><span class="tago">${ago < 1 ? 'now' : ago < 60 ? ago + 'm ago' : Math.floor(ago / 60) + 'h ago'}</span></div>
+// The crawl is a conveyor: items scroll left forever; when one leaves the left edge it is removed
+// and the next play in rotation is appended on the right. Live updates only change what comes next
+// (new plays jump the queue) and patch text of items already on screen, so the scroll never jumps.
+const TK = { off: 0, last: 0, hover: false, list: [], byK: new Map(), cur: 0, cycW: 0, lapMax: 0, pending: [], seen: new Set(), newIds: new Set(), running: false };
+const TK_PER_TEAM = 5;                                      // up to 5 per team = 10 in rotation
+const TK_SPEED = 0.06;                                      // px per ms (~60 px/s)
+function tickerAgo(t) { const a = Math.round((Date.now() - t) / 60000); return a < 1 ? 'now' : a < 60 ? a + 'm ago' : Math.floor(a / 60) + 'h ago'; }
+function tickerCls(x) { return `tci ${x.mine ? 'mine' : x.opp ? 'opp' : ''} ${TK.newIds.has(x.k) ? 'new' : ''}`; }
+function tickerInner(x) {
+  return `${x.head ? `<img src="${esc(x.head)}" alt="">` : ''}
+    <div class="tcb"><div class="tcl1"><b class="tn">${esc(x.n)}</b> <span class="tteam">${esc(x.team)}</span>${x.tot != null ? ` <span class="tt">${f1(x.tot)}–${f1(x.oppTot)}</span>` : ''} <span class="tag">${x.mine ? 'YOUR PLAYER' : x.opp ? 'OPPONENT' : ''}</span><span class="tago">${tickerAgo(x.t)}</span></div>
     <div class="tcl2">${esc((x.play || '').slice(0, 120))}</div></div>
-    <div class="tpts ${x.d >= 0 ? 'g' : 'p'}">${x.d >= 0 ? '+' : ''}${f1(x.d)}<span>PTS</span></div></div>`;
+    <div class="tpts ${x.d >= 0 ? 'g' : 'p'}">${x.d >= 0 ? '+' : ''}${f1(x.d)}<span>PTS</span></div>`;
 }
 // Merge repeat entries for the same play (ESPN often posts one play in several small updates,
 // and stat corrections re-send the same play text), then keep the most recent per team.
@@ -887,7 +891,7 @@ function tickerPlays(feed) {
     const k = x.id + '|' + (x.play || ('t' + Math.floor(x.t / 60000)));
     const m = byKey.get(k);
     if (m) { m.d += x.d; continue; }                        // older update of the same play: fold in its points
-    const c = { ...x }; byKey.set(k, c); merged.push(c);
+    const c = { ...x, k }; byKey.set(k, c); merged.push(c);
   }
   const pick = side => {
     const all = merged.filter(x => (side === 'mine' ? x.mine : x.opp) && Math.abs(x.d) >= 0.05);
@@ -896,35 +900,78 @@ function tickerPlays(feed) {
   };
   return [...pick('mine'), ...pick('opp')].sort((a, b) => b.t - a.t);
 }
-const TK_PER_TEAM = 5;                                      // up to 5 per team = 10 on the crawl
 function updateTicker() {
   const tk = $('ticker2'); if (!tk || !S) return;
   const F = tickerPlays(S.feed || []);
-  if (!F.length) { tk.innerHTML = ''; TK.key = ''; return; }
-  for (const x of F) { const k = x.t + ':' + x.id; if (!TK.seen.has(k)) { if (TK.seen.size) TK.newIds.add(k); TK.seen.add(k); setTimeout(() => { TK.newIds.delete(k); }, 60000); } }
-  const key = F.map(x => x.t + ':' + x.id + ':' + f1(x.d)).join('|') + '|' + Math.floor(Date.now() / 60000) + '|' + TK.newIds.size;
-  if (key === TK.key && tk.querySelector('.ttrack')) return;
-  TK.key = key;
-  const items = F.map(tickerItem).join('');
+  if (!F.length) { tk.innerHTML = ''; TK.list = []; TK.byK.clear(); TK.pending = []; TK.off = 0; return; }
+  const first = !TK.seen.size;
+  for (const x of F) if (!TK.seen.has(x.k)) {
+    TK.seen.add(x.k);
+    if (!first) { TK.newIds.add(x.k); TK.pending.push(x.k); setTimeout(() => TK.newIds.delete(x.k), 60000); }
+  }
+  TK.list = F; TK.byK = new Map(F.map(x => [x.k, x]));
   if (!tk.querySelector('.ttrack')) {
     tk.innerHTML = `<div class="tkh"><span>FANTASY</span>BIG PLAYS</div><div class="tview"><div class="ttrack"></div></div>`;
     const v = tk.querySelector('.tview');
     v.addEventListener('mouseenter', () => TK.hover = true); v.addEventListener('mouseleave', () => TK.hover = false);
-    requestAnimationFrame(tickerLoop);
+    TK.off = 0; TK.cur = 0; TK.cycW = 0; TK.lapMax = 0;
   }
-  const tr = tk.querySelector('.ttrack'), view = tk.querySelector('.tview');
-  tr.innerHTML = `<div class="tset">${items}</div>`;
-  const w = tr.firstElementChild.offsetWidth;
-  if (w > view.clientWidth) {                               // only crawl (and loop a second copy) when it overflows
-    tr.insertAdjacentHTML('beforeend', `<div class="tset" aria-hidden="true">${items}</div>`);
-    TK.w = w; if (-TK.off > TK.w) TK.off = -(-TK.off % TK.w);
-  } else { TK.w = 0; TK.off = 0; }
+  if (TK.pending.length) tickerMakeRoom();
+  // refresh items already on screen (points, score, "5m ago") in place
+  for (const el of tk.querySelectorAll('.tci[data-k]')) {
+    const x = TK.byK.get(el.dataset.k); if (!x) continue;
+    const cls = tickerCls(x), html = tickerInner(x);
+    if (el.className !== cls) el.className = cls;
+    if (el._h !== html) { el.innerHTML = html; el._h = html; }
+  }
+  tickerFill();
+  if (!TK.running) { TK.running = true; TK.last = 0; requestAnimationFrame(tickerLoop); }
+}
+function tickerNext() {
+  while (TK.pending.length) { const k = TK.pending.shift(); if (TK.byK.has(k)) return TK.byK.get(k); }  // fresh plays first
+  if (TK.cur >= TK.list.length) return null;                // end of a lap
+  return TK.list[TK.cur++];
+}
+// A fresh play shouldn't wait behind an end-of-lap gap: shrink a trailing spacer so it enters next.
+function tickerMakeRoom() {
+  const tr = document.querySelector('#ticker2 .ttrack'), view = document.querySelector('#ticker2 .tview');
+  if (!tr || !view) return;
+  const vw = view.clientWidth, last = tr.lastElementChild;
+  if (!last || last.className !== 'tsp') return;
+  const left = last.offsetLeft + TK.off;
+  if (left >= vw) last.remove(); else last.style.width = Math.max(40, vw + 40 - left) + 'px';
+}
+// Keep the track filled past the right edge. Each lap ends with a spacer so a lap is at least a bar
+// plus its widest item long: with only a play or two, the same play never shows twice at once.
+function tickerFill() {
+  const tr = document.querySelector('#ticker2 .ttrack'), view = document.querySelector('#ticker2 .tview');
+  if (!tr || !view || !TK.list.length) return;
+  const vw = view.clientWidth;
+  let guard = 0;
+  while (guard++ < 40) {
+    const last = tr.lastElementChild;
+    const right = last ? last.offsetLeft + last.offsetWidth + TK.off : 0;
+    if (right > vw + 80) break;
+    const x = tickerNext();
+    if (!x) {                                               // lap done: pad to a full bar width, then start over
+      const sp = document.createElement('div'); sp.className = 'tsp';
+      sp.style.width = Math.max(120, vw + TK.lapMax - TK.cycW) + 'px';
+      tr.appendChild(sp); TK.cur = 0; TK.cycW = 0; TK.lapMax = 0; continue;
+    }
+    const el = document.createElement('div');
+    el.className = tickerCls(x); el.dataset.k = x.k; el.dataset.pid = x.id;
+    el.innerHTML = el._h = tickerInner(x);
+    tr.appendChild(el); TK.cycW += el.offsetWidth; TK.lapMax = Math.max(TK.lapMax, el.offsetWidth);
+  }
 }
 function tickerLoop(ts) {
   const tr = document.querySelector('#ticker2 .ttrack');
-  if (!tr) return;
+  if (!tr) { TK.running = false; return; }
   const dt = TK.last ? Math.min(100, ts - TK.last) : 16; TK.last = ts;
-  if (!TK.hover && TK.w) { TK.off -= dt * 0.06; if (-TK.off >= TK.w) TK.off += TK.w; } else if (!TK.w) TK.off = 0;
+  if (!TK.hover) TK.off -= dt * TK_SPEED;
+  const f = tr.firstElementChild;                           // recycle whatever has scrolled off the left
+  if (f && f.offsetWidth + TK.off <= 0) { TK.off += f.offsetWidth; f.remove(); }
+  tickerFill();
   tr.style.transform = `translateX(${TK.off}px)`;
   requestAnimationFrame(tickerLoop);
 }
