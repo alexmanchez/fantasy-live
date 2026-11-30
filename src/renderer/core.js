@@ -9,7 +9,7 @@ export function setH(el, html) {
   if (typeof morphdom !== 'function') { el.innerHTML = html; return; }
   const top = el;
   morphdom(el, '<div>' + html + '</div>', { childrenOnly: true,
-    onBeforeElUpdated: (from, to) => { if (from.tagName === 'CANVAS' && from.id && from.id === to.id) return false; if (from !== top && from.id && KEEP.has(from.id) && from.childNodes.length && !to.childNodes.length) return false; if (from.isEqualNode && from.isEqualNode(to)) return false; return true; },
+    onBeforeElUpdated: (from, to) => { if (from.dataset && from.dataset.ks != null) { const st = from.getAttribute('style'); if (st == null) to.removeAttribute('style'); else to.setAttribute('style', st); } if (from.tagName === 'CANVAS' && from.id && from.id === to.id) return false; if (from !== top && from.id && KEEP.has(from.id) && from.childNodes.length && !to.childNodes.length) return false; if (from.isEqualNode && from.isEqualNode(to)) return false; return true; },
     onBeforeNodeDiscarded: n => !(n.classList && n.classList.contains('celeb')) });
 }
 /* Fantasy Live renderer */
@@ -31,3 +31,25 @@ export const half = v => (Math.round(v * 2) / 2).toFixed(1);
 export const sgn = v => { const h = Math.round(v * 2) / 2; return h === 0 ? 'PK' : (h > 0 ? '+' : '−') + Math.abs(h).toFixed(1); };
 
 export const ORD = n => n + (['th', 'st', 'nd', 'rd'][n] || 'th');
+
+/* a failing widget logs once per distinct message, not once per tick */
+const _logged = new Set();
+export function logOnce(tag, e) {
+  const m = tag + ': ' + ((e && e.message) || e);
+  if (_logged.has(m)) return;
+  if (_logged.size > 200) _logged.clear();
+  _logged.add(m); console.error(m);
+}
+
+/* relative-time labels: <span data-ago="<ms>" data-af="f|t">; refreshAgo() rewrites only their text, no render needed */
+export const agoText = (t, kind) => {
+  const s = Math.max(0, Math.round((Date.now() - t) / 1000));
+  if (kind === 't') { const m = Math.floor(s / 60); return m < 1 ? 'now' : m < 60 ? m + 'm ago' : Math.floor(m / 60) + 'h ago'; }
+  return s < 60 ? s + 's' : s < 3600 ? Math.round(s / 60) + 'm' : Math.floor(s / 3600) + 'h ' + Math.round(s % 3600 / 60) + 'm';
+};
+export const agoAttr = (t, kind) => `data-ago="${Number(t) || 0}" data-af="${kind}"`;
+export function refreshAgo() {
+  let n = 0;
+  for (const el of document.querySelectorAll('[data-ago]')) { const v = agoText(Number(el.dataset.ago), el.dataset.af); if (el.textContent !== v) { el.textContent = v; n++; } }
+  return n;
+}

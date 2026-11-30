@@ -6,27 +6,44 @@ import { gameOfAb } from './matchup.js';
 import { bios } from './players.js';
 
 /* ---------- celebrations ---------- */
-const seenFeed = new Set(); let feedPrimed = false; const celebQ = []; let celebOn = false;
+/* mode (localStorage fl.celeb): 'all' = my players and the opponent's, 'mine' = only my players, 'off' = none */
+const MODES = ['all', 'mine', 'off'];
+export function getCelebMode() { try { const v = localStorage.getItem('fl.celeb'); if (MODES.includes(v)) return v; if (v != null) localStorage.removeItem('fl.celeb'); } catch {} return 'all'; }
+export function setCelebMode(m) { if (!MODES.includes(m)) return; try { localStorage.setItem('fl.celeb', m); } catch {} if (m === 'off') { celebQ.length = 0; if (cur) cur.close(); } }
+
+const SEEN_MAX = 1000, MAX_AGE_MS = 60000, QUEUE_MAX = 4;
+const seenFeed = new Set(); let feedPrimed = false; const celebQ = []; let cur = null;
+// A celebration needs a matched play (td / play are set by the main process only when the text is about that player) and never a stat correction.
+function kindOf(x) {
+  if (x.corr) return null;
+  if (x.td === true) return x.pos === 'D/ST' ? 'DEFENSE TD!' : 'TOUCHDOWN!';
+  if (!x.play) return null;
+  if (x.pos === 'K' && x.d >= 3) return 'FIELD GOAL!';
+  if (x.d >= 4) return 'BIG PLAY!';
+  return null;
+}
 export function checkCelebrations() {
-  const F = (S && S.feed) || [];
-  for (const x of F) {
+  const feed = S && S.feed;
+  if (!Array.isArray(feed)) return;                       // never prime from a snapshot that has no feed: a restored feed would look new
+  const mode = getCelebMode(), now = Date.now(), fresh = [];
+  for (const x of feed) {
     const k = x.t + ':' + x.id;
     if (seenFeed.has(k)) continue;
-    seenFeed.add(k);
-    if (!feedPrimed) continue;
-    if (!(x.mine || x.opp)) continue;
-    const td = /TOUCHDOWN/i.test(x.play || '') || (x.pos !== 'K' && x.d >= 5.5);
-    let kind = null;
-    if (td) kind = x.pos === 'D/ST' ? 'DEFENSE TD!' : 'TOUCHDOWN!';
-    else if (x.pos === 'K' && x.d >= 3) kind = 'FIELD GOAL!';
-    else if (x.d >= 4) kind = 'BIG PLAY!';
-    if (kind) celebQ.push({ ...x, kind });
+    seenFeed.add(k); fresh.push(x);
   }
-  feedPrimed = true;
-  if (!celebOn && celebQ.length) celebrate(celebQ.shift());
+  if (seenFeed.size > SEEN_MAX) { let n = seenFeed.size - SEEN_MAX / 2; for (const k of seenFeed) { if (n-- <= 0) break; seenFeed.delete(k); } }
+  if (!feedPrimed) { feedPrimed = true; return; }
+  if (mode === 'off') return;
+  for (const x of fresh.reverse()) {                      // feed is newest first: queue oldest first
+    if (!(x.mine || (x.opp && mode === 'all')) || now - x.t > MAX_AGE_MS) continue;
+    const kind = kindOf(x);
+    if (kind) { celebQ.push({ ...x, kind }); if (celebQ.length > QUEUE_MAX) celebQ.shift(); }
+  }
+  if (!cur && celebQ.length) start();
 }
+const start = () => celebrate(celebQ.shift()).catch(() => { cur = null; });
 export async function celebrate(x) {
-  celebOn = true;
+  cur = { close() {} };
   const g = S && gameOfAb ? gameOfAb(x.ab) : null;
   const team = g ? (g.home.ab === x.ab ? g.home : g.away) : null;
   x.col = (team && team.color) || '#c8102e'; x.alt = (team && team.alt) || '#ffffff';
@@ -50,7 +67,13 @@ export async function celebrate(x) {
       <div class="cfoot"><b>${esc(x.n)}</b> <span>${esc(x.pos)} · ${esc(x.ab)}</span><div>${esc(x.team)} <b>${f1(x.tot ?? 0)}</b> – <b>${f1(x.oppTot ?? 0)}</b> ${esc(x.oppName || '')}</div></div>
     </div>`);
   document.body.appendChild(el);
-  const done = () => { el.classList.add('out'); setTimeout(() => { el.remove(); celebOn = false; if (celebQ.length) celebrate(celebQ.shift()); }, 450); };
+  let timer = null, closed = false;
+  const done = () => {
+    if (closed) return; closed = true; clearTimeout(timer);
+    el.classList.add('out');
+    setTimeout(() => { el.remove(); cur = null; if (celebQ.length) start(); }, 450);
+  };
+  cur = { close: done };
   el.onclick = done;
-  setTimeout(done, good ? 6500 : 4500);
+  timer = setTimeout(done, good ? 6500 : 4500);
 }

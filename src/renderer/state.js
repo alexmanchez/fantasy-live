@@ -15,3 +15,6 @@ export function setView(v) { view = v; $('vMatch').classList.toggle('hid', v !==
 
 export let selGame = null;
 export function setSelGame(v) { selGame = v; }
+
+/* true while the Matchup page shows a matchup that is not my own team's (or no team is mine yet): wording must not say "you" */
+export const viewingOther = d => !!(d && d.me && d.focusId != null && d.focusId !== d.myId);

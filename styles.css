@@ -552,3 +552,33 @@ body.is-dragging,body.is-dragging *{user-select:none !important;-webkit-user-sel
 .mk .px.odds.fav{--odds-fill:color-mix(in srgb,var(--blue) 24%,var(--card2))}
 .mk .px.odds.dog{--odds-fill:color-mix(in srgb,var(--mut) 13%,var(--card2))}
 .mk .px.fav:not(.odds){background:color-mix(in srgb,var(--blue) 14%,var(--card2))}
+
+/* ===== Package U2: renderer behaviour (viewing bar, source status, projections, feed clamp, ticker). Append-only; the design pass restyles from here. ===== */
+.srcs-wrap{position:relative;display:inline-flex;align-items:center}
+.srcs{display:inline-flex;align-items:center;gap:10px;padding:4px 9px;border-radius:99px;background:transparent;border:1px solid var(--line2);font-size:11px;color:var(--mut)}
+.srcs:hover{background:var(--hov)}
+.sd{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.sd i{width:8px;height:8px;border-radius:50%;background:var(--dim);flex:none}
+.sd.ok i{background:var(--live)} .sd.warn i{background:var(--gold)} .sd.bad i{background:var(--alert)}
+.sd.bad{color:var(--alert-tx)}
+.srcpop{position:absolute;top:calc(100% + 8px);right:0;z-index:20;width:340px;max-width:calc(100vw - 24px);background:var(--card);border:1px solid var(--line2);border-radius:12px;padding:12px 14px;box-shadow:0 12px 32px var(--shadow);text-align:left}
+.srcpop-h{font-weight:700;font-size:12px;margin-bottom:8px}
+.srcrow{display:flex;gap:10px;align-items:flex-start;padding:7px 0;border-top:1px solid var(--line);font-size:12px}
+.srcrow:first-of-type{border-top:0}
+.srcrow .sd{margin-top:3px}
+#upd.upd-bad{color:var(--alert-tx);font-weight:600}
+.vbar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:10px 20px 0;padding:8px 14px;border-radius:10px;background:var(--pre-bg);border:1px solid var(--line2);font-size:13px}
+.vbar:empty,#viewing:empty{display:none}
+.vbar .vtxt{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.viewing.bad{color:var(--alert-tx)}
+.pjc{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.pjc.r{text-align:right}
+.pjm{flex:none;align-self:center;text-align:center}
+.pjl,.pjs{font-size:11px}
+.pjs{color:var(--dim)}
+.pj2{font-size:11.5px}
+.subrow.fin{justify-content:center}
+.subrow .res{font-size:14px;font-weight:700;color:var(--tx)}
+.fi .fp{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.tbar{background:var(--card)}
+.tview:focus-visible{outline:2px solid var(--me);outline-offset:-2px}

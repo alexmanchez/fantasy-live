@@ -166,3 +166,42 @@ test('error then healthy: the banner appears and then clears', () => {
   ]);
   expectClean(res);
 });
+
+test('u2: viewing another matchup shows the bar, team-name wording and a back button', () => {
+  const res = run([
+    { send: 'u2-viewing.json' },
+    { text: { sel: '#viewing', includes: ['Viewing', OP, 'Back to my matchup'] } },
+    { text: { sel: '#gTitle', includes: [ME + "'s games"] } },
+    { text: { sel: '#insights', includes: [ME], notRe: '\byou\b|\byour\b' } },
+    { send: 'snapshot-live.json' },
+    { absent: '#viewing .vbar' },
+    { text: { sel: '#gTitle', includes: ['Your games'] } }
+  ]);
+  expectClean(res);
+});
+
+test('u2: one throwing widget logs once and the others keep rendering', () => {
+  const res = run([
+    { send: 'u2-badwidget.json' },
+    { text: { sel: '#hero h1', includes: [ME, OP] } },
+    { count: { sel: '#h2h table.h2h tbody tr', min: 1 } },
+    { count: { sel: '#games .gc', min: 1 } },
+    { send: 'u2-badwidget.json' },
+    { wait: 1200 }
+  ]);
+  assert.deepStrictEqual(res.failures, []);
+  assert.strictEqual(res.consoleErrors.length, 1, JSON.stringify(res.consoleErrors));
+  assert.match(res.consoleErrors[0], /insights/);
+});
+
+test('u2: feed marks corrections, shows play text only when matched, and the source status is in the header', () => {
+  const res = run([
+    { send: 'u2-feed.json' },
+    { text: { sel: '#feed', includes: ['Corr Player', 'stat correction', 'Long Player', 'A very long play'] } },
+    { count: { sel: '#feed .fp', min: 2 } },
+    { count: { sel: '#ticker2 .tci', min: 1 } },
+    { count: { sel: '#srcStatus .sd', min: 4 } },
+    { absent: '.celeb' }
+  ]);
+  expectClean(res);
+});

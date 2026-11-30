@@ -16,12 +16,14 @@
   <div class="brand"><span class="ball-ic" aria-hidden="true"></span><b>FANTASY LIVE</b><span class="sep">/</span><span id="crumb" class="mut">Loading…</span><span id="youChip" class="you-chip" title="Your team in this league. To change it, open Settings and pick a team under League."></span><span class="nav"><button id="nMatch" class="seg on">Matchup</button><button id="nPlayers" class="seg">Players</button><button id="nMarket" class="seg">Market</button><button id="nSeason" class="seg">Season</button></span></div>
   <div class="actions">
     <span id="upd" class="mut sm"></span>
+    <span id="srcStatus" class="srcs-wrap"></span>
     <button id="bLogin" class="primary">Sign in to ESPN</button>
     <button id="thFlip" class="thflip" role="switch" aria-checked="false" aria-label="Daylight theme" title="Switch between Primetime (dark) and Daylight (light)"><span class="thk" aria-hidden="true"></span><span class="tho tho-d"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M20.5 14.6A8.5 8.5 0 0 1 9.4 3.5a8.5 8.5 0 1 0 11.1 11.1z" fill="currentColor"/></svg></span><span class="tho tho-l"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><circle cx="12" cy="12" r="4.2" fill="currentColor"/><g stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6"/></g></svg></span></button>
     <button id="bFs" title="Full screen (F11)">Full screen</button>
     <button id="bSet" title="Settings">Settings</button>
   </div>
 </header>
+<div id="viewing"></div>
 <div id="strip" class="strip"></div>
 <div id="banner"></div>
 <main class="grid" id="vMatch">
@@ -42,7 +44,7 @@
   </section>
   <aside class="col-side wcol" id="c-side">
     <div class="wdg" id="w-feed"><div id="feed" class="card"></div></div>
-    <div class="wdg" id="w-games"><div class="side-h"><span>Your games</span><span class="mut sm" id="gcount"></span></div><div id="games"></div></div>
+    <div class="wdg" id="w-games"><div class="side-h"><span id="gTitle">Your games</span><span class="mut sm" id="gcount"></span></div><div id="games"></div></div>
     <div class="wdg" id="w-nfl"><div class="side-h"><span>Around the NFL</span></div><div id="ticker" class="card tight"></div></div>
   </aside>
 </main>

@@ -7,13 +7,34 @@ import { renderMarket } from './markets.js';
 
 /* ---------- drag & drop widgets (saved per computer) ---------- */
 export const DRAG = { on: false, el: null, kind: null };
-function lsGet(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }
+function lsGet(k) { try { const v = localStorage.getItem(k); return v == null ? null : JSON.parse(v); } catch { lsDrop(k); return null; } }
 function lsSet(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
-export function gameOrder() { return lsGet('fl.gameOrder', []); }
+function lsDrop(k) { try { localStorage.removeItem(k); } catch {} }
+const isId = v => typeof v === 'string' && v.length > 0 && v.length < 80;
+// Saved values are untrusted: anything of the wrong type is ignored and removed from storage.
+export function gameOrder() {
+  const v = lsGet('fl.gameOrder');
+  if (v == null) return [];
+  if (!Array.isArray(v) || !v.every(isId)) { lsDrop('fl.gameOrder'); return []; }
+  return v.slice(0, 200);
+}
+// only known widgets (.wdg with an id) may be moved, and only into known columns (.wcol)
+function cleanLayout(L) {
+  if (!L || typeof L !== 'object' || Array.isArray(L)) return null;
+  const cols = new Set([...document.querySelectorAll('.wcol')].map(c => c.id)), wdg = new Set([...document.querySelectorAll('.wdg[id]')].map(w => w.id)), seen = new Set(), out = {};
+  for (const [cid, ids] of Object.entries(L)) {
+    if (!cols.has(cid) || !Array.isArray(ids)) continue;
+    out[cid] = ids.filter(id => isId(id) && wdg.has(id) && !seen.has(id) && seen.add(id));
+  }
+  return out;
+}
 function applyLayout() {
-  const L = lsGet('fl.layout', null); if (!L) return;
-  for (const [cid, ids] of Object.entries(L)) { const c = $(cid); if (!c) continue; for (const id of ids) { const w = $(id); if (w) c.appendChild(w); } }
-  let n = 0; for (const cid of ['c-left', 'c-right']) for (const w of $(cid).querySelectorAll(':scope > .wdg')) w.style.order = ++n;
+  const raw = lsGet('fl.layout'); if (raw == null) return;
+  const L = cleanLayout(raw);
+  if (!L || !Object.keys(L).length) { lsDrop('fl.layout'); return; }
+  if (JSON.stringify(L) !== JSON.stringify(raw)) lsSet('fl.layout', L);
+  for (const [cid, ids] of Object.entries(L)) { const c = $(cid); for (const id of ids) c.appendChild($(id)); }
+  let n = 0; for (const cid of ['c-left', 'c-right']) { const c = $(cid); if (c) for (const w of c.querySelectorAll(':scope > .wdg')) w.style.order = ++n; }
 }
 function saveLayout() {
   const L = {}; for (const c of document.querySelectorAll('.wcol')) L[c.id] = [...c.querySelectorAll(':scope > .wdg')].map(w => w.id);
@@ -41,6 +62,7 @@ function startDrag(p, e) {
   DRAG.on = true; DRAG.el = el; DRAG.kind = p.kind; DRAG.dx = e.clientX - r.left; DRAG.dy = e.clientY - r.top;
   const ph = document.createElement('div'); ph.className = 'dph'; ph.style.height = r.height + 'px';
   if (p.kind === 'wdg') ph.classList.add('wdg'); else ph.classList.add('gwrap');
+  DRAG.home = { parent: el.parentElement, next: el.nextSibling };
   el.parentElement.insertBefore(ph, el); DRAG.ph = ph;
   const ghost = el.cloneNode(true); ghost.classList.add('dghost'); ghost.style.width = r.width + 'px'; ghost.style.left = r.left + 'px'; ghost.style.top = r.top + 'px';
   ghost.querySelectorAll('[id]').forEach(n => n.removeAttribute('id')); ghost.removeAttribute('id');
@@ -52,8 +74,9 @@ function startDrag(p, e) {
 
 let scrollTimer = null;
 
-function endDrag() {
+function endDrag(e) {
   clearInterval(scrollTimer);
+  if (e && e.type === 'pointercancel') { cancelDrag(); return; }
   if (DRAG.pending && !DRAG.on) { DRAG.pending = null; return; }
   if (!DRAG.on) return;
   const { el, ph, ghost } = DRAG;
@@ -66,9 +89,20 @@ function endDrag() {
     document.querySelectorAll('.wcol').forEach(c => c.classList.remove('drop-target'));
     if (DRAG.kind === 'game') lsSet('fl.gameOrder', [...$('games').querySelectorAll(':scope > .gwrap')].map(x => x.dataset.wg));
     else saveLayout();
-    DRAG.on = false; DRAG.el = DRAG.ph = DRAG.ghost = DRAG.pending = null; DRAG.justDragged = Date.now();
+    DRAG.on = false; DRAG.el = DRAG.ph = DRAG.ghost = DRAG.pending = DRAG.home = null; DRAG.justDragged = Date.now();
     if (S) { $('games')._h = null; renderGames(); renderMarket(); }
   }, 170);
+}
+
+// a cancelled pointer (touch scroll takeover, device change) puts everything back where it was and saves nothing
+function cancelDrag() {
+  if (!DRAG.on) { DRAG.pending = null; return; }
+  const { el, ph, ghost, home } = DRAG;
+  ph.remove(); ghost.remove(); el.style.display = '';
+  if (home && home.parent.isConnected) home.parent.insertBefore(el, home.next && home.next.parentElement === home.parent ? home.next : null);
+  document.body.classList.remove('is-dragging');
+  document.querySelectorAll('.wcol').forEach(c => c.classList.remove('drop-target'));
+  DRAG.on = false; DRAG.el = DRAG.ph = DRAG.ghost = DRAG.pending = DRAG.home = null;
 }
 
 export function initLayout() {
@@ -103,6 +137,7 @@ export function initLayout() {
     if (v) scrollTimer = setInterval(() => window.scrollBy(0, v), 16);
   });
   document.addEventListener('pointerup', endDrag);
+  document.addEventListener('pointercancel', endDrag);
   window.addEventListener('blur', endDrag);
   // swallow the click that follows a drag on a game card
   window.addEventListener('click', e => { if ((DRAG.on || (DRAG.justDragged && Date.now() - DRAG.justDragged < 400))) { e.stopPropagation(); e.preventDefault(); } }, true);

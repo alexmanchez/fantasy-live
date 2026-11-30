@@ -9,7 +9,7 @@ const VIEW = { big: { H: 420, hz: -640.5, k: 1040.5, lift: 100 }, mini: { H: 300
 let G = VIEW.big;
 let U = 4; // logical units per arcade pixel (set from the canvas size so pixels stay square and chunky)
 const opt = { skin: 'cast', players: true };
-try { Object.assign(opt, JSON.parse(localStorage.getItem('fl.gc')) || {}); } catch (e) {}
+try { const v = JSON.parse(localStorage.getItem('fl.gc')); if (v && typeof v === 'object' && !Array.isArray(v)) { if (typeof v.players === 'boolean') opt.players = v.players; if (v.skin === 'retro') opt.skin = 'retro'; } else if (v != null) localStorage.removeItem('fl.gc'); } catch (e) {}
 if (opt.skin !== 'retro') opt.skin = 'cast';
 const reduce = !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
 const states = {};
@@ -67,8 +67,14 @@ function onTurf(c, yd, v, alongYd, alongV, fn) {
 /* ---------- play choreography (offense frame: offense always drives toward o = 100) ---------- */
 function kind(pl) {
   if (pl._k) return pl._k;
-  const t = pl.t || '', T = pl.ty || '', ty = T + ' ' + t; let k;
-  if (/kickoff/i.test(T) || /\bkicks\b.*\byards?\b/i.test(t)) k = 'kick';
+  // a replay-reversed play animates as its final ruling: classify from the text after the last "reversed"/"overturned"
+  let t = pl.t || '';
+  const rv = [...t.matchAll(/\b(?:reversed|overturned)\b[^.]*\.\s*/gi)].pop();
+  if (rv && t.slice(rv.index + rv[0].length).trim().length > 3) t = t.slice(rv.index + rv[0].length);
+  const T = pl.ty || '', ty = T + ' ' + t; let k;
+  // the type field wins: a penalty or "no play" is never a completed pass or run, whatever its text says
+  if (/penalty|no play/i.test(T) || /^\s*no play\b/i.test(t)) k = 'pen';
+  else if (/kickoff/i.test(T) || /\bkicks\b.*\byards?\b/i.test(t)) k = 'kick';
   else if (/punt/i.test(T) || /\bpunts\b/i.test(t)) k = 'punt';
   else if (/field goal/i.test(ty)) k = 'fg';
   else if (/extra point|two-point|kneel|spike|coin toss|official timeout/i.test(ty)) k = 'none';
@@ -452,7 +458,9 @@ function set(id, m) {
   st.m = m;
 }
 let lastT = 0, clock = 0, warned = false, sizeKey = '';
+let looping = false;
 function frame(now) {
+  if (document.hidden) { looping = false; return; }       // no frames for a hidden window; visibilitychange restarts the loop
   requestAnimationFrame(frame);
   const dt = Math.min(.05, (now - lastT) / 1000 || 0); lastT = now; clock += dt;
   const list = document.querySelectorAll('canvas.gcfx'); if (!list.length) return;
@@ -476,7 +484,8 @@ function frame(now) {
   }
   sizeKey = sk;
 }
-requestAnimationFrame(frame);
+looping = true; requestAnimationFrame(frame);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !looping) { looping = true; lastT = 0; requestAnimationFrame(frame); } });
 // clicking a play bar on the big field animates that play (cards keep their click-to-open behavior)
 document.addEventListener('click', e => {
   const cv = e.target; if (!cv.classList || !cv.classList.contains('gcfx')) return;
