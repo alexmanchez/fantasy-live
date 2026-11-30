@@ -878,14 +878,31 @@ function tickerItem(x) {
     <div class="tcl2">${esc((x.play || '').slice(0, 120))}</div></div>
     <div class="tpts ${x.d >= 0 ? 'g' : 'p'}">${x.d >= 0 ? '+' : ''}${f1(x.d)}<span>PTS</span></div></div>`;
 }
+// Merge repeat entries for the same play (ESPN often posts one play in several small updates,
+// and stat corrections re-send the same play text), then keep the most recent per team.
+function tickerPlays(feed) {
+  const merged = [], byKey = new Map();
+  for (const x of feed) {                                   // feed is newest-first
+    if (!(x.mine || x.opp)) continue;                       // only my matchup
+    const k = x.id + '|' + (x.play || ('t' + Math.floor(x.t / 60000)));
+    const m = byKey.get(k);
+    if (m) { m.d += x.d; continue; }                        // older update of the same play: fold in its points
+    const c = { ...x }; byKey.set(k, c); merged.push(c);
+  }
+  const pick = side => {
+    const all = merged.filter(x => (side === 'mine' ? x.mine : x.opp) && Math.abs(x.d) >= 0.05);
+    const big = all.filter(x => Math.abs(x.d) >= 1);        // prefer meaningful plays
+    return (big.length >= 3 ? big : all).slice(0, TK_PER_TEAM);
+  };
+  return [...pick('mine'), ...pick('opp')].sort((a, b) => b.t - a.t);
+}
+const TK_PER_TEAM = 5;                                      // up to 5 per team = 10 on the crawl
 function updateTicker() {
   const tk = $('ticker2'); if (!tk || !S) return;
-  let F = (S.feed || []).filter(x => Math.abs(x.d) >= 0.05);
-  const big = F.filter(x => Math.abs(x.d) >= 1);            // prefer meaningful plays
-  F = (big.length >= 4 ? big : F).slice(0, 16);
+  const F = tickerPlays(S.feed || []);
   if (!F.length) { tk.innerHTML = ''; TK.key = ''; return; }
   for (const x of F) { const k = x.t + ':' + x.id; if (!TK.seen.has(k)) { if (TK.seen.size) TK.newIds.add(k); TK.seen.add(k); setTimeout(() => { TK.newIds.delete(k); }, 60000); } }
-  const key = F.map(x => x.t + ':' + x.id).join('|') + '|' + Math.floor(Date.now() / 60000) + '|' + TK.newIds.size;
+  const key = F.map(x => x.t + ':' + x.id + ':' + f1(x.d)).join('|') + '|' + Math.floor(Date.now() / 60000) + '|' + TK.newIds.size;
   if (key === TK.key && tk.querySelector('.ttrack')) return;
   TK.key = key;
   const items = F.map(tickerItem).join('');
@@ -895,16 +912,19 @@ function updateTicker() {
     v.addEventListener('mouseenter', () => TK.hover = true); v.addEventListener('mouseleave', () => TK.hover = false);
     requestAnimationFrame(tickerLoop);
   }
-  const tr = tk.querySelector('.ttrack');
-  tr.innerHTML = `<div class="tset">${items}</div><div class="tset" aria-hidden="true">${items}</div>`;
-  TK.w = tr.firstElementChild.offsetWidth;
-  if (TK.w && -TK.off > TK.w) TK.off = -(-TK.off % TK.w);
+  const tr = tk.querySelector('.ttrack'), view = tk.querySelector('.tview');
+  tr.innerHTML = `<div class="tset">${items}</div>`;
+  const w = tr.firstElementChild.offsetWidth;
+  if (w > view.clientWidth) {                               // only crawl (and loop a second copy) when it overflows
+    tr.insertAdjacentHTML('beforeend', `<div class="tset" aria-hidden="true">${items}</div>`);
+    TK.w = w; if (-TK.off > TK.w) TK.off = -(-TK.off % TK.w);
+  } else { TK.w = 0; TK.off = 0; }
 }
 function tickerLoop(ts) {
   const tr = document.querySelector('#ticker2 .ttrack');
   if (!tr) return;
   const dt = TK.last ? Math.min(100, ts - TK.last) : 16; TK.last = ts;
-  if (!TK.hover && TK.w) { TK.off -= dt * 0.06; if (-TK.off >= TK.w) TK.off += TK.w; }
+  if (!TK.hover && TK.w) { TK.off -= dt * 0.06; if (-TK.off >= TK.w) TK.off += TK.w; } else if (!TK.w) TK.off = 0;
   tr.style.transform = `translateX(${TK.off}px)`;
   requestAnimationFrame(tickerLoop);
 }
