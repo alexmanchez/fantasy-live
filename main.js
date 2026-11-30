@@ -3,16 +3,21 @@
 const { app, BrowserWindow, ipcMain, session, Notification, shell, Menu } = require('electron');
 const path = require('path');
 const MP = require('./mktproj');
-const fs = require('fs');
+const net = require('./net');
+const fs = require('fs'), fsp = fs.promises;
+
+// Keep the data folder stable (a packaged build named "Fantasy Live" would otherwise use a different one).
+app.setPath('userData', path.join(app.getPath('appData'), 'fantasy-live'));
+if (process.platform === 'win32') app.setAppUserModelId('com.fantasylive.app');
 
 const PART = 'persist:espn';
-const DEF = { leagueId: 1330096, season: 2026, teamId: 0, refresh: 1, espn_s2: '', swid: '', notify: true };
+const DEF = { leagueId: 1330096, season: 0, teamId: 0, refresh: 1, espn_s2: '', swid: '', notify: true };   // season 0 = auto (current NFL season)
 let cfg = { ...DEF };
-let win = null, loginWin = null, timer = null, busy = false, prevSnap = null;
+let win = null, loginWin = null, timer = null, busy = false, again = false, prevSnap = null, seq = 0, epoch = 0;
 let proMap = null, proSp = null, stCache = null, lastH = null;
+let scoreC = null, nflC = null, kalC = null, fantasyErr = null, curSwid = null, lastCk = { s2: '', swid: '' }, seasonTried = 0;
 const lastAct = {}; const feed = []; let focusTid = null; let scoreW = null; const sxById = {};
 const pmCache = {};
-let kalCache = null, kalBusy = 0;
 
 const SLOT = { 0: 'QB', 2: 'RB', 4: 'WR', 6: 'TE', 16: 'D/ST', 17: 'K', 23: 'FLEX', 20: 'BN', 21: 'IR' };
 const POS = { 1: 'QB', 2: 'RB', 3: 'WR', 4: 'TE', 5: 'K', 16: 'D/ST' };
@@ -48,12 +53,48 @@ const kc = ab => KAL[ab] || ab;
 
 const ud = (...p) => path.join(app.getPath('userData'), ...p);
 const LOG = (...a) => { try { fs.appendFileSync(ud('main.log'), new Date().toISOString() + ' ' + a.join(' ') + '\n'); } catch {} };
-function loadCfg() { try { cfg = { ...DEF, ...JSON.parse(fs.readFileSync(ud('config.json'), 'utf8')) }; } catch { cfg = { ...DEF }; } if (Number(cfg.refresh) >= 10) cfg.refresh = 1; }
-function saveCfg() { try { fs.writeFileSync(ud('config.json'), JSON.stringify(cfg, null, 2)); } catch {} }
+
+// ---------- config ----------
+// cfg.season is always the effective season (the code below and the season/game-log functions read it);
+// seasonSetting is what the user chose (0 = auto) and is what gets saved and returned by cfg:get.
+let seasonSetting = 0;
+const autoSeason = () => { const d = new Date(); return d.getMonth() >= 5 ? d.getFullYear() : d.getFullYear() - 1; };   // June to December: this year, else last year
+const applySeason = () => { cfg.season = seasonSetting || autoSeason(); };
+applySeason();
+const asNum = v => (typeof v === 'string' && v.trim() !== '' ? Number(v) : v);
+// Returns only the valid fields of a settings object (unknown keys, cookie keys and bad values are dropped).
+function cfgPatch(c) {
+  const o = {};
+  if (!c || typeof c !== 'object') return o;
+  const leagueId = asNum(c.leagueId), season = asNum(c.season), teamId = asNum(c.teamId), refresh = asNum(c.refresh);
+  if (Number.isInteger(leagueId) && leagueId > 0) o.leagueId = leagueId;
+  if (Number.isInteger(season) && (season === 0 || (season >= 2018 && season <= new Date().getFullYear() + 1))) o.season = season;
+  if (Number.isInteger(teamId) && teamId >= 0) o.teamId = teamId;
+  if (typeof refresh === 'number' && Number.isFinite(refresh)) o.refresh = Math.min(60, Math.max(1, Math.round(refresh)));
+  if (typeof c.notify === 'boolean') o.notify = c.notify;
+  return o;
+}
+function applyCfg(p) {
+  if ('season' in p) { seasonSetting = p.season; delete p.season; }
+  Object.assign(cfg, p); applySeason();
+}
+function loadCfg() {
+  cfg = { ...DEF }; seasonSetting = 0;
+  try {
+    const j = JSON.parse(fs.readFileSync(ud('config.json'), 'utf8'));
+    applyCfg(cfgPatch(j));
+    for (const k of ['espn_s2', 'swid']) if (typeof j[k] === 'string') cfg[k] = j[k];   // legacy manual cookies, never sent to the renderer
+  } catch {}
+  if (Number(cfg.refresh) >= 10) cfg.refresh = 1;
+  applySeason();
+}
+const pubCfg = () => ({ leagueId: cfg.leagueId, season: seasonSetting, seasonEffective: cfg.season, teamId: cfg.teamId, refresh: cfg.refresh, notify: cfg.notify });
+let cfgIO = Promise.resolve();
+function saveCfg() { const body = JSON.stringify({ ...cfg, season: seasonSetting }, null, 2); cfgIO = cfgIO.then(() => fsp.writeFile(ud('config.json'), body)).catch(() => {}); }
 // The point feed is rebuilt from score changes, so persist it (and the last-seen points) per week:
 // a restart keeps the Big Plays ticker and point updates instead of starting empty, and points
 // scored while the app was closed still show up as one update on the next tick.
-let feedWeek = null, feedSaved = 0; const FEED_MAX = 500;   // league-wide point updates kept (newest first)
+let feedWeek = null, feedSaved = 0, feedPrimed = true, feedIO = Promise.resolve(); const FEED_MAX = 500;   // league-wide point updates kept (newest first)
 function feedRestore(week) {
   feed.length = 0; for (const k in lastAct) delete lastAct[k];
   try {
@@ -62,33 +103,31 @@ function feedRestore(week) {
   } catch {}
   feedWeek = week;
 }
-function feedSave() { try { fs.writeFileSync(ud('feed.json'), JSON.stringify({ week: feedWeek, league: cfg.leagueId, season: cfg.season, feed, lastAct })); } catch {} }
+function feedSave() {
+  const body = JSON.stringify({ week: feedWeek, league: cfg.leagueId, season: cfg.season, feed, lastAct });
+  feedIO = feedIO.then(() => fsp.writeFile(ud('feed.json'), body)).catch(() => {});
+}
 
 const erf = x => { const s = Math.sign(x); x = Math.abs(x); const t = 1 / (1 + 0.3275911 * x); const y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x); return s * y; };
 const phi = z => 0.5 * (1 + erf(z / Math.SQRT2));
 const short = n => { const p = String(n).split(' '); return p.length > 1 && !/D\/ST/.test(n) ? p[0][0] + '. ' + p.slice(1).join(' ') : n; };
 const num = v => (v == null || v === '' ? null : Number(v));
 
-async function getJSON(url, headers = {}, ms = 12000) {
-  const ac = new AbortController();
-  const t = setTimeout(() => ac.abort(), ms);
-  try {
-    const r = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 FantasyLive/1.0', Accept: 'application/json', ...headers }, signal: ac.signal });
-    if (!r.ok) { const e = new Error(`${new URL(url).host} returned ${r.status}`); e.status = r.status; throw e; }
-    return await r.json();
-  } finally { clearTimeout(t); }
-}
+const getJSON = net.getJSON;
 
 async function espnCookies() {
-  const all = await session.fromPartition(PART).cookies.get({});
-  const pick = n => all.filter(c => c.name === n && /espn\.com$/.test(c.domain.replace(/^\./, ''))).map(c => c.value)[0];
-  return { s2: pick('espn_s2') || cfg.espn_s2, swid: pick('SWID') || cfg.swid };
+  try {
+    const all = await session.fromPartition(PART).cookies.get({});
+    const pick = n => all.filter(c => c.name === n && /espn\.com$/.test(c.domain.replace(/^\./, ''))).map(c => c.value)[0];
+    lastCk = { s2: pick('espn_s2') || cfg.espn_s2, swid: pick('SWID') || cfg.swid };
+  } catch {}
+  return lastCk;
 }
 
 // ---------- NFL scoreboard ----------
 const team = x => ({ id: x.team.id, ab: x.team.abbreviation, name: x.team.shortDisplayName || x.team.name, loc: x.team.location, color: '#' + (x.team.color || '444444'), alt: '#' + (x.team.alternateColor || '888888'), logo: x.team.logo, score: Number(x.score || 0), rec: (x.records && x.records[0] && x.records[0].summary) || '', ls: (x.linescores || []).map(l => l.value) });
 async function loadNFL() {
-  const d = await getJSON('https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard');
+  const d = await getJSON('https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard', {}, 12000, 1);
   return (d.events || []).map(e => {
     const c = e.competitions[0], st = e.status || c.status, s = c.situation || {};
     const h = c.competitors.find(x => x.homeAway === 'home'), a = c.competitors.find(x => x.homeAway === 'away');
@@ -116,8 +155,8 @@ function fracLeft(g) {
 async function loadKalshi() {
   const q = '/events?series_ticker=KXNFLGAME&status=open&with_nested_markets=true&limit=100';
   let d;
-  try { d = await getJSON('https://api.elections.kalshi.com/trade-api/v2' + q); }
-  catch { d = await getJSON('https://external-api.kalshi.com/trade-api/v2' + q); }
+  try { d = await getJSON('https://api.elections.kalshi.com/trade-api/v2' + q, {}, 12000, 1); }
+  catch { d = await getJSON('https://external-api.kalshi.com/trade-api/v2' + q, {}, 12000, 1); }
   return d.events || [];
 }
 function kalshiFor(g, events) {
@@ -363,7 +402,7 @@ async function boxFor(g) {
       o.td = (o.rushTd || 0) + (o.recTd || 0);
       o.line = parts.join(' · ');
     }
-  } catch { if (c) return c.v; }
+  } catch { const v = c ? c.v : {}; boxCache[g.id] = { t: Date.now(), v }; return v; }   // refresh the cache time on failure: no retry every tick
   boxCache[g.id] = { t: Date.now(), v: out };
   return out;
 }
@@ -409,9 +448,9 @@ async function kalshiLive(g) {
     down: si.down, yfd: si.yfd, goal: !!si.goal_to_go, pos, possHome: si.possession_team_id ? si.possession_team_id === ms.home : null,
     last: x.last_play ? (x.last_play.source_description || x.last_play.description) : '', lastTs: x.last_play ? x.last_play.occurence_ts * 1000 : null, upd: x.last_updated_ts ? x.last_updated_ts * 1000 : null };
 }
-function kliveCached(g) {
+function kliveCached(g, ttl = 2500) {
   const c = kliveCache[g.id];
-  if ((!c || Date.now() - c.t > 2500) && !kliveBusy[g.id]) { kliveBusy[g.id] = 1; kalshiLive(g).then(v => { kliveCache[g.id] = { t: Date.now(), v }; }).catch(() => { kliveCache[g.id] = { t: Date.now(), v: c ? c.v : null }; }).finally(() => { delete kliveBusy[g.id]; }); }
+  if ((!c || Date.now() - c.t > ttl) && !kliveBusy[g.id]) { kliveBusy[g.id] = 1; kalshiLive(g).then(v => { kliveCache[g.id] = { t: Date.now(), v }; }).catch(() => { kliveCache[g.id] = { t: Date.now(), v: c ? c.v : null }; }).finally(() => { delete kliveBusy[g.id]; }); }
   return c ? c.v : null;
 }
 
@@ -592,27 +631,46 @@ async function marketHistory(g) {
 }
 
 // ---------- ESPN Fantasy ----------
-async function loadFantasy(ck, nflByAb) {
-  const H = { Cookie: `espn_s2=${ck.s2}; SWID=${ck.swid}`, 'x-fantasy-source': 'kona', 'x-fantasy-platform': 'kona-PROD' };
-  lastH = H;
-  const G = `https://lm-api-reads.fantasy.espn.com/apis/v3/games/ffl/seasons/${cfg.season}`;
-  const B = `${G}/segments/0/leagues/${cfg.leagueId}`;
-  if (!stCache || Date.now() - stCache.t > 60000) stCache = { t: Date.now(), v: await getJSON(`${B}?view=mStatus&view=mSettings&view=mTeam`, H) };
-  const st = stCache.v;
-  const sp = st.scoringPeriodId, mp = (st.status && st.status.currentMatchupPeriod) || sp;
+// Network half: runs in the background loops, never in the tick. Results land in stCache / proMap / scoreC.
+const espnHeaders = ck => ({ Cookie: `espn_s2=${ck.s2}; SWID=${ck.swid}`, 'x-fantasy-source': 'kona', 'x-fantasy-platform': 'kona-PROD' });
+const espnBase = () => `https://lm-api-reads.fantasy.espn.com/apis/v3/games/ffl/seasons/${cfg.season}`;
+async function fetchFantasyMeta(ck) {
+  const ep = epoch, H = espnHeaders(ck), G = espnBase(), B = `${G}/segments/0/leagues/${cfg.leagueId}`;
+  const v = await getJSON(`${B}?view=mStatus&view=mSettings&view=mTeam`, H, 12000, 1);
+  if (ep !== epoch) return;
+  lastH = H; stCache = { t: Date.now(), v };
+  const sp = v.scoringPeriodId;
   if (!proMap || proSp !== sp) {
     try {
-      const ps = await getJSON(`${G}?view=proTeamSchedules_wl`, H);
+      const ps = await getJSON(`${G}?view=proTeamSchedules_wl`, H, 12000, 1);
+      if (ep !== epoch) return;
       proMap = {};
       for (const t of ps.settings.proTeams) proMap[t.id] = { ab: String(t.abbrev).toUpperCase(), games: t.proGamesByScoringPeriod || {} };
       proSp = sp;
     } catch { proMap = proMap || {}; }
   }
-  const d = await getJSON(`${B}?scoringPeriodId=${sp}&view=mScoreboard&view=mMatchupScore`, H);
-  const swid = decodeURIComponent(ck.swid || '');
+}
+async function fetchFantasyScore(ck) {
+  const ep = epoch;
+  if (!stCache) await fetchFantasyMeta(ck);
+  if (ep !== epoch || !stCache) return;
+  const sp = stCache.v.scoringPeriodId;
+  const d = await getJSON(`${espnBase()}/segments/0/leagues/${cfg.leagueId}?scoringPeriodId=${sp}&view=mScoreboard&view=mMatchupScore`, espnHeaders(ck), 12000, 1);
+  if (ep !== epoch) return;
+  scoreC = { t: Date.now(), sp, st: stCache.v, d };
+}
+// Sync half: turns the last good ESPN data plus the current NFL games into the league model. Runs every tick.
+function assembleFantasy(raw, ck, nflByAb) {
+  const { st, d, sp } = raw;
+  const mp = (st.status && st.status.currentMatchupPeriod) || sp;
+  if (!proMap) proMap = {};
+  let swid = ck.swid || ''; try { swid = decodeURIComponent(swid); } catch {}
+  swid = swid.toLowerCase();
   const teams = {};
   for (const t of st.teams) teams[t.id] = { id: t.id, name: (t.name || `${t.location || ''} ${t.nickname || ''}`).trim(), abbrev: t.abbrev, logo: t.logo || '', w: t.record.overall.wins, l: t.record.overall.losses, pf: t.record.overall.pointsFor, pa: t.record.overall.pointsAgainst, streak: t.record.overall.streakType ? (t.record.overall.streakType === 'WIN' ? 'W' : t.record.overall.streakType === 'LOSS' ? 'L' : 'T') + t.record.overall.streakLength : '', owners: t.owners || [] };
-  const myId = Number(cfg.teamId) || Number(Object.keys(teams).find(id => swid && teams[id].owners.includes(swid))) || 9;
+  // my team: the configured id if it exists in this league, else the team owned by the signed-in SWID, else none
+  const byOwner = swid ? Object.keys(teams).find(id => teams[id].owners.some(o => String(o).toLowerCase() === swid)) : null;
+  const myId = teams[Number(cfg.teamId)] ? Number(cfg.teamId) : (byOwner != null ? Number(byOwner) : null);
   const now = Date.now();
 
   const gameOf = proId => {
@@ -669,61 +727,195 @@ async function loadFantasy(ck, nflByAb) {
   return { sp, mp, teams, myId, ms, playoff: (st.settings && st.settings.scheduleSettings && st.settings.scheduleSettings.playoffTeamCount) || 6, leagueName: (st.settings && st.settings.name) || '' };
 }
 
+// Does this play text refer to this player? (last name; for a D/ST the team name or abbreviation plus a defensive or special-teams play)
+const reEsc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+function playMatches(p, text, g) {
+  const has = w => !!w && new RegExp('\\b' + reEsc(String(w)) + '\\b', 'i').test(text);
+  if (p.pos === 'D/ST') {
+    const t = g && (g.home.ab === p.g.ab ? g.home : g.away);
+    return [p.full.replace(/\s*D\/ST$/i, '').trim(), t && t.name, t && t.loc, p.g.ab].some(has) && /sack|intercept|fumble|safety|block|punt|kick|return|touchdown|turnover|recover/i.test(text);
+  }
+  const last = p.full.replace(/\s+(jr|sr|ii|iii|iv|v)\.?$/i, '').trim().split(/\s+/).pop();
+  return last.length > 1 && has(last);
+}
+
 // ---------- history ----------
-function histPath(key) { return ud('history', key + '.json'); }
-function readHist(key) { try { return JSON.parse(fs.readFileSync(histPath(key), 'utf8')); } catch { return []; } }
-const histMem = {};
+// One series per (season, league, team, week). Points are appended to a .jsonl file asynchronously; when the
+// in-memory series passes HIST_MAX the older half is thinned and the file is rewritten on a debounce.
+const HIST_MAX = 4000, HIST_SEND = 600, HIST_DENSE = 300;
+const histPath = key => ud('history', key + '.jsonl');
+function readHist(key) {
+  const out = [];
+  try { for (const l of fs.readFileSync(histPath(key), 'utf8').split('\n')) if (l) { try { out.push(JSON.parse(l)); } catch {} } } catch {}
+  if (!out.length) { try { const j = JSON.parse(fs.readFileSync(ud('history', key + '.json'), 'utf8')); if (Array.isArray(j)) out.push(...j); } catch {} }   // pre-1.1 format
+  return out;
+}
+const histMem = {}, histIO = {}, histRw = {};
+const histQueue = (key, fn) => { histIO[key] = (histIO[key] || Promise.resolve()).then(fn).catch(() => {}); };
+const thin = (h, keep) => { if (h.length <= keep) return h; const k = Math.ceil(h.length / keep); return h.filter((_, i) => i % k === 0); };
 function pushHist(key, pt) {
   const h = histMem[key] || (histMem[key] = readHist(key));
   const last = h[h.length - 1];
-  if (last && pt.t - last.t < 5000) return h;
+  if (last && pt.wp === last.wp && pt.me === last.me && pt.op === last.op && pt.t - last.t < 60000) return h;
   h.push(pt);
-  try { fs.mkdirSync(ud('history'), { recursive: true }); fs.writeFileSync(histPath(key), JSON.stringify(h)); } catch {}
+  if (h.length > HIST_MAX) {
+    const old = thin(h.slice(0, h.length - HIST_DENSE * 4), HIST_MAX / 4);
+    h.splice(0, h.length, ...old, ...h.slice(h.length - HIST_DENSE * 4));
+    if (!histRw[key]) histRw[key] = setTimeout(() => { delete histRw[key]; const body = (histMem[key] || []).map(p => JSON.stringify(p)).join('\n') + '\n'; histQueue(key, () => fsp.writeFile(histPath(key), body)); }, 5000);
+  } else histQueue(key, async () => { await fsp.mkdir(ud('history'), { recursive: true }); await fsp.appendFile(histPath(key), JSON.stringify(pt) + '\n'); });
   return h;
+}
+// What the renderer gets: at most about HIST_SEND points, the recent ones dense.
+function histForSnap(h) {
+  if (h.length <= HIST_SEND) return h;
+  return [...thin(h.slice(0, h.length - HIST_DENSE), HIST_SEND - HIST_DENSE), ...h.slice(h.length - HIST_DENSE)];
+}
+
+// ---------- source health ----------
+const NAMES = { espn: 'ESPN', nfl: 'ESPN scores', kalshi: 'Kalshi', pm: 'Polymarket' };
+const GROUP = { espn: /^lm-api-reads\.fantasy\.espn\.com$/, nfl: /^site\.api\.espn\.com$/, kalshi: /kalshi\.com$/, pm: /polymarket\.com$/ };
+const SRC = { espn: { ok: true, lastOk: null, err: null }, nfl: { ok: true, lastOk: null, err: null }, kalshi: { ok: true, lastOk: null, err: null } };
+const failLogged = {};
+// Short plain-English reason for a failed request (never a URL).
+function plain(n, e) {
+  const st = e && e.status, who = NAMES[n];
+  if (e && e.net) return 'No internet connection';
+  if (e && e.timeout) return `${who} timed out`;
+  if (st === 429 || (e && e.backoff)) return `${who} is limiting requests (429)`;
+  if (st === 503) return `${who} is temporarily unavailable (503)`;
+  if (st === 401 || st === 403) return `ESPN did not accept this sign-in (${st})`;
+  if (st === 404) return `${who} could not find this league or season (404)`;
+  return st ? `${who} returned an error (${st})` : `${who} could not be reached`;
+}
+const srcOk = n => { const s = SRC[n]; s.ok = true; s.lastOk = Date.now(); s.err = null; };
+function srcFail(n, e) {
+  const s = SRC[n]; s.ok = false; s.err = plain(n, e);
+  if (Date.now() - (failLogged[n] || 0) >= 60000) { failLogged[n] = Date.now(); LOG(n, 'failed:', s.err, e && e.message ? '(' + e.message + ')' : ''); }
+}
+function sourceView(n) {
+  const hs = net.hostState(); let backoff = false, okAt = null, errAt = 0, lastErr = null;
+  for (const h in hs) if (GROUP[n].test(h)) {
+    const x = hs[h]; backoff = backoff || x.backoff;
+    if (x.lastOk > okAt) okAt = x.lastOk;
+    if (x.lastErrAt > errAt) { errAt = x.lastErrAt; lastErr = x.lastErr; }
+  }
+  if (n === 'pm') { const ok = !(errAt > (okAt || 0)); return { ok, lastOk: okAt, err: ok ? null : plain('pm', { ...lastErr, backoff }), backoff }; }
+  const s = SRC[n];
+  return { ok: s.ok, lastOk: s.lastOk, err: s.err, backoff };
+}
+
+// ---------- background refreshers ----------
+// Every slow source refreshes on its own loop and writes a cache; the tick only assembles cached values.
+// go() starts a run now (a run already in flight is repeated once it ends); timers only run once startLoops() was called.
+let loopsOn = false;
+function mkLoop(run, delay) {
+  const L = { busy: false, rerun: false, timer: null, p: null };
+  L.go = () => {
+    if (L.busy) { L.rerun = true; return L.p; }
+    clearTimeout(L.timer); L.busy = true;
+    L.p = (async () => {
+      try { await run(); } catch (e) { LOG('refresh error', e && e.message); }
+      L.busy = false;
+      if (L.rerun) { L.rerun = false; return L.go(); }
+      if (loopsOn) L.timer = setTimeout(L.go, delay());
+    })();
+    return L.p;
+  };
+  return L;
+}
+const anyLive = () => !!(nflC && nflC.v.some(g => g.state === 'in'));
+const haveCookies = ck => !!(ck.s2 && ck.swid);
+const fantasyRun = fn => async () => {
+  const ck = await espnCookies(); if (!haveCookies(ck)) return;
+  const ep = epoch;
+  try { await fn(ck); if (ep === epoch) { fantasyErr = null; srcOk('espn'); } }
+  catch (e) { if (ep === epoch) { fantasyErr = { status: e.status || 0 }; srcFail('espn', e); } }
+};
+const LOOPS = {
+  nfl: mkLoop(async () => {
+    try { nflC = { t: Date.now(), v: await loadNFL() }; srcOk('nfl'); } catch (e) { srcFail('nfl', e); }
+  }, () => (anyLive() ? 2000 : 10000)),
+  kalshi: mkLoop(async () => {
+    try { kalC = { t: Date.now(), v: await loadKalshi() }; srcOk('kalshi'); } catch (e) { srcFail('kalshi', e); }
+  }, () => 4000),
+  meta: mkLoop(fantasyRun(fetchFantasyMeta), () => 60000),
+  score: mkLoop(fantasyRun(fetchFantasyScore), () => (anyLive() ? 2000 : 10000))
+};
+const kickAll = () => Promise.all([LOOPS.nfl.go(), LOOPS.kalshi.go(), LOOPS.meta.go(), LOOPS.score.go()]);
+const startLoops = () => { loopsOn = true; kickAll(); };
+
+// Forget everything that belongs to the previous league, season or account (league/season change, logout, account switch).
+function resetLeagueData(why) {
+  epoch++;
+  stCache = null; proMap = null; proSp = null; seasonCache = null; scoreC = null; lastH = null; fantasyErr = null;
+  feed.length = 0; feedWeek = null; feedPrimed = false; focusTid = null; prevSnap = null;
+  for (const o of [lastAct, histMem, logCache, sxById]) for (const k in o) delete o[k];
+  for (const k in histRw) { clearTimeout(histRw[k]); delete histRw[k]; }
+  Object.assign(SRC.espn, { ok: true, lastOk: null, err: null });
+  LOG('league data reset:', why);
 }
 
 // ---------- snapshot ----------
+// SNAPSHOT CONTRACT (fields added or changed by the reliability package; all other fields are unchanged):
+//   seq        number, increases by one per snapshot; drop any snapshot whose seq is lower than the last one shown.
+//   buildMs    how long the snapshot took to assemble in the main process.
+//   leagueId   the league id in use. seasonYear: the season in use (cfg 0 = auto). (snap.season is still the Monte Carlo object.)
+//   sources    { espn, nfl, kalshi, pm }, each { ok: boolean, lastOk: ms timestamp | null, err: short plain-English string | null, backoff: boolean }.
+//              espn = ESPN Fantasy (league data), nfl = ESPN scoreboard, kalshi = Kalshi game prices, pm = Polymarket.
+//              backoff is true while requests to that service are paused after HTTP 429/503. err is never a URL.
+//   auth       'ok' | 'signedOut' (no cookies) | 'notMember' (cookies present, ESPN answers 401/403) | 'leagueNotFound' (404)
+//              | 'error' (another failure and no last good data). needLogin === (auth === 'signedOut').
+//   stale      true when the league part is served from last good data because ESPN is failing; sources.espn.lastOk says how old.
+//              snap.league, standings, me/op, feed, season stay populated from that last good data.
+//   teams      [{ id, name, abbrev, logo }] whenever the league has loaded.
+//   myId       the configured team id if it exists in this league, else the team owned by the signed-in ESPN account, else null (never a default).
+//   needTeam   true when the league loaded but myId is null. Then me/op/alerts/swings/props/byGame are only present for a matchup picked
+//              from the strip (focusId); league, standings, games, season and feed (mine/opp false) are still populated.
+//   bye        true when myId is set and that team has no opponent this matchup period (me/op are absent unless another matchup is focused).
+//   errors     short human strings worth a banner (auth problems, or a source that has been failing for 30 s or more).
+//   hist       win-probability points for the focused matchup, at most about 600 (older points thinned, recent dense).
 async function buildSnapshot() {
-  const snap = { t: Date.now(), errors: [], needLogin: false };
-  let nfl = [], kal = [];
-  if (!kalCache) { try { kalCache = { t: Date.now(), v: await loadKalshi() }; } catch {} }
-  else if (Date.now() - kalCache.t > 4000 && !kalBusy) { kalBusy = 1; loadKalshi().then(v => { kalCache = { t: Date.now(), v }; }).catch(() => {}).finally(() => { kalBusy = 0; }); }
-  const [nr, kr] = await Promise.allSettled([loadNFL(), Promise.resolve(kalCache ? kalCache.v : [])]);
-  if (nr.status === 'fulfilled') nfl = nr.value; else snap.errors.push('NFL scoreboard: ' + nr.reason.message);
-  if (kr.status === 'fulfilled') kal = kr.value; else snap.errors.push('Kalshi: ' + kr.reason.message);
+  const t0 = Date.now();
+  const snap = { seq: ++seq, t: t0, errors: [], needLogin: false, auth: 'ok', stale: false, needTeam: false, bye: false, leagueId: cfg.leagueId, seasonYear: cfg.season };
+  const nfl = (nflC ? nflC.v : []).map(g => ({ ...g })), kal = kalC ? kalC.v : [];
+  const nLive = nfl.filter(g => g.state === 'in').length, kliveTtl = Math.max(2500, 500 * nLive);
   const nflByAb = {};
-  for (const g of nfl) { nflByAb[g.home.ab] = g; nflByAb[g.away.ab] = g; g.kalshi = kalshiFor(g, kal); if (g.state === 'in' || (g.state === 'pre' && new Date(g.date) - Date.now() < 900000)) g.klive = kliveCached(g); }
+  for (const g of nfl) { nflByAb[g.home.ab] = g; nflByAb[g.away.ab] = g; g.kalshi = kalshiFor(g, kal); if (g.state === 'in' || (g.state === 'pre' && new Date(g.date) - Date.now() < 900000)) g.klive = kliveCached(g, kliveTtl); }
 
   for (const g of nfl) if (g.state === 'in') { const c = boxCache[g.id]; if ((!c || Date.now() - c.t > 8000) && !boxBusy[g.id]) { boxBusy[g.id] = 1; boxFor(g).catch(() => {}).finally(() => { delete boxBusy[g.id]; }); } if (driveCache[g.id]) g.drive = driveCache[g.id]; if (drivesCache[g.id]) g.drives = drivesCache[g.id].map(x => ({ id: x.id, ab: x.ab, logo: x.logo, away: x.away, desc: x.desc, result: x.result, isScore: x.isScore, q: x.q, startText: x.startText, endText: x.endText, n: x.plays.length })); }
   const ck = await espnCookies();
+  if (curSwid && ck.swid && ck.swid !== curSwid) resetLeagueData('account changed');
+  if (ck.swid) curSwid = ck.swid;
   let F = null;
-  if (!ck.s2 || !ck.swid) snap.needLogin = true;
+  if (!haveCookies(ck)) snap.auth = 'signedOut';
   else {
-    try { F = await loadFantasy(ck, nflByAb); }
-    catch (e) { LOG('fantasy err', e && e.stack); if (e.status === 401 || e.status === 403) snap.needLogin = true; snap.errors.push('ESPN Fantasy: ' + e.message); }
+    const st = fantasyErr && fantasyErr.status;
+    if (st === 401 || st === 403) snap.auth = 'notMember';
+    else if (st === 404) snap.auth = 'leagueNotFound';
+    else if (fantasyErr && !scoreC) snap.auth = 'error';
+    if (scoreC) {
+      try { F = assembleFantasy(scoreC, ck, nflByAb); }
+      catch (e) { if (Date.now() - (failLogged.assemble || 0) >= 60000) { failLogged.assemble = Date.now(); LOG('assemble error', e && e.stack); } snap.errors.push('ESPN data could not be read'); }
+    }
   }
+  snap.needLogin = snap.auth === 'signedOut';
+  snap.stale = !!(F && !SRC.espn.ok);
 
   const relevant = new Set();
   if (F) {
     const T = F.teams;
     const fid = (focusTid && F.ms.some(m => (m.h && m.h.id === focusTid) || (m.a && m.a.id === focusTid))) ? focusTid : F.myId;
     snap.focusId = fid;
-    const my = F.ms.find(m => (m.h && m.h.id === fid) || (m.a && m.a.id === fid));
-    snap.week = F.mp; snap.leagueName = F.leagueName; snap.myId = F.myId;
+    const my = fid == null ? null : F.ms.find(m => (m.h && m.h.id === fid) || (m.a && m.a.id === fid));
+    snap.week = F.mp; snap.leagueName = F.leagueName; snap.myId = F.myId; snap.needTeam = F.myId == null;
+    snap.teams = Object.values(T).map(t => ({ id: t.id, name: t.name, abbrev: t.abbrev, logo: t.logo }));
     if (my && my.h && my.a) {
       const meHome = my.h.id === fid, me = meHome ? my.h : my.a, op = meHome ? my.a : my.h;
       const wp = meHome ? my.wp : 1 - my.wp;
       const pack = (s) => ({ id: s.id, name: T[s.id].name, abbrev: T[s.id].abbrev, logo: T[s.id].logo, rec: `${T[s.id].w}-${T[s.id].l}`, streak: T[s.id].streak, act: s.act, live: s.live, espn: s.espnProj, leftN: s.leftN, liveN: s.liveN, doneN: s.doneN, sd: Math.sqrt(s.varr), S: s.S, bn: s.bn, winProb: s.winProb });
       snap.me = pack(me); snap.op = pack(op); snap.wp = wp;
-      const sd = my.sd || 1, diff = me.live - op.live;
-      snap.extra = [
-        { label: `${T[me.id].name} wins by 10+`, p: phi((diff - 10) / Math.max(sd, 0.5)) },
-        { label: `${T[op.id].name} wins by 10+`, p: phi((-diff - 10) / Math.max(sd, 0.5)) },
-        { label: `${T[me.id].name} scores 120+`, p: phi((me.live - 120) / Math.max(Math.sqrt(me.varr), 0.5)) },
-        { label: `Combined 250+`, p: phi((me.live + op.live - 250) / Math.max(sd, 0.5)) }
-      ];
       const key = `${cfg.season}-${cfg.leagueId}-${fid}-w${F.mp}-espn`;
-      snap.hist = me.winProb != null ? pushHist(key, { t: snap.t, wp: me.winProb, me: me.act, op: op.act }) : [];
+      snap.hist = me.winProb != null ? histForSnap(pushHist(key, { t: snap.t, wp: me.winProb, me: me.act, op: op.act })) : [];
 
       // alerts
       const alerts = [];
@@ -758,13 +950,19 @@ async function buildSnapshot() {
     const mOf = {}; for (const m of F.ms) if (m.h && m.a) { mOf[m.h.id] = [m.h, m.a]; mOf[m.a.id] = [m.a, m.h]; }
     for (const m of F.ms) for (const sd of [m.h, m.a]) if (sd) for (const p of sd.S) {
       const prev = lastAct[p.id];
-      if (prev != null && Math.abs(p.act - prev) >= 0.05) {
-        const g = nflByAb[p.g.ab];
-        const kl = g && g.klive;
-        feed.unshift({ t: Date.now(), id: p.id, n: p.n, pos: p.pos, ab: p.g.ab, head: p.head, d: p.act - prev, act: p.act, tid: sd.id, team: T[sd.id].name, tot: sd.act, oppName: mOf[sd.id] ? T[mOf[sd.id][1].id].name : '', oppTot: mOf[sd.id] ? mOf[sd.id][1].act : null, mine: sd.id === F.myId, opp: sd.id === opId, play: (kl && kl.last) || (g && g.sit.last) || '' });
+      if (prev != null && feedPrimed && Math.abs(p.act - prev) >= 0.05) {
+        const g = nflByAb[p.g.ab], kl = g && g.klive, d = p.act - prev, now = Date.now();
+        const play = [kl && kl.last, g && g.sit.last].find(x => x && playMatches(p, x, g)) || '';
+        const oppTot = mOf[sd.id] ? mOf[sd.id][1].act : null;
+        const flip = feed.findIndex(x => x.id === p.id && now - x.t <= 60000 && x.d * d < 0);
+        if (flip >= 0) {   // an opposite-sign change within 60 s (stat correction flip-flop) folds into the earlier item
+          const it = feed[flip]; it.d += d; it.act = p.act; it.tot = sd.act; it.oppTot = oppTot; it.corr = true;
+          if (Math.abs(it.d) < 0.05) feed.splice(flip, 1);
+        } else feed.unshift({ t: now, id: p.id, n: p.n, pos: p.pos, ab: p.g.ab, head: p.head, d, act: p.act, tid: sd.id, team: T[sd.id].name, tot: sd.act, oppName: mOf[sd.id] ? T[mOf[sd.id][1].id].name : '', oppTot, mine: sd.id === F.myId, opp: sd.id === opId, play, ...(play && /touchdown/i.test(play) ? { td: true } : {}), ...(play ? {} : { corr: true }) });
       }
       lastAct[p.id] = p.act;
     }
+    feedPrimed = true;
     if (feed.length > FEED_MAX) feed.length = FEED_MAX;
     snap.feed = feed;
     if (Date.now() - feedSaved > 10000) { feedSaved = Date.now(); feedSave(); }
@@ -773,11 +971,13 @@ async function buildSnapshot() {
     for (const m of F.ms) { if (!m.h || !m.a) continue; const hw = m.h.live > m.a.live ? 1 : m.h.live < m.a.live ? 0 : 0.5; rec[m.h.id].xw += hw; rec[m.a.id].xw += 1 - hw; rec[m.h.id].pf += m.h.live; rec[m.a.id].pf += m.a.live; rec[m.h.id].pa += m.a.live; rec[m.a.id].pa += m.h.live; }
     snap.standings = Object.values(rec).sort((a, b) => b.xw - a.xw || b.pf - a.pf);
     snap.playoff = F.playoff;
-    if ((!seasonCache || Date.now() - seasonCache.t > 120000) && !seasonBusy) {
-      seasonBusy = true;
-      seasonSim(F.ms).then(v => { if (v) seasonCache = v; }).catch(e => LOG('season err', e && e.stack)).finally(() => { seasonBusy = false; });
+    if ((!seasonCache || Date.now() - seasonCache.t > 120000) && !seasonBusy && Date.now() - seasonTried > 20000) {
+      seasonBusy = true; seasonTried = Date.now();
+      const ep = epoch;
+      seasonSim(F.ms).then(v => { if (v && ep === epoch) seasonCache = v; }).catch(e => { if (Date.now() - (failLogged.season || 0) >= 60000) { failLogged.season = Date.now(); LOG('season err', e && e.message); } }).finally(() => { seasonBusy = false; });
     }
     snap.season = seasonCache;
+    snap.bye = !!(F.myId != null && !realM);
   }
 
   // Polymarket for games that matter (or live games if not logged in)
@@ -835,11 +1035,22 @@ async function buildSnapshot() {
     }).filter(Boolean);
     snap.props = { me: build(snap.me), op: build(snap.op) };
   }
+
+  snap.sources = { espn: sourceView('espn'), nfl: sourceView('nfl'), kalshi: sourceView('kalshi'), pm: sourceView('pm') };
+  if (snap.auth === 'notMember') snap.errors.push(`This ESPN account is not a member of league ${cfg.leagueId}`);
+  else if (snap.auth === 'leagueNotFound') snap.errors.push(`League ${cfg.leagueId} was not found for season ${cfg.season}`);
+  const now = Date.now();
+  for (const n of ['espn', 'nfl', 'kalshi', 'pm']) {
+    const s = snap.sources[n];
+    if (s.ok || !s.err || (n === 'espn' && (snap.auth !== 'ok' || !haveCookies(ck)))) continue;
+    if (now - (s.lastOk || 0) >= 30000) snap.errors.push(s.err);   // a short failure is shown as "stale", not as a banner
+  }
+  snap.buildMs = Date.now() - t0;
   return snap;
 }
 
 function notifyChanges(prev, cur) {
-  if (!cfg.notify || !prev || !cur.me || !prev.me || !Notification.isSupported()) return;
+  if (!cfg.notify || cur.myId == null || !prev || !cur.me || !prev.me || !Notification.isSupported()) return;
   if (cur.focusId !== cur.myId || prev.focusId !== cur.myId) return;
   const before = {};
   for (const s of [prev.me, prev.op]) for (const p of s.S) before[p.id] = p.act;
@@ -852,29 +1063,42 @@ function notifyChanges(prev, cur) {
   if (pd * cd < 0) fire(cd > 0 ? '📈 You took the lead' : '📉 You fell behind', `${cur.me.name} ${cur.me.act.toFixed(1)} – ${cur.op.act.toFixed(1)} ${cur.op.name}`);
 }
 
+// A forced tick (F5, focus change, login closed, settings saved) starts every refresher now and builds a snapshot
+// from what is cached; it never runs two snapshot builds at once. A follow-up snapshot goes out when the refreshes land.
+let lastWrite = 0, lastIO = Promise.resolve();
 async function tick(force) {
-  if (busy && !force) return;
+  if (force) kickAll().then(() => { if (busy) again = true; else tick(); });
+  if (busy) { if (force) again = true; return; }
   busy = true;
   clearTimeout(timer);
   try {
     const snap = await buildSnapshot();
     notifyChanges(prevSnap, snap);
     prevSnap = snap;
-    if (!global.__lw || Date.now() - global.__lw > 30000) { global.__lw = Date.now(); try { fs.writeFileSync(ud('last.json'), JSON.stringify(snap)); } catch {} }
+    if (Date.now() - lastWrite > 30000) { lastWrite = Date.now(); const body = JSON.stringify(snap); lastIO = lastIO.then(() => fsp.writeFile(ud('last.json'), body)).catch(() => {}); }
     if (win && !win.isDestroyed()) win.webContents.send('data', snap);
   } catch (e) {
     LOG('tick error', e && e.stack);
-    if (win && !win.isDestroyed()) win.webContents.send('data', { t: Date.now(), errors: [String(e.message || e)], games: [] });
+    if (win && !win.isDestroyed()) win.webContents.send('data', { seq: ++seq, t: Date.now(), errors: [String(e.message || e)], games: [] });
   } finally {
     busy = false;
-    timer = setTimeout(tick, Math.max(1, Number(cfg.refresh) || 1) * 1000);
+    if (again) { again = false; setImmediate(tick); }
+    else timer = setTimeout(tick, Math.max(1, Number(cfg.refresh) || 1) * 1000);
   }
 }
+
+// The sign-in window may only visit ESPN / Disney sign-in hosts; the main window may only show index.html.
+const okLoginUrl = u => { try { const x = new URL(u); return x.protocol === 'https:' && /(^|\.)(espn\.com|go\.com|disney[a-z]*\.com)$/.test(x.hostname); } catch { return false; } };
+const isAppPage = u => { try { const x = new URL(u); return x.protocol === 'file:' && /\/index\.html$/.test(x.pathname); } catch { return false; } };
 
 function openLogin() {
   if (loginWin && !loginWin.isDestroyed()) { loginWin.focus(); return; }
   loginWin = new BrowserWindow({ width: 520, height: 760, parent: win, title: 'Sign in to ESPN', backgroundColor: '#ffffff', webPreferences: { partition: PART } });
   loginWin.setMenuBarVisibility(false);
+  const guard = (e, url) => { if (!okLoginUrl(url)) e.preventDefault(); };
+  loginWin.webContents.on('will-navigate', guard);
+  loginWin.webContents.on('will-redirect', guard);
+  loginWin.webContents.setWindowOpenHandler(({ url }) => { if (okLoginUrl(url) && loginWin) loginWin.loadURL(url); return { action: 'deny' }; });
   loginWin.loadURL(`https://fantasy.espn.com/football/league?leagueId=${cfg.leagueId}`);
   loginWin.on('closed', () => { loginWin = null; tick(true); });
 }
@@ -886,7 +1110,9 @@ function createWindow() {
   });
   win.setMenuBarVisibility(false);
   win.loadFile('index.html');
-  win.webContents.on('did-finish-load', () => tick(true));
+  win.webContents.on('did-finish-load', () => tick());
+  win.webContents.on('will-navigate', (e, url) => { if (!isAppPage(url)) e.preventDefault(); });
+  // Electron 33 signature (level, message, line, sourceId); Electron 35+ deprecates it in favour of a single details event.
   win.webContents.on('console-message', (_e, level, message, line, src) => { if (level >= 2) try { fs.appendFileSync(ud('renderer.log'), `${new Date().toISOString()} ${message} @${src}:${line}\n`); } catch {} });
   win.webContents.on('render-process-gone', (_e, d) => { try { fs.appendFileSync(ud('renderer.log'), 'gone ' + JSON.stringify(d) + '\n'); } catch {} });
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' }; });
@@ -898,29 +1124,41 @@ function createWindow() {
   });
 }
 
-app.whenReady().then(() => {
-  loadCfg();
-  Menu.setApplicationMenu(null);
-  session.fromPartition(PART).cookies.on('changed', (_e, c, _cause, removed) => {
-    if (!removed && c.name === 'espn_s2' && loginWin && !loginWin.isDestroyed()) setTimeout(() => { if (loginWin && !loginWin.isDestroyed()) loginWin.close(); }, 2500);
+if (!app.requestSingleInstanceLock()) app.quit();
+else {
+  app.on('second-instance', () => { if (win && !win.isDestroyed()) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } });
+  app.whenReady().then(() => {
+    loadCfg();
+    Menu.setApplicationMenu(null);
+    session.fromPartition(PART).cookies.on('changed', (_e, c, _cause, removed) => {
+      if (!removed && c.name === 'espn_s2' && loginWin && !loginWin.isDestroyed()) setTimeout(() => { if (loginWin && !loginWin.isDestroyed()) loginWin.close(); }, 2500);
+    });
+    ipcMain.handle('refresh', () => tick(true));
+    ipcMain.handle('drive', (_e, gid, id) => { const L = drivesCache[gid] || []; return L.find(x => x.id === id) || null; });
+    ipcMain.handle('focus', (_e, tid) => { focusTid = Number(tid) || null; tick(true); });
+    ipcMain.handle('gamelog', async (_e, id) => { try { return await gameLog(id); } catch (e) { return { error: e.message, rows: [] }; } });
+    ipcMain.handle('mhist', async (_e, t) => { try { return await marketCandles(t); } catch { return []; } });
+    ipcMain.handle('player', async (_e, id) => { try { return await athleteBio(Number(id)); } catch (e) { return { error: e.message }; } });
+    ipcMain.handle('history', async (_e, gid) => { const g = prevSnap && (prevSnap.games || []).find(x => x.id === gid); return g ? marketHistory(g) : null; });
+    ipcMain.handle('login', () => openLogin());
+    ipcMain.handle('logout', async () => {
+      await session.fromPartition(PART).clearStorageData();
+      cfg.espn_s2 = ''; cfg.swid = ''; saveCfg(); curSwid = null; lastCk = { s2: '', swid: '' };
+      resetLeagueData('logout');
+      fsp.unlink(ud('feed.json')).catch(() => {});
+      tick(true);
+    });
+    ipcMain.handle('cfg:get', () => pubCfg());
+    ipcMain.handle('cfg:set', (_e, c) => {
+      const before = [cfg.leagueId, cfg.season];
+      applyCfg(cfgPatch(c));
+      if (cfg.leagueId !== before[0] || cfg.season !== before[1]) resetLeagueData('league or season changed');
+      saveCfg(); tick(true); return pubCfg();
+    });
+    ipcMain.handle('fullscreen', () => win && win.setFullScreen(!win.isFullScreen()));
+    ipcMain.handle('open', (_e, u) => { if (/^https:\/\//.test(u)) shell.openExternal(u); });
+    createWindow();
+    startLoops();
   });
-  ipcMain.handle('refresh', () => tick(true));
-  ipcMain.handle('drive', (_e, gid, id) => { const L = drivesCache[gid] || []; return L.find(x => x.id === id) || null; });
-  ipcMain.handle('focus', (_e, tid) => { focusTid = Number(tid) || null; tick(true); });
-  ipcMain.handle('gamelog', async (_e, id) => { try { return await gameLog(id); } catch (e) { return { error: e.message, rows: [] }; } });
-  ipcMain.handle('mhist', async (_e, t) => { try { return await marketCandles(t); } catch { return []; } });
-  ipcMain.handle('player', async (_e, id) => { try { return await athleteBio(Number(id)); } catch (e) { return { error: e.message }; } });
-  ipcMain.handle('history', async (_e, gid) => { const g = prevSnap && (prevSnap.games || []).find(x => x.id === gid); return g ? marketHistory(g) : null; });
-  ipcMain.handle('login', () => openLogin());
-  ipcMain.handle('logout', async () => { await session.fromPartition(PART).clearStorageData(); cfg.espn_s2 = ''; cfg.swid = ''; saveCfg(); tick(true); });
-  ipcMain.handle('cfg:get', () => ({ ...cfg }));
-  ipcMain.handle('cfg:set', (_e, c) => {
-    const allow = ['leagueId', 'season', 'teamId', 'refresh', 'espn_s2', 'swid', 'notify'];
-    for (const k of allow) if (k in c) cfg[k] = c[k];
-    proMap = null; saveCfg(); tick(true); return { ...cfg };
-  });
-  ipcMain.handle('fullscreen', () => win && win.setFullScreen(!win.isFullScreen()));
-  ipcMain.handle('open', (_e, u) => { if (/^https:\/\//.test(u)) shell.openExternal(u); });
-  createWindow();
-});
-app.on('window-all-closed', () => app.quit());
+  app.on('window-all-closed', () => app.quit());
+}

@@ -1,0 +1,196 @@
+'use strict';
+// Loads main.js under plain node with `electron` mocked and `fetch` stubbed (no network, no real cookies).
+const test = require('node:test');
+const assert = require('node:assert');
+const Module = require('module'), fs = require('fs'), os = require('os'), path = require('path');
+const net = require('../net');
+
+const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'fl-main-'));
+let cookies = [], readyCb = null; const handlers = {};
+const noop = () => {};
+const electron = {
+  app: { whenReady: () => ({ then: cb => { readyCb = cb; } }), on: noop, quit: noop, getPath: () => userData, setPath: noop, setAppUserModelId: noop, requestSingleInstanceLock: () => true },
+  BrowserWindow: function () { this.webContents = { on: noop, setWindowOpenHandler: noop, send: noop }; this.setMenuBarVisibility = noop; this.loadFile = noop; this.isDestroyed = () => false; },
+  ipcMain: { handle: (n, f) => { handlers[n] = f; } },
+  session: { fromPartition: () => ({ cookies: { get: async () => cookies, on: noop }, clearStorageData: async () => {} }) },
+  Notification: { isSupported: () => false }, shell: {}, Menu: { setApplicationMenu: noop }
+};
+const orig = Module.prototype.require;
+Module.prototype.require = function (n) { return n === 'electron' ? electron : orig.apply(this, arguments); };
+const file = path.join(__dirname, '..', 'main.js');
+const src = fs.readFileSync(file, 'utf8') + `
+module.exports = { buildSnapshot, kickAll, loadCfg, resetLeagueData, SRC,
+  focus: v => { focusTid = v; },
+  hardReset: () => { resetLeagueData('test'); nflC = null; kalC = null; for (const k in SRC) Object.assign(SRC[k], { ok: true, lastOk: null, err: null }); curSwid = null; feedPrimed = true; },
+  stop: () => { loopsOn = false; clearTimeout(timer); tick = async () => {}; for (const k in LOOPS) clearTimeout(LOOPS[k].timer); } };`;
+const m = new Module(file); m.filename = file; m.paths = Module._nodeModulePaths(path.dirname(file)); m._compile(src, file);
+const M = m.exports;
+Module.prototype.require = orig;
+
+const ck = swid => [{ name: 'espn_s2', value: 'secret-s2', domain: '.espn.com' }, { name: 'SWID', value: swid, domain: '.espn.com' }];
+const SWID = '{AAAA-1111}';
+const ok = body => ({ ok: true, status: 200, headers: { get: () => null }, json: async () => body });
+const bad = status => ({ ok: false, status, headers: { get: () => null }, json: async () => ({}) });
+
+// A 4-team league; team 1 is owned by SWID. pts: points per player (index = team id), bye: team 1 has no opponent.
+function league({ pts = [0, 5, 6, 7, 8], bye = false } = {}) {
+  const player = (tid, i, id, name) => ({ lineupSlotId: 0, playerPoolEntry: { appliedStatTotal: 0, player: { id, fullName: name, defaultPositionId: 3, proTeamId: 6, stats: [{ scoringPeriodId: 5, statSourceId: 0, appliedTotal: pts[tid] }] } } });
+  const side = tid => ({ teamId: tid, totalPointsLive: pts[tid], rosterForCurrentScoringPeriod: { entries: [player(tid, 0, 1000 + tid, `Pat Player${tid}`)] } });
+  const teams = [1, 2, 3, 4].map(id => ({ id, name: 'Team ' + id, abbrev: 'T' + id, logo: '', owners: [id === 1 ? SWID : '{OTHER-' + id + '}'], record: { overall: { wins: 1, losses: 1, pointsFor: 100, pointsAgainst: 90, streakType: 'WIN', streakLength: 1 } } }));
+  const status = { scoringPeriodId: 5, status: { currentMatchupPeriod: 5 }, settings: { name: 'Test League', scheduleSettings: { playoffTeamCount: 4 }, scoringSettings: { scoringItems: [] } }, teams };
+  const schedule = bye ? [{ matchupPeriodId: 5, home: side(1) }, { matchupPeriodId: 5, home: side(2), away: side(3) }] : [{ matchupPeriodId: 5, home: side(1), away: side(2) }, { matchupPeriodId: 5, home: side(3), away: side(4) }];
+  return { status, score: { schedule } };
+}
+// Routes the stubbed fetch. mode.fantasy: object with status/score, or a number (HTTP status), or 'hang'.
+const mode = { fantasy: null, nfl: { events: [] }, kalshi: { events: [] }, hang: false };
+globalThis.fetch = async url => {
+  if (mode.hang) return new Promise(() => {});
+  if (/site\.api\.espn\.com/.test(url)) return typeof mode.nfl === 'number' ? bad(mode.nfl) : ok(mode.nfl);
+  if (/kalshi\.com/.test(url)) return typeof mode.kalshi === 'number' ? bad(mode.kalshi) : ok(mode.kalshi);
+  if (/lm-api-reads/.test(url)) {
+    const f = mode.fantasy;
+    if (typeof f === 'number') return bad(f);
+    if (!f) return bad(404);
+    if (/proTeamSchedules/.test(url)) return ok({ settings: { proTeams: [] } });
+    if (/scoringPeriodId=/.test(url)) return ok(f.score);
+    if (/view=mStatus&view=mSettings&view=mTeam/.test(url)) return ok(f.status);
+  }
+  return bad(404);
+};
+function fresh(fantasy, swid = SWID) { net.reset(); M.hardReset(); mode.hang = false; mode.fantasy = fantasy; mode.nfl = { events: [] }; mode.kalshi = { events: [] }; cookies = swid ? ck(swid) : []; }
+const load = async () => { await M.kickAll(); return M.buildSnapshot(); };
+
+test('good load: my team from the SWID, teams, sources, seq, no default team', async () => {
+  fresh(league());
+  const s = await load();
+  assert.strictEqual(s.auth, 'ok'); assert.strictEqual(s.needLogin, false); assert.strictEqual(s.stale, false);
+  assert.strictEqual(s.myId, 1); assert.strictEqual(s.needTeam, false); assert.strictEqual(s.bye, false);
+  assert.ok(s.me && s.op && s.league.length === 2 && s.teams.length === 4);
+  assert.deepStrictEqual(Object.keys(s.teams[0]).sort(), ['abbrev', 'id', 'logo', 'name']);
+  assert.deepStrictEqual(Object.keys(s.sources).sort(), ['espn', 'kalshi', 'nfl', 'pm']);
+  for (const k in s.sources) assert.deepStrictEqual(Object.keys(s.sources[k]).sort(), ['backoff', 'err', 'lastOk', 'ok']);
+  assert.ok(s.sources.espn.ok && s.sources.espn.lastOk);
+  assert.ok(!('extra' in s)); assert.strictEqual(s.leagueId, 1330096); assert.ok(s.seasonYear >= 2025);
+  const s2 = await M.buildSnapshot(); assert.ok(s2.seq > s.seq);
+});
+
+test('ESPN failing after one good load keeps me/op/league and marks the snapshot stale', async () => {
+  fresh(league());
+  await load();
+  mode.fantasy = 500;
+  const s = await load();
+  assert.ok(s.me && s.op && s.league.length === 2 && s.standings.length === 4 && s.teams.length === 4);
+  assert.strictEqual(s.stale, true); assert.strictEqual(s.sources.espn.ok, false);
+  assert.ok(s.sources.espn.lastOk > 0); assert.ok(/ESPN/.test(s.sources.espn.err) && !/http|lm-api/i.test(s.sources.espn.err));
+  assert.strictEqual(s.auth, 'ok');
+  assert.deepStrictEqual(s.errors, [], 'a failure under 30 s is stale, not a banner');
+  mode.fantasy = league(); const r = await load();
+  assert.strictEqual(r.stale, false); assert.strictEqual(r.sources.espn.ok, true);
+});
+
+test('401 is notMember, 404 is leagueNotFound, other failure with no data is error', async () => {
+  fresh(401); let s = await load();
+  assert.strictEqual(s.auth, 'notMember'); assert.strictEqual(s.needLogin, false); assert.ok(!s.league); assert.ok(s.errors.length);
+  fresh(403); assert.strictEqual((await load()).auth, 'notMember');
+  fresh(404); s = await load();
+  assert.strictEqual(s.auth, 'leagueNotFound'); assert.ok(s.errors.some(e => /not found/.test(e)));
+  fresh(500); assert.strictEqual((await load()).auth, 'error');
+});
+
+test('no cookies is signedOut and needLogin', async () => {
+  fresh(league(), null);
+  const s = await load();
+  assert.strictEqual(s.auth, 'signedOut'); assert.strictEqual(s.needLogin, true); assert.ok(!s.league);
+});
+
+test('SWID that owns no team: needTeam, myId null, league still populated, strip focus works', async () => {
+  fresh(league(), '{NOT-A-MEMBER}');
+  let s = await load();
+  assert.strictEqual(s.needTeam, true); assert.strictEqual(s.myId, null); assert.strictEqual(s.bye, false);
+  assert.ok(!s.me && !s.op && !s.alerts && !s.props);
+  assert.ok(s.league.length === 2 && s.standings.length === 4 && s.teams.length === 4 && Array.isArray(s.games));
+  assert.ok(!s.focusId);
+  M.focus(3);
+  s = await M.buildSnapshot();
+  assert.strictEqual(s.myId, null); assert.strictEqual(s.me.id, 3); assert.strictEqual(s.op.id, 4);
+  M.focus(null);
+});
+
+test('a team with no opponent is a bye', async () => {
+  fresh(league({ bye: true }));
+  const s = await load();
+  assert.strictEqual(s.myId, 1); assert.strictEqual(s.bye, true); assert.ok(!s.me && !s.op);
+  assert.strictEqual(s.league.length, 1);
+});
+
+test('feed: nothing on the first load, unmatched change is a correction, flip-flop merges away', async () => {
+  fresh(league());
+  let s = await load();
+  assert.strictEqual(s.feed.length, 0);
+  mode.fantasy = league({ pts: [0, 7, 6, 7, 8] }); s = await load();
+  assert.strictEqual(s.feed.length, 1);
+  assert.strictEqual(s.feed[0].corr, true); assert.strictEqual(s.feed[0].play, ''); assert.ok(!s.feed[0].td);
+  mode.fantasy = league({ pts: [0, 5, 6, 7, 8] }); s = await load();
+  assert.strictEqual(s.feed.length, 0, 'the opposite change within 60 s cancels the earlier item');
+});
+
+test('cfg:get never returns cookies; cfg:set validates and clamps', async () => {
+  fs.writeFileSync(path.join(userData, 'config.json'), JSON.stringify({ leagueId: 1330096, espn_s2: 'legacy-secret', swid: '{LEGACY}' }));
+  readyCb();
+  M.stop();
+  const get = () => handlers['cfg:get']();
+  const set = c => handlers['cfg:set']({}, c);
+  const g = get();
+  assert.ok(!('espn_s2' in g) && !('swid' in g)); assert.ok(!JSON.stringify(g).includes('secret'));
+  assert.strictEqual(set({ refresh: 10 }).refresh, 10);
+  assert.strictEqual(set({ refresh: 9999 }).refresh, 60);
+  assert.strictEqual(set({ refresh: 0 }).refresh, 1);
+  assert.strictEqual(set({ refresh: -5 }).refresh, 1);
+  assert.strictEqual(set({ refresh: 'abc' }).refresh, 1);
+  const r = set({ leagueId: 'x', teamId: -3, notify: 'yes', espn_s2: 'evil', swid: 'evil', hax: 1, season: 1999 });
+  assert.strictEqual(r.leagueId, 1330096); assert.strictEqual(r.teamId, 0); assert.strictEqual(r.notify, true);
+  assert.ok(!('espn_s2' in r) && !('swid' in r) && !('hax' in r));
+  assert.strictEqual(r.season, 0);
+  assert.strictEqual(set({ season: 2024 }).season, 2024);
+  assert.strictEqual(set({ season: 0 }).season, 0);
+  assert.ok(get().seasonEffective >= 2025);
+  assert.strictEqual(set({ leagueId: '4242', teamId: '3' }).leagueId, 4242);
+  await new Promise(r => setTimeout(r, 200));
+  const saved = JSON.parse(fs.readFileSync(path.join(userData, 'config.json'), 'utf8'));
+  assert.strictEqual(saved.season, 0);
+  set({ leagueId: 1330096, teamId: 0 });
+  M.stop();
+});
+
+test('changing the league drops last-good data', async () => {
+  fresh(league());
+  await load();
+  handlers['cfg:set']({}, { leagueId: 777 });
+  M.stop();
+  mode.hang = true;
+  const s = await M.buildSnapshot();
+  assert.ok(!s.league && !s.me && !s.feed);
+  handlers['cfg:set']({}, { leagueId: 1330096 });
+  M.stop();
+});
+
+test('Kalshi rejecting forever does not block or blank the rest', async () => {
+  fresh(league());
+  mode.kalshi = 429;
+  const s = await load();
+  assert.ok(s.me && s.league.length === 2);
+  assert.strictEqual(s.sources.kalshi.ok, false); assert.strictEqual(s.sources.kalshi.backoff, true);
+  assert.ok(/Kalshi is limiting requests/.test(s.sources.kalshi.err)); assert.strictEqual(s.sources.espn.ok, true);
+});
+
+test('every source hanging does not delay snapshot building', async () => {
+  fresh(league());
+  mode.hang = true;
+  M.kickAll();
+  const t = Date.now();
+  const s = await M.buildSnapshot();
+  const ms = Date.now() - t;
+  assert.ok(ms < 200, `buildSnapshot took ${ms} ms`);
+  assert.ok(s.sources && s.seq > 0);
+});
+
