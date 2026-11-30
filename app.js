@@ -30,9 +30,9 @@ window.fl.onData(d => { const k = JSON.stringify({ ...d, t: 0 }); S = d; if (k =
 $('bRefresh').onclick = () => { $('upd').textContent = 'refreshing…'; window.fl.refresh(); };
 $('bLogin').onclick = () => window.fl.login();
 $('bFs').onclick = () => window.fl.fullscreen();
-const themeLbl = () => { $('bTheme').textContent = document.documentElement.dataset.theme === 'light' ? 'Dark mode' : 'Light mode'; };
+const themeLbl = () => { $('thFlip').setAttribute('aria-checked', document.documentElement.dataset.theme === 'light' ? 'true' : 'false'); };
 themeLbl();
-$('bTheme').onclick = () => {
+$('thFlip').onclick = () => {
   const light = document.documentElement.dataset.theme !== 'light';
   if (light) document.documentElement.dataset.theme = 'light'; else delete document.documentElement.dataset.theme;
   try { localStorage.setItem('fl.theme', light ? 'light' : 'dark'); } catch {}
