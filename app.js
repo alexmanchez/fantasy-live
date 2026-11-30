@@ -24,7 +24,6 @@ const TILE = `<svg width="30" height="30" viewBox="0 0 24 24"><ellipse cx="12" c
 document.addEventListener('error', e => { if (e.target && e.target.tagName === 'IMG') e.target.style.visibility = 'hidden'; }, true);
 let lastKey = '';
 window.fl.onData(d => { const k = JSON.stringify({ ...d, t: 0 }); S = d; if (k === lastKey) return; lastKey = k; recordLive(d); render(); try { checkCelebrations(); } catch {} });
-$('bRefresh').onclick = () => { $('upd').textContent = 'refreshing…'; window.fl.refresh(); };
 $('bLogin').onclick = () => window.fl.login();
 $('bFs').onclick = () => window.fl.fullscreen();
 $('bSet').onclick = openSettings;
@@ -41,7 +40,8 @@ document.addEventListener('click', e => {
   const g = e.target.closest('[data-gid]'); if (g && !e.target.closest('#market')) { selGame = g.dataset.gid; setView('match'); renderMarket(); setTimeout(() => $('market').scrollIntoView({ behavior: 'smooth', block: 'start' }), 30); }
 }, true);
 window.addEventListener('resize', () => S && renderMarket());
-setInterval(() => { if (S) $('upd').textContent = 'updated ' + Math.round((Date.now() - S.t) / 1000) + 's ago'; }, 1000);
+// No "updated Xs ago" timer: the app just stays live. Only say something if snapshots stop arriving (F5 still forces a refresh).
+setInterval(() => { const stale = S && Date.now() - S.t > 15000, el = $('upd'); el.textContent = stale ? 'Reconnecting…' : ''; el.title = stale ? 'No fresh data for ' + Math.round((Date.now() - S.t) / 1000) + ' seconds. The app keeps retrying; press F5 to force a refresh.' : ''; }, 1000);
 
 function render() {
   const d = S;
