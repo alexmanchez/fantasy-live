@@ -12,6 +12,9 @@ function setH(el, html) {
 }
 /* Fantasy Live renderer */
 const $ = id => document.getElementById(id);
+/* theme colors for SVG attributes (presentation attributes can't use var()); cached per theme */
+const _tc = {};
+const C = k => { const t = document.documentElement.dataset.theme || 'dark', m = _tc[t] || (_tc[t] = {}); return m[k] || (m[k] = getComputedStyle(document.documentElement).getPropertyValue('--' + k).trim()); };
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const f1 = n => (Math.round((n || 0) * 10) / 10).toFixed(1);
 const pc = p => Math.round((p || 0) * 100);
@@ -27,6 +30,14 @@ window.fl.onData(d => { const k = JSON.stringify({ ...d, t: 0 }); S = d; if (k =
 $('bRefresh').onclick = () => { $('upd').textContent = 'refreshing…'; window.fl.refresh(); };
 $('bLogin').onclick = () => window.fl.login();
 $('bFs').onclick = () => window.fl.fullscreen();
+const themeLbl = () => { $('bTheme').textContent = document.documentElement.dataset.theme === 'light' ? 'Dark mode' : 'Light mode'; };
+themeLbl();
+$('bTheme').onclick = () => {
+  const light = document.documentElement.dataset.theme !== 'light';
+  if (light) document.documentElement.dataset.theme = 'light'; else delete document.documentElement.dataset.theme;
+  try { localStorage.setItem('fl.theme', light ? 'light' : 'dark'); } catch {}
+  themeLbl();
+};
 $('bSet').onclick = openSettings;
 let view = 'match', selPlayer = null, showBench = false;
 let showWP = true; try { showWP = localStorage.getItem('showWP') !== '0'; } catch {}
@@ -123,7 +134,7 @@ function renderMarket() {
   const tabs = gs.map(x => `<button class="seg ${x.id === selGame ? 'on' : ''}" data-g="${x.id}">${esc(x.away.ab)} @ ${esc(x.home.ab)} <span class="dim">${esc(x.state === 'in' ? x.detail.replace(/ - /, ' ') : x.state === 'post' ? 'F' : new Date(x.date).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))}</span></button>`).join('');
   const pill = g.state === 'in' ? `<span class="pill"><i></i>LIVE</span>` : g.state === 'post' ? `<span class="pill off"><i></i>FINAL</span>` : `<span class="pill off"><i></i>${esc(clk(g))}</span>`;
   const kd = sd => sd && sd.last != null && sd.prev != null ? Math.round((sd.last - sd.prev) * 100) : 0;
-  const CA = '#4c8dff', CH = '#00c27a';
+  const CA = C('chart-a'), CH = C('chart-b');
   const leg = (t, sd, col, pmP) => `<div class="it"><span class="k"><i style="background:${col}"></i>${esc(t.loc ? t.loc + ' ' : '')}${esc(t.name)}</span><span class="v" style="color:${col}">${sd && sd.last != null ? pc(sd.last) + '%' : pmP != null ? pc(pmP) + '%' : '–'}<span class="d">${sd ? arrow(kd(sd)) : ''}</span></span></div>`;
   setH(el, `<div class="segs tabs">${tabs}</div>
     <div class="hero-top" style="margin-top:12px"><div class="tile" style="background:transparent"><img src="${esc(g.away.logo)}" alt="" style="width:40px;height:40px"></div><div><div class="kick">Pro football · ${esc(g.tv || 'NFL')}</div><h1>${esc(g.away.name)} at ${esc(g.home.name)} <span class="mut" style="font-weight:600">${g.state === 'pre' ? '' : g.away.score + '–' + g.home.score}</span></h1></div>${pill}</div>
@@ -151,11 +162,11 @@ function drawChart(g, CA, CH) {
   const t0 = all.length ? Math.min(...all.map(x => x[0])) : now - 3.6e6, t1 = Math.max(now, t0 + 60000);
   const X = t => pl + iw * (t - t0) / (t1 - t0), Y = p => pt + ih * (1 - p);
   const step = a => { if (!a.length) return ''; let s = `M${X(a[0][0]).toFixed(1)},${Y(a[0][1]).toFixed(1)}`; for (let i = 1; i < a.length; i++) s += `H${X(a[i][0]).toFixed(1)}V${Y(a[i][1]).toFixed(1)}`; return s + `H${X(t1).toFixed(1)}`; };
-  const grid = [0, .25, .5, .75, 1].map(p => `<line x1="${pl}" x2="${pl + iw}" y1="${Y(p)}" y2="${Y(p)}" stroke="#2a2f36" stroke-dasharray="2 4"/><text x="${W - 4}" y="${Y(p) + 4}" text-anchor="end" font-size="11" fill="#6b717a">${p * 100}%</text>`).join('');
+  const grid = [0, .25, .5, .75, 1].map(p => `<line x1="${pl}" x2="${pl + iw}" y1="${Y(p)}" y2="${Y(p)}" stroke="${C('grid')}" stroke-dasharray="2 4"/><text x="${W - 4}" y="${Y(p) + 4}" text-anchor="end" font-size="11" fill="${C('axis')}">${p * 100}%</text>`).join('');
   let ticks = '';
-  for (let i = 0; i <= 4; i++) { const t = t0 + (t1 - t0) * i / 4; ticks += `<text x="${X(t)}" y="${H - 6}" text-anchor="${i === 0 ? 'start' : i === 4 ? 'end' : 'middle'}" font-size="11" fill="#6b717a">${new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</text>`; }
+  for (let i = 0; i <= 4; i++) { const t = t0 + (t1 - t0) * i / 4; ticks += `<text x="${X(t)}" y="${H - 6}" text-anchor="${i === 0 ? 'start' : i === 4 ? 'end' : 'middle'}" font-size="11" fill="${C('axis')}">${new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</text>`; }
   const kick = new Date(g.date).getTime();
-  const kl = kick > t0 && kick < t1 ? `<line x1="${X(kick)}" x2="${X(kick)}" y1="${pt}" y2="${pt + ih}" stroke="#3a4048"/><text x="${X(kick) + 4}" y="${pt + 10}" font-size="10" fill="#6b717a">Kickoff</text>` : '';
+  const kl = kick > t0 && kick < t1 ? `<line x1="${X(kick)}" x2="${X(kick)}" y1="${pt}" y2="${pt + ih}" stroke="${C('axis2')}"/><text x="${X(kick) + 4}" y="${pt + 10}" font-size="10" fill="${C('axis')}">Kickoff</text>` : '';
   const end = (a, col) => a.length ? `<circle cx="${X(t1)}" cy="${Y(a[a.length - 1][1])}" r="4.5" fill="${col}"/>` : '';
   setH($('cv'), `<svg class="chart-svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">${grid}${ticks}${kl}
     <path d="${step(L.pa)}" fill="none" stroke="${CA}" stroke-width="1.4" stroke-dasharray="4 3" opacity=".75"/>
@@ -163,7 +174,7 @@ function drawChart(g, CA, CH) {
     <path d="${step(L.ka)}" fill="none" stroke="${CA}" stroke-width="2.4"/>
     <path d="${step(L.kh)}" fill="none" stroke="${CH}" stroke-width="2.4"/>
     ${end(L.ka.length ? L.ka : L.pa, CA)}${end(L.kh.length ? L.kh : L.ph, CH)}
-    ${all.length < 2 ? `<text x="${pl + iw / 2}" y="${pt + 18}" text-anchor="middle" font-size="12" fill="#6b717a">Loading price history…</text>` : ''}</svg>`);
+    ${all.length < 2 ? `<text x="${pl + iw / 2}" y="${pt + 18}" text-anchor="middle" font-size="12" fill="${C('axis')}">Loading price history…</text>` : ''}</svg>`);
   hoverize($('cv'), 'game', { W, H, t0, t1, pl, iw, pt, ih }, [
     { name: g.away.name + ' · Kalshi', col: CA, pts: L.ka }, { name: g.home.name + ' · Kalshi', col: CH, pts: L.kh },
     { name: g.away.name + ' · Poly', col: CA, pts: L.pa, dash: 1 }, { name: g.home.name + ' · Poly', col: CH, pts: L.ph, dash: 1 }]);
@@ -175,8 +186,8 @@ function hoverize(wrap, id, geo, lines, info) {
   const svg = wrap && wrap.querySelector('svg'); if (!svg) return;
   wrap.style.position = 'relative';
   const NS = 'http://www.w3.org/2000/svg';
-  const vl = document.createElementNS(NS, 'line'); vl.setAttribute('y1', geo.pt); vl.setAttribute('y2', geo.pt + geo.ih); vl.setAttribute('stroke', '#8a9099'); vl.setAttribute('stroke-dasharray', '3 3'); vl.style.display = 'none'; svg.appendChild(vl);
-  const dots = lines.map(l => { const c = document.createElementNS(NS, 'circle'); c.setAttribute('r', l.dash ? 3 : 4.5); c.setAttribute('fill', l.col); c.setAttribute('stroke', '#0a0b0d'); c.setAttribute('stroke-width', '1.5'); c.style.display = 'none'; svg.appendChild(c); return c; });
+  const vl = document.createElementNS(NS, 'line'); vl.setAttribute('y1', geo.pt); vl.setAttribute('y2', geo.pt + geo.ih); vl.setAttribute('stroke', C('mut')); vl.setAttribute('stroke-dasharray', '3 3'); vl.style.display = 'none'; svg.appendChild(vl);
+  const dots = lines.map(l => { const c = document.createElementNS(NS, 'circle'); c.setAttribute('r', l.dash ? 3 : 4.5); c.setAttribute('fill', l.col); c.setAttribute('stroke', C('ring')); c.setAttribute('stroke-width', '1.5'); c.style.display = 'none'; svg.appendChild(c); return c; });
   const tip = document.createElement('div'); tip.className = 'ctip'; tip.style.display = 'none'; wrap.appendChild(tip);
   const at = (pts, t) => { let v = null; for (const p of pts) { if (p[0] <= t) v = p[1]; else break; } return v; };
   const show = fx => {
@@ -240,7 +251,7 @@ function lineup(title, s) {
   const rows = [...s.S].sort((a, b) => ord(a) - ord(b) || b.live - a.live).map(x => {
     const chip = x.out && x.g.state === 'PRE' ? 'OUT' : x.g.state;
     const meta = x.g.state === 'PRE' ? `${esc(x.g.vs)} · ${esc(x.g.kick)}` : x.g.state === 'LIVE' ? `${esc(x.g.vs)} · ${esc(x.g.clock || '')}` : esc(x.g.vs);
-    const val = x.g.state === 'LIVE' ? `<span class="pts">${f1(x.act)}</span> <span class="mut sm">→ ${f1(x.live)}</span>` : x.g.state === 'PRE' ? `<span class="mut sm">proj</span> <span class="pts" style="color:#9aa1aa">${f1(x.live)}</span>` : `<span class="pts">${f1(x.act)}</span>`;
+    const val = x.g.state === 'LIVE' ? `<span class="pts">${f1(x.act)}</span> <span class="mut sm">→ ${f1(x.live)}</span>` : x.g.state === 'PRE' ? `<span class="mut sm">proj</span> <span class="pts" style="color:var(--trail)">${f1(x.live)}</span>` : `<span class="pts">${f1(x.act)}</span>`;
     return `<tr><td><span class="slot">${esc(x.slotName)}</span>${x.head ? `<img class="hs" src="${esc(x.head)}" alt="">` : ''}<span class="chip ${chip}">${chip}</span><b>${esc(x.n)}</b> <span class="mut sm">${meta}</span></td><td class="r" style="white-space:nowrap">${val}</td></tr>`;
   }).join('');
   return `<div class="h"><span>${esc(title)}</span><span>${f1(s.act)} <span class="dim">→</span> ${f1(s.live)}</span></div><table class="pr">${rows}</table>`;
@@ -540,7 +551,7 @@ async function renderPlayer(el, p) {
   const b = bios[id] || {};
   const g = (S.games || []).find(x => x.home.ab === p.g.ab || x.away.ab === p.g.ab);
   const items = (S.propsById || {})[id] || [];
-  const col = b.color || '#2a2f36';
+  const col = b.color || C('ini-bg');
   const bx = p.box || {};
   const info = [['HT/WT', b.height && `${b.height}, ${b.weight}`], ['Age', b.age], ['Born', b.dob], ['Exp', b.exp], ['College', b.college], ['Draft', b.draft], ['Birthplace', b.birth], ['Status', b.status]].filter(x => x[1]);
   const ladder = it => {
@@ -599,7 +610,7 @@ function glogHtml(id, p) {
   const max = Math.max(1, ...played.map(r => r.fpts));
   return `<div class="sm mut" style="margin-bottom:8px">Season <b style="color:var(--tx)">${f1(L.total)}</b> pts${L.avg != null ? ` · avg <b style="color:var(--tx)">${f1(L.avg)}</b>` : ''}${L.owned != null ? ` · ${f1(L.owned)}% rostered` : ''}</div>
   <table class="glog"><thead><tr><th>WK</th><th>OPP</th>${head.map(h => `<th class="r">${h}</th>`).join('')}<th class="r">PROJ</th><th class="r">FPTS</th><th style="width:22%"></th></tr></thead><tbody>
-  ${L.rows.map(r => `<tr class="${r.opp === 'BYE' ? 'dim' : ''}"><td>${r.wk}</td><td>${esc(r.opp)}</td>${cells(r).map(c => `<td class="r">${typeof c === 'string' ? c : v(c)}</td>`).join('')}<td class="r mut">${v(r.proj)}</td><td class="r"><b>${r.fpts != null ? f1(r.fpts) : '<span class="dim">–</span>'}</b></td><td>${r.fpts != null ? `<span class="gbar"><i style="width:${Math.max(2, Math.round(r.fpts / max * 100))}%;background:${r.proj != null && r.fpts >= r.proj ? 'var(--green)' : 'var(--pink)'}"></i></span>` : ''}</td></tr>`).join('')}
+  ${L.rows.map(r => `<tr class="${r.opp === 'BYE' ? 'dim' : ''}"><td>${r.wk}</td><td>${esc(r.opp)}</td>${cells(r).map(c => `<td class="r">${typeof c === 'string' ? c : v(c)}</td>`).join('')}<td class="r mut">${v(r.proj)}</td><td class="r"><b>${r.fpts != null ? f1(r.fpts) : '<span class="dim">–</span>'}</b></td><td>${r.fpts != null ? `<span class="gbar"><i style="width:${Math.max(2, Math.round(r.fpts / max * 100))}%;background:${r.proj != null && r.fpts >= r.proj ? 'var(--me)' : 'var(--opp)'}"></i></span>` : ''}</td></tr>`).join('')}
   </tbody></table>`;
 }
 
@@ -619,12 +630,12 @@ async function openMarket(ticker, label) {
   const t0 = pts[0][0], t1 = Math.max(Date.now(), pts[pts.length - 1][0]);
   const X = t => pl + iw * (t - t0) / (t1 - t0), Y = p => pt + ih * (1 - p);
   let path = `M${X(pts[0][0])},${Y(pts[0][1])}`; for (let i = 1; i < pts.length; i++) path += `H${X(pts[i][0])}V${Y(pts[i][1])}`; path += `H${X(t1)}`;
-  const grid = [0, .25, .5, .75, 1].map(p => `<line x1="${pl}" x2="${pl + iw}" y1="${Y(p)}" y2="${Y(p)}" stroke="#2a2f36" stroke-dasharray="2 4"/><text x="${W - 4}" y="${Y(p) + 4}" text-anchor="end" font-size="11" fill="#6b717a">${p * 100}%</text>`).join('');
-  let ticks = ''; for (let i = 0; i <= 4; i++) { const t = t0 + (t1 - t0) * i / 4; ticks += `<text x="${X(t)}" y="${H - 6}" text-anchor="${i === 0 ? 'start' : i === 4 ? 'end' : 'middle'}" font-size="11" fill="#6b717a">${new Date(t).toLocaleString([], { weekday: (t1 - t0) > 86400000 ? 'short' : undefined, hour: 'numeric', minute: '2-digit' })}</text>`; }
+  const grid = [0, .25, .5, .75, 1].map(p => `<line x1="${pl}" x2="${pl + iw}" y1="${Y(p)}" y2="${Y(p)}" stroke="${C('grid')}" stroke-dasharray="2 4"/><text x="${W - 4}" y="${Y(p) + 4}" text-anchor="end" font-size="11" fill="${C('axis')}">${p * 100}%</text>`).join('');
+  let ticks = ''; for (let i = 0; i <= 4; i++) { const t = t0 + (t1 - t0) * i / 4; ticks += `<text x="${X(t)}" y="${H - 6}" text-anchor="${i === 0 ? 'start' : i === 4 ? 'end' : 'middle'}" font-size="11" fill="${C('axis')}">${new Date(t).toLocaleString([], { weekday: (t1 - t0) > 86400000 ? 'short' : undefined, hour: 'numeric', minute: '2-digit' })}</text>`; }
   const lb = h[h.length - 1];
-  setH(el, `<div class="leg"><div class="it"><span class="k"><i style="background:var(--green)"></i>Yes</span><span class="v g">${pc(last)}%<span class="d">${arrow(d)}</span></span></div>${lb[2] != null ? `<div class="it"><span class="k">Bid / Ask</span><span class="v" style="font-size:22px">${pc(lb[2])}¢ / ${pc(lb[3])}¢</span></div>` : ''}</div>
-    <div id="mcv2"><svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" style="width:100%;height:auto;display:block;margin-top:6px">${grid}${ticks}<path d="${path}" fill="none" stroke="#00c27a" stroke-width="2.4"/><circle cx="${X(t1)}" cy="${Y(last)}" r="4.5" fill="#00c27a"/></svg></div>`);
-  hoverize($('mcv2'), 'modal', { W, H, t0, t1, pl, iw, pt, ih }, [{ name: 'Yes', col: '#00c27a', pts }]);
+  setH(el, `<div class="leg"><div class="it"><span class="k"><i style="background:var(--me)"></i>Yes</span><span class="v g">${pc(last)}%<span class="d">${arrow(d)}</span></span></div>${lb[2] != null ? `<div class="it"><span class="k">Bid / Ask</span><span class="v" style="font-size:22px">${pc(lb[2])}¢ / ${pc(lb[3])}¢</span></div>` : ''}</div>
+    <div id="mcv2"><svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" style="width:100%;height:auto;display:block;margin-top:6px">${grid}${ticks}<path d="${path}" fill="none" stroke="${C('me')}" stroke-width="2.4"/><circle cx="${X(t1)}" cy="${Y(last)}" r="4.5" fill="${C('me')}"/></svg></div>`);
+  hoverize($('mcv2'), 'modal', { W, H, t0, t1, pl, iw, pt, ih }, [{ name: 'Yes', col: C('me'), pts }]);
 }
 
 
@@ -638,7 +649,7 @@ function renderSeason() {
   const st = Z.standings;
   const table = `<div class="card"><div class="h"><span>Projected final standings</span><span class="sm" style="text-transform:none;letter-spacing:0">${Z.sims.toLocaleString()} simulated seasons · top ${Z.nPO} make playoffs · seeded by wins, then points</span></div>
     <table class="stbl"><thead><tr><th>#</th><th>Team</th><th class="r">Now</th><th class="r">Proj</th><th class="r">Proj PF</th><th>Playoffs</th><th>Bye</th><th>Final</th><th>Title</th></tr></thead><tbody>
-    ${st.map((r, i) => `<tr class="${r.id === myId ? 'me-row' : ''} ${i === Z.nPO - 1 ? 'cut' : ''}"><td>${i + 1}</td><td>${tlogo(Z, r.id)}${esc(r.name)}</td><td class="r">${r.w}-${r.l}</td><td class="r"><b>${f1(r.projW)}-${f1(r.projL)}</b></td><td class="r mut">${Math.round(r.projPF)}</td><td>${bar(r.po, 'var(--green)')}</td><td>${bar(r.bye, 'var(--blue)')}</td><td>${bar(r.fin, 'var(--gold)')}</td><td>${bar(r.champ, '#c084fc')}</td></tr>`).join('')}
+    ${st.map((r, i) => `<tr class="${r.id === myId ? 'me-row' : ''} ${i === Z.nPO - 1 ? 'cut' : ''}"><td>${i + 1}</td><td>${tlogo(Z, r.id)}${esc(r.name)}</td><td class="r">${r.w}-${r.l}</td><td class="r"><b>${f1(r.projW)}-${f1(r.projL)}</b></td><td class="r mut">${Math.round(r.projPF)}</td><td>${bar(r.po, 'var(--me)')}</td><td>${bar(r.bye, 'var(--chart-a)')}</td><td>${bar(r.fin, 'var(--gold)')}</td><td>${bar(r.champ, '#c084fc')}</td></tr>`).join('')}
     </tbody></table></div>`;
   const me = st.find(r => r.id === myId);
   const seedDist = me ? `<div class="card"><div class="h"><span>${esc(me.name)} · where you finish</span><span class="sm" style="text-transform:none;letter-spacing:0">avg seed ${f1(me.seed)}</span></div>
@@ -683,16 +694,16 @@ function drawWP() {
   const t0 = h.length ? h[0].t : now - 60000, t1 = Math.max(now, t0 + 60000);
   const X = t => pl + iw * (t - t0) / (t1 - t0), Y = p => pt + ih * (1 - p);
   const step = f => { if (!h.length) return ''; let s = `M${X(h[0].t)},${Y(f(h[0]))}`; for (let i = 1; i < h.length; i++) s += `H${X(h[i].t)}V${Y(f(h[i]))}`; return s; };
-  const grid = [0, .5, 1].map(p => `<line x1="${pl}" x2="${pl + iw}" y1="${Y(p)}" y2="${Y(p)}" stroke="#2a2f36" stroke-dasharray="2 4"/><text x="${W - 4}" y="${Y(p) + 4}" text-anchor="end" font-size="11" fill="#6b717a">${p * 100}%</text>`).join('');
-  let ticks = ''; for (let i = 0; i <= 4; i++) { const t = t0 + (t1 - t0) * i / 4; ticks += `<text x="${X(t)}" y="${H - 6}" text-anchor="${i === 0 ? 'start' : i === 4 ? 'end' : 'middle'}" font-size="11" fill="#6b717a">${new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</text>`; }
+  const grid = [0, .5, 1].map(p => `<line x1="${pl}" x2="${pl + iw}" y1="${Y(p)}" y2="${Y(p)}" stroke="${C('grid')}" stroke-dasharray="2 4"/><text x="${W - 4}" y="${Y(p) + 4}" text-anchor="end" font-size="11" fill="${C('axis')}">${p * 100}%</text>`).join('');
+  let ticks = ''; for (let i = 0; i <= 4; i++) { const t = t0 + (t1 - t0) * i / 4; ticks += `<text x="${X(t)}" y="${H - 6}" text-anchor="${i === 0 ? 'start' : i === 4 ? 'end' : 'middle'}" font-size="11" fill="${C('axis')}">${new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</text>`; }
   setH(wrap, `<div style="display:flex;justify-content:flex-end;margin-top:8px" class="segs">${['1H', '3H', 'ALL'].map(r => `<button class="seg wpr ${r === wpRange ? 'on' : ''}" data-r="${r}">${r}</button>`).join('')}</div>
     <div id="wpsvg"><svg class="chart-svg" style="height:${H}px" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">${grid}${ticks}
-    <path d="${step(p => 1 - p.wp)}" fill="none" stroke="#ff4d79" stroke-width="2"/><path d="${step(p => p.wp)}" fill="none" stroke="#00c27a" stroke-width="2.6"/>
-    ${h.length ? `<circle cx="${X(t1)}" cy="${Y(h[h.length - 1].wp)}" r="4.5" fill="#00c27a"/>` : ''}
-    ${h.length < 3 ? `<text x="${pl + iw / 2}" y="${pt + 16}" text-anchor="middle" font-size="12" fill="#6b717a">Builds up while the app is open (ESPN updates its odds every few seconds)</text>` : ''}</svg></div>`);
+    <path d="${step(p => 1 - p.wp)}" fill="none" stroke="${C('opp')}" stroke-width="2"/><path d="${step(p => p.wp)}" fill="none" stroke="${C('me')}" stroke-width="2.6"/>
+    ${h.length ? `<circle cx="${X(t1)}" cy="${Y(h[h.length - 1].wp)}" r="4.5" fill="${C('me')}"/>` : ''}
+    ${h.length < 3 ? `<text x="${pl + iw / 2}" y="${pt + 16}" text-anchor="middle" font-size="12" fill="${C('axis')}">Builds up while the app is open (ESPN updates its odds every few seconds)</text>` : ''}</svg></div>`);
   wrap.querySelectorAll('.wpr').forEach(b => b.onclick = () => { wpRange = b.dataset.r; drawWP(); });
   const ptsMe = h.map(p => [p.t, p.wp]), ptsOp = h.map(p => [p.t, 1 - p.wp]);
-  hoverize($('wpsvg'), 'wp', { W, H, t0, t1, pl, iw, pt, ih }, [{ name: S.me.name, col: '#00c27a', pts: ptsMe }, { name: S.op.name, col: '#ff4d79', pts: ptsOp }],
+  hoverize($('wpsvg'), 'wp', { W, H, t0, t1, pl, iw, pt, ih }, [{ name: S.me.name, col: C('me'), pts: ptsMe }, { name: S.op.name, col: C('opp'), pts: ptsOp }],
     t => { let q = null; for (const p of h) { if (p.t <= t) q = p; else break; } return q && q.me != null ? `<div class="mut">Score ${f1(q.me)} – ${f1(q.op)}</div>` : ''; });
 }
 
