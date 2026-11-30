@@ -5,16 +5,17 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com data:; script-src 'self'">
 <title>Fantasy Live</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Barlow+Condensed:wght@600;700;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Barlow+Condensed:wght@600;700;800&family=Press+Start+2P&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="styles.css">
+<script src="theme.js"></script>
 </head>
 <body>
 <header class="top">
-  <div class="brand"><span class="ball-ic" aria-hidden="true"></span><b>FANTASY LIVE</b><span class="sep">/</span><span id="crumb" class="mut">Loading…</span><span class="nav"><button id="nMatch" class="seg on">Matchup</button><button id="nPlayers" class="seg">Players</button><button id="nSeason" class="seg">Season</button></span></div>
+  <div class="brand"><span class="ball-ic" aria-hidden="true"></span><b>FANTASY LIVE</b><span class="sep">/</span><span id="crumb" class="mut">Loading…</span><span class="nav"><button id="nMatch" class="seg on">Matchup</button><button id="nPlayers" class="seg">Players</button><button id="nMarket" class="seg">Market</button><button id="nSeason" class="seg">Season</button></span></div>
   <div class="actions">
     <span id="upd" class="mut sm"></span>
-    <button id="bRefresh" title="Refresh (F5)">Refresh</button>
     <button id="bLogin" class="primary">Sign in to ESPN</button>
+    <button id="thFlip" class="thflip" role="switch" aria-checked="false" aria-label="Daylight theme" title="Switch between Primetime (dark) and Daylight (light)"><span class="thk" aria-hidden="true"></span><span class="tho tho-d"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M20.5 14.6A8.5 8.5 0 0 1 9.4 3.5a8.5 8.5 0 1 0 11.1 11.1z" fill="currentColor"/></svg></span><span class="tho tho-l"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><circle cx="12" cy="12" r="4.2" fill="currentColor"/><g stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6"/></g></svg></span></button>
     <button id="bFs" title="Full screen (F11)">Full screen</button>
     <button id="bSet" title="Settings">Settings</button>
   </div>
@@ -26,28 +27,31 @@
     <div id="hero" class="card"></div>
     <div class="mcols">
       <div class="mleft wcol" id="c-left">
-        <div class="wdg" id="w-h2h"><span class="dh" title="Drag to move">⠿</span><div id="h2h" class="card"></div></div>
-        <div class="wdg" id="w-ins"><span class="dh" title="Drag to move">⠿</span><div class="two" id="rowIns"><div id="insights" class="card"></div><div id="swings" class="card"></div></div></div>
-        <div class="wdg" id="w-lg"><span class="dh" title="Drag to move">⠿</span><div class="two" id="rowLg"><div id="league" class="card"></div><div id="standings" class="card"></div></div></div>
+        <div class="wdg" id="w-h2h"><div id="h2h" class="card"></div></div>
+        <div class="wdg" id="w-ins"><div class="two" id="rowIns"><div id="insights" class="card"></div><div id="swings" class="card"></div></div></div>
+        <div class="wdg" id="w-lg"><div class="two" id="rowLg"><div id="league" class="card"></div><div id="standings" class="card"></div></div></div>
       </div>
       <div class="mright wcol" id="c-right">
-        <div class="wdg" id="w-market"><span class="dh" title="Drag to move">⠿</span><div id="market" class="card"></div></div>
-        <div class="wdg" id="w-props"><span class="dh" title="Drag to move">⠿</span><div id="props" class="card"></div></div>
+        <div class="wdg" id="w-market"><div id="market" class="card"></div></div>
+        <div class="wdg" id="w-props"><div id="props" class="card"></div></div>
       </div>
     </div>
     <p class="foot mut sm">Live projection = points scored + ESPN's projection scaled by game time left. Market prices are live from Kalshi and Polymarket; ▲▼ on Kalshi is the move since the previous day's close. No AI runs here: the app talks to ESPN, Kalshi and Polymarket directly.</p>
   </section>
   <aside class="col-side wcol" id="c-side">
-    <div class="wdg" id="w-feed"><span class="dh" title="Drag to move">⠿</span><div id="feed" class="card"></div></div>
-    <div class="wdg" id="w-games"><span class="dh" title="Drag to move">⠿</span><div class="side-h"><span>Your games</span><span class="mut sm" id="gcount"></span></div><div id="games"></div></div>
-    <div class="wdg" id="w-nfl"><span class="dh" title="Drag to move">⠿</span><div class="side-h"><span>Around the NFL</span></div><div id="ticker" class="card tight"></div></div>
+    <div class="wdg" id="w-feed"><div id="feed" class="card"></div></div>
+    <div class="wdg" id="w-games"><div class="side-h"><span>Your games</span><span class="mut sm" id="gcount"></span></div><div id="games"></div></div>
+    <div class="wdg" id="w-nfl"><div class="side-h"><span>Around the NFL</span></div><div id="ticker" class="card tight"></div></div>
   </aside>
 </main>
 <main id="vPlayers" class="pview hid"></main>
 <main id="vSeason" class="pview hid"></main>
+<main id="vMarket" class="pview hid"></main>
 <div id="modal" class="modal hid"></div>
 <div id="ticker2" class="tbar"></div>
 <script src="morphdom.js"></script>
+<script src="gamecast.js"></script>
 <script src="app.js"></script>
+<script src="mktview.js"></script>
 </body>
 </html>

@@ -12,8 +12,13 @@ No AI runs at runtime; the app talks to ESPN, Kalshi and Polymarket directly.
 ## Files
 - `main.js` — Electron main process. Polls every 1 s (`tick` → `buildSnapshot`) and sends a snapshot to the renderer over IPC `data`.
   Slow sources are cached and refreshed in the background so a tick stays well under a second.
+- `mktproj.js` — market-implied projections: Kalshi prop ladders → per-stat distributions → correlated Monte Carlo scored with the league's settings (mean, 10th/90th pct). Stats Kalshi doesn't price fall back to ESPN. Pure module, `npm test` runs `test/mktproj.test.js`. Each result carries `det` (per-stat breakdown, ladder fit, histogram) for the Market tab.
+- `mktview.js` — renderer for the Market tab (loaded after app.js, shares its globals); records per-player projection history while the app is open.
 - `preload.js` — exposes `window.fl` (refresh, focus, login, logout, cfg, player, gamelog, mhist, history, drive, fullscreen).
 - `app.js` — renderer. All DOM writes go through `setH(el, html)` (morphdom patching = no flicker). Never assign innerHTML directly.
+- `gamecast.js` — the big GameCast field. Draws on `<canvas class="gcfx">` in its own requestAnimationFrame loop (Sky Cam, or Cartridge arcade mode);
+  app.js only calls `GC.set(gameId, model)` each render. Play animations and the 22 players are choreographed from ESPN play-by-play
+  (start/end spot, type, text), not tracking data. Small game cards still use the SVG `field()` in app.js.
 - `styles.css`, `index.html`, `morphdom.js` (vendored morphdom 2.7.4).
 
 ## Data sources (all fetched in main.js; renderer has CSP script-src 'self')

@@ -2,6 +2,7 @@
 // Kalshi and Polymarket directly. No AI / no tokens at runtime.
 const { app, BrowserWindow, ipcMain, session, Notification, shell, Menu } = require('electron');
 const path = require('path');
+const MP = require('./mktproj');
 const fs = require('fs');
 
 const PART = 'persist:espn';
@@ -9,7 +10,7 @@ const DEF = { leagueId: 1330096, season: 2026, teamId: 0, refresh: 1, espn_s2: '
 let cfg = { ...DEF };
 let win = null, loginWin = null, timer = null, busy = false, prevSnap = null;
 let proMap = null, proSp = null, stCache = null, lastH = null;
-const lastAct = {}; const feed = []; let focusTid = null;
+const lastAct = {}; const feed = []; let focusTid = null; let scoreW = null; const sxById = {};
 const pmCache = {};
 let kalCache = null, kalBusy = 0;
 
@@ -49,6 +50,19 @@ const ud = (...p) => path.join(app.getPath('userData'), ...p);
 const LOG = (...a) => { try { fs.appendFileSync(ud('main.log'), new Date().toISOString() + ' ' + a.join(' ') + '\n'); } catch {} };
 function loadCfg() { try { cfg = { ...DEF, ...JSON.parse(fs.readFileSync(ud('config.json'), 'utf8')) }; } catch { cfg = { ...DEF }; } if (Number(cfg.refresh) >= 10) cfg.refresh = 1; }
 function saveCfg() { try { fs.writeFileSync(ud('config.json'), JSON.stringify(cfg, null, 2)); } catch {} }
+// The point feed is rebuilt from score changes, so persist it (and the last-seen points) per week:
+// a restart keeps the Big Plays ticker and point updates instead of starting empty, and points
+// scored while the app was closed still show up as one update on the next tick.
+let feedWeek = null, feedSaved = 0; const FEED_MAX = 500;   // league-wide point updates kept (newest first)
+function feedRestore(week) {
+  feed.length = 0; for (const k in lastAct) delete lastAct[k];
+  try {
+    const j = JSON.parse(fs.readFileSync(ud('feed.json'), 'utf8'));
+    if (j && j.week === week && j.league === cfg.leagueId && j.season === cfg.season) { feed.push(...(j.feed || []).slice(0, FEED_MAX)); Object.assign(lastAct, j.lastAct || {}); }
+  } catch {}
+  feedWeek = week;
+}
+function feedSave() { try { fs.writeFileSync(ud('feed.json'), JSON.stringify({ week: feedWeek, league: cfg.leagueId, season: cfg.season, feed, lastAct })); } catch {} }
 
 const erf = x => { const s = Math.sign(x); x = Math.abs(x); const t = 1 / (1 + 0.3275911 * x); const y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x); return s * y; };
 const phi = z => 0.5 * (1 + erf(z / Math.SQRT2));
@@ -120,6 +134,66 @@ function kalshiFor(g, events) {
   return { ticker: ev.event_ticker, suffix: String(ev.event_ticker).replace(/^KXNFLGAME-/, ''), away: side(g.away.ab), home: side(g.home.ab) };
 }
 
+// ---------- Kalshi spread / total ladders -> market line + implied final score ----------
+// Each strike is a yes/no market ("CLE wins by over 7.5", "Over 41.5 points"); the 50% crossing of the ladder is the market's median.
+const lineCache = {}, lineQueued = {};
+let lineQ = Promise.resolve();
+const kmid = m => {
+  const b = num(m.yes_bid_dollars), a = num(m.yes_ask_dollars), l = num(m.last_price_dollars);
+  if (b > 0 && a > 0 && a < 1 && a - b <= 0.1) return (b + a) / 2;
+  if (l > 0) return l;
+  return b > 0 && a > 0 ? (b + a) / 2 : null;
+};
+// pts: [[x, P(value > x)]] -> x where P crosses 50% (null if the ladder never brackets it)
+function ladderMedian(pts) {
+  pts = pts.filter(p => p[0] != null && p[1] != null).sort((a, b) => a[0] - b[0]);
+  let lo = 1;
+  for (const p of pts) { lo = Math.min(lo, p[1]); p[1] = lo; }
+  for (let i = 1; i < pts.length; i++) {
+    const [x0, p0] = pts[i - 1], [x1, p1] = pts[i];
+    if (p0 >= 0.5 && p1 < 0.5) return x0 + (x1 - x0) * (p0 - 0.5) / (p0 - p1);
+  }
+  return null;
+}
+function linesFromEvents(spreadMs, totalMs, awayK, homeK) {
+  const sp = [];
+  for (const m of spreadMs || []) {
+    const team = (String(m.ticker).split('-').pop().match(/^[A-Z]+/) || [''])[0], x = num(m.floor_strike), p = kmid(m);
+    if (x == null || p == null) continue;
+    if (team === homeK) sp.push([x, p]);            // P(home margin > x)
+    else if (team === awayK) sp.push([-x, 1 - p]);  // P(home margin > -x) ~ 1 - P(away wins by more than x)
+  }
+  const margin = ladderMedian(sp);
+  const total = ladderMedian((totalMs || []).map(m => [num(m.floor_strike), kmid(m)]));
+  const v = { margin, total, away: null, home: null };
+  if (margin != null && total != null) { v.home = Math.max(0, (total + margin) / 2); v.away = Math.max(0, (total - margin) / 2); }
+  return margin == null && total == null ? null : v;
+}
+async function linesForGame(suffix, awayK, homeK) {
+  const ev = async ser => {
+    const d = await getJSON(`https://api.elections.kalshi.com/trade-api/v2/events/${ser}-${suffix}?with_nested_markets=true`, {}, 10000);
+    return (d.event && d.event.markets && d.event.markets.length) ? d.event.markets : (d.markets || []);
+  };
+  const s = await ev('KXNFLSPREAD').catch(e => { if (e.status === 429) throw e; return []; });
+  await new Promise(r => setTimeout(r, 150));
+  const t = await ev('KXNFLTOTAL').catch(e => { if (e.status === 429) throw e; return []; });
+  return linesFromEvents(s, t, awayK, homeK);
+}
+let lineBackoff = 0;
+function linesCached(g) {
+  const k = g.kalshi; if (!k || !k.suffix || g.state === 'post') return null;
+  const c = lineCache[k.suffix], ttl = g.state === 'in' ? 30000 : 300000;
+  if ((!c || Date.now() - c.t > ttl) && !lineQueued[k.suffix] && Date.now() > lineBackoff) {
+    lineQueued[k.suffix] = 1;
+    lineQ = lineQ.then(() => linesForGame(k.suffix, kc(g.away.ab), kc(g.home.ab)))
+      .then(v => { lineCache[k.suffix] = { t: Date.now(), v }; })
+      .catch(e => { if (e && e.status === 429) lineBackoff = Date.now() + 60000; lineCache[k.suffix] = { t: Date.now(), v: c ? c.v : null }; })
+      .then(() => new Promise(r => setTimeout(r, 200)))
+      .finally(() => { delete lineQueued[k.suffix]; });
+  }
+  return c ? c.v : null;
+}
+
 // ---------- Polymarket ----------
 async function pmFor(g) {
   const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(g.date));
@@ -151,12 +225,12 @@ async function pmFor(g) {
 }
 
 // ---------- Kalshi player props ----------
-const PROP_SERIES = [['KXNFLTD', 'TD'], ['KXNFLRECYDS', 'Rec yds'], ['KXNFLRSHYDS', 'Rush yds'], ['KXNFLPASSYDS', 'Pass yds'], ['KXNFLREC', 'Catches'], ['KXNFLPASSTDS', 'Pass TD']];
+const PROP_SERIES = [['KXNFLTD', 'TD'], ['KXNFLRECYDS', 'Rec yds'], ['KXNFLRSHYDS', 'Rush yds'], ['KXNFLPASSYDS', 'Pass yds'], ['KXNFLREC', 'Catches'], ['KXNFLPASSTDS', 'Pass TD'], ['KXNFLFFPTS', 'Fantasy pts']];  // FFPTS: one 'Over x' line per player incl. K & D/ST, Sleeper full-PPR scoring
 const propCache = {};
 const norm = s => String(s || '').toLowerCase().replace(/d\/st/g, 'dst').replace(/\b(jr|sr|ii|iii|iv|v)\b/g, '').replace(/[^a-z]/g, '');
-async function propsForGame(suffix) {
+async function propsForGame(suffix, ttl = 60000) {
   const c = propCache[suffix];
-  if (c && Date.now() - c.t < 60000) return c.v;
+  if (c && Date.now() - c.t < ttl) return c.v;
   const out = [];
   for (const [ser, label] of PROP_SERIES) {
     try {
@@ -181,7 +255,7 @@ async function propsForGame(suffix) {
 }
 function pickProps(markets, p) {
   const key = norm(p.full), isDst = p.pos === 'D/ST';
-  const mine = markets.filter(m => isDst ? (m.seg.startsWith(kc(p.g.ab)) && /DST/.test(m.seg)) : m.key === key);
+  const mine = markets.filter(m => isDst ? ((m.seg.startsWith(kc(p.g.ab)) && /DST/.test(m.seg)) || (key && m.key.endsWith(key))) : m.key === key);
   const items = [];
   for (const [ser, label] of PROP_SERIES) {
     const ms = mine.filter(m => m.ser === ser).sort((a, b) => (a.strike || 0) - (b.strike || 0));
@@ -195,6 +269,31 @@ function pickProps(markets, p) {
   return items;
 }
 
+// ---------- Polymarket player props (anytime TD only) ----------
+// Props sit in a separate event: <game slug>-player-props. Books are thin, so we only keep
+// anytime-TD markets with a real, tight two-sided quote (bid > 0, spread <= 10c).
+const pmPropCache = {}, pmPropBusy = {};
+async function pmPropsFor(slug) {
+  const out = {};
+  const d = await getJSON(`https://gamma-api.polymarket.com/events?slug=${encodeURIComponent(slug + '-player-props')}`, {}, 8000);
+  const ev = Array.isArray(d) ? d[0] : null;
+  for (const m of (ev && ev.markets) || []) {
+    if (m.sportsMarketType !== 'anytime_touchdowns' || m.closed) continue;
+    const q = String(m.question || ''), i = q.indexOf(':');
+    if (i < 0) continue;
+    const bid = Number(m.bestBid), ask = Number(m.bestAsk);
+    if (!(bid > 0) || !(ask > bid) || ask - bid > 0.10) continue;
+    out[norm(q.slice(0, i))] = { bid, ask };
+  }
+  pmPropCache[slug] = { t: Date.now(), v: out };
+  return out;
+}
+function pmPropsCached(slug, live) {
+  const c = pmPropCache[slug];
+  if ((!c || Date.now() - c.t > (live ? 20000 : 90000)) && !pmPropBusy[slug]) { pmPropBusy[slug] = 1; pmPropsFor(slug).catch(() => {}).finally(() => { delete pmPropBusy[slug]; }); }
+  return c ? c.v : null;
+}
+
 // ---------- background (non-blocking) caches ----------
 const pmBusy = {};
 function pmCached(g) {
@@ -204,11 +303,13 @@ function pmCached(g) {
 }
 let propQ = Promise.resolve();
 const propQueued = {};
-function propsCached(suffix) {
-  const c = propCache[suffix];
-  if ((!c || Date.now() - c.t > 60000) && !propQueued[suffix]) {
+// Props for games in progress refresh every 15 s so live market projections track in-game prices;
+// everything else every 60 s (6 Kalshi calls per game, queued serially to stay clear of 429s).
+function propsCached(suffix, live) {
+  const c = propCache[suffix], ttl = live ? 15000 : 60000;
+  if ((!c || Date.now() - c.t > ttl) && !propQueued[suffix]) {
     propQueued[suffix] = 1;
-    propQ = propQ.then(() => propsForGame(suffix)).catch(() => {}).finally(() => { delete propQueued[suffix]; });
+    propQ = propQ.then(() => propsForGame(suffix, ttl)).catch(() => {}).finally(() => { delete propQueued[suffix]; });
   }
   return c ? c.v : null;
 }
@@ -510,7 +611,7 @@ async function loadFantasy(ck, nflByAb) {
   const d = await getJSON(`${B}?scoringPeriodId=${sp}&view=mScoreboard&view=mMatchupScore`, H);
   const swid = decodeURIComponent(ck.swid || '');
   const teams = {};
-  for (const t of st.teams) teams[t.id] = { id: t.id, name: (t.name || `${t.location || ''} ${t.nickname || ''}`).trim(), abbrev: t.abbrev, logo: t.logo || '', w: t.record.overall.wins, l: t.record.overall.losses, pf: t.record.overall.pointsFor, streak: t.record.overall.streakType ? (t.record.overall.streakType === 'WIN' ? 'W' : t.record.overall.streakType === 'LOSS' ? 'L' : 'T') + t.record.overall.streakLength : '', owners: t.owners || [] };
+  for (const t of st.teams) teams[t.id] = { id: t.id, name: (t.name || `${t.location || ''} ${t.nickname || ''}`).trim(), abbrev: t.abbrev, logo: t.logo || '', w: t.record.overall.wins, l: t.record.overall.losses, pf: t.record.overall.pointsFor, pa: t.record.overall.pointsAgainst, streak: t.record.overall.streakType ? (t.record.overall.streakType === 'WIN' ? 'W' : t.record.overall.streakType === 'LOSS' ? 'L' : 'T') + t.record.overall.streakLength : '', owners: t.owners || [] };
   const myId = Number(cfg.teamId) || Number(Object.keys(teams).find(id => swid && teams[id].owners.includes(swid))) || 9;
   const now = Date.now();
 
@@ -530,6 +631,8 @@ async function loadFantasy(ck, nflByAb) {
     const op = proMap[pg.homeProTeamId === proId ? pg.awayProTeamId : pg.homeProTeamId];
     return { ab, gid: null, state, frac: state === 'PRE' ? 1 : state === 'FINAL' ? 0 : Math.max(0.05, 1 - hrs / 3.15), kick: new Date(pg.date).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }), vs: (pg.homeProTeamId === proId ? 'vs ' : '@') + (op ? op.ab : '?') };
   };
+  const pick = o => { if (!o) return null; const st = {}, ap = {}; for (const id of MP.STAT_IDS) { if (o.stats && o.stats[id] != null) st[id] = o.stats[id]; if (o.appliedStats && o.appliedStats[id] != null) ap[id] = o.appliedStats[id]; } return { st, ap }; };
+  scoreW = MP.weightsFrom(st.settings);
   const pl = e => {
     const pe = e.playerPoolEntry || {}, p = pe.player || {}, s = p.stats || [];
     const a = s.find(x => x.scoringPeriodId === sp && x.statSourceId === 0);
@@ -543,6 +646,7 @@ async function loadFantasy(ck, nflByAb) {
     else if (g.state === 'PRE') live = out ? 0 : proj;
     else live = act + proj * g.frac;
     const brk = breakdown(POS[p.defaultPositionId], a);
+    sxById[p.id] = { a: pick(a), pr: pick(pr) };
     return { id: p.id, brk, n: short(p.fullName || '?'), full: p.fullName || '?', pid: p.defaultPositionId, pos: POS[p.defaultPositionId] || '', slot: e.lineupSlotId, slotName: SLOT[e.lineupSlotId] || '', act, proj, live, rem: Math.max(0, live - act), g, out, inj: p.injuryStatus || '', head: p.id > 0 ? `https://a.espncdn.com/i/headshots/nfl/players/full/${p.id}.png` : `https://a.espncdn.com/i/teamlogos/nfl/500/${(proMap[p.proTeamId] && proMap[p.proTeamId].ab || PRO[p.proTeamId] || '').toLowerCase()}.png` };
   };
   const side = s => {
@@ -650,6 +754,7 @@ async function buildSnapshot() {
     // point-change feed across the whole league
     const realM = F.ms.find(m => m.h && m.a && (m.h.id === F.myId || m.a.id === F.myId));
     const opId = realM ? (realM.h.id === F.myId ? realM.a.id : realM.h.id) : null;
+    if (feedWeek !== F.mp) feedRestore(F.mp);
     const mOf = {}; for (const m of F.ms) if (m.h && m.a) { mOf[m.h.id] = [m.h, m.a]; mOf[m.a.id] = [m.a, m.h]; }
     for (const m of F.ms) for (const sd of [m.h, m.a]) if (sd) for (const p of sd.S) {
       const prev = lastAct[p.id];
@@ -660,11 +765,12 @@ async function buildSnapshot() {
       }
       lastAct[p.id] = p.act;
     }
-    if (feed.length > 200) feed.length = 200;
+    if (feed.length > FEED_MAX) feed.length = FEED_MAX;
     snap.feed = feed;
+    if (Date.now() - feedSaved > 10000) { feedSaved = Date.now(); feedSave(); }
     const rec = {};
-    for (const id in T) rec[id] = { id: Number(id), name: T[id].name, w: T[id].w, l: T[id].l, pf: T[id].pf, xw: T[id].w };
-    for (const m of F.ms) { if (!m.h || !m.a) continue; const hw = m.h.live > m.a.live ? 1 : m.h.live < m.a.live ? 0 : 0.5; rec[m.h.id].xw += hw; rec[m.a.id].xw += 1 - hw; rec[m.h.id].pf += m.h.live; rec[m.a.id].pf += m.a.live; }
+    for (const id in T) rec[id] = { id: Number(id), name: T[id].name, w: T[id].w, l: T[id].l, pf: T[id].pf, pa: T[id].pa || 0, xw: T[id].w };
+    for (const m of F.ms) { if (!m.h || !m.a) continue; const hw = m.h.live > m.a.live ? 1 : m.h.live < m.a.live ? 0 : 0.5; rec[m.h.id].xw += hw; rec[m.a.id].xw += 1 - hw; rec[m.h.id].pf += m.h.live; rec[m.a.id].pf += m.a.live; rec[m.h.id].pa += m.a.live; rec[m.a.id].pa += m.h.live; }
     snap.standings = Object.values(rec).sort((a, b) => b.xw - a.xw || b.pf - a.pf);
     snap.playoff = F.playoff;
     if ((!seasonCache || Date.now() - seasonCache.t > 120000) && !seasonBusy) {
@@ -677,6 +783,7 @@ async function buildSnapshot() {
   // Polymarket for games that matter (or live games if not logged in)
   const pmGames = nfl.filter(g => (relevant.size ? relevant.has(g.id) : g.state === 'in')).slice(0, 12);
   for (const g of pmGames) g.pm = pmCached(g);
+  for (const g of pmGames) if (g.kalshi) g.kalshi = { ...g.kalshi, lines: linesCached(g) };
   snap.games = nfl.map(g => ({ ...g, mine: relevant.has(g.id) }));
 
   // player props for your starters (and theirs)
@@ -690,11 +797,36 @@ async function buildSnapshot() {
     const boxes = boxGames.map(g => { const c = boxCache[g.id]; const ttl = g.state === 'post' ? 600000 : 8000; if ((!c || Date.now() - c.t > ttl) && !boxBusy[g.id]) { boxBusy[g.id] = 1; boxFor(g).catch(() => {}).finally(() => { delete boxBusy[g.id]; }); } return c ? c.v : {}; });
     const box = Object.assign({}, ...boxes);
     for (const p of roster) if (box[p.id]) p.box = box[p.id];
-    const suffixes = [...new Set([...starterGames, ...allGames].filter(g => g.kalshi).map(g => g.kalshi.suffix))];
+    // live games first so their refresh isn't stuck behind pre-game ones in the queue
+    const propGames = [...new Set([...starterGames, ...allGames])].filter(g => g.kalshi).sort((a, b) => (b.state === 'in') - (a.state === 'in'));
     const mk = {};
-    for (const s of suffixes) { const v = propsCached(s); if (v) mk[s] = v; }
+    for (const g of propGames) { const v = propsCached(g.kalshi.suffix, g.state === 'in'); if (v) mk[g.kalshi.suffix] = v; }
     snap.propsById = {};
     for (const p of roster) { const g = byAb[p.g.ab]; if (g && g.kalshi && mk[g.kalshi.suffix]) { const it = pickProps(mk[g.kalshi.suffix], p); if (it.length) snap.propsById[p.id] = it; } }
+    // Polymarket anytime-TD: added as a second '1+' rung on the TD ladder (the engine averages same-line rungs)
+    const pmp = {};
+    for (const g of propGames.concat(allGames)) if (g.pm && g.pm.slug && !pmp[g.id]) pmp[g.id] = pmPropsCached(g.pm.slug, g.state === 'in') || {};
+    snap.pmTdN = 0;
+    for (const p of roster) {
+      const g = byAb[p.g.ab], q = g && pmp[g.id] && pmp[g.id][norm(p.full)];
+      if (!q || p.pos === 'K' || p.pos === 'D/ST') continue;
+      const items = snap.propsById[p.id] || (snap.propsById[p.id] = []);
+      let td = items.find(i => i.ser === 'KXNFLTD');
+      if (!td) { td = { ser: 'KXNFLTD', label: 'TD', main: null, hit: null, ladder: [], pmOnly: true }; items.push(td); }
+      td.ladder = td.ladder.concat([{ line: '1+', strike: 0.5, bid: q.bid, ask: q.ask, last: null, status: 'active', venue: 'Polymarket' }]);
+      snap.pmTdN++;
+    }
+    // market-implied projections (Kalshi ladders -> distribution -> league scoring); see mktproj.js
+    for (const p of roster) {
+      const it = snap.propsById[p.id];
+      if (!it || p.pos === 'K' || p.pos === 'D/ST' || p.out || !['PRE', 'LIVE'].includes(p.g.state)) continue;
+      try {
+        const r = MP.projectCached(it, { w: scoreW, act: p.act, proj: p.proj, frac: p.g.frac, a: sxById[p.id] && sxById[p.id].a, pr: sxById[p.id] && sxById[p.id].pr });
+        const g = byAb[p.g.ab], pc = g && g.kalshi && propCache[g.kalshi.suffix];
+        if (r) p.mkt = { ...r, asOf: pc ? pc.t : null };
+      } catch (e) { LOG('mkt err', e && e.stack); }
+    }
+    for (const s of [snap.me, snap.op]) { s.mktN = s.S.filter(p => p.mkt).length; s.mkt = s.S.reduce((a, p) => a + (p.mkt ? p.mkt.mean : p.live), 0); }
     const build = side => side.S.map(p => {
       const g = byAb[p.g.ab];
       if (!g || !g.kalshi || !mk[g.kalshi.suffix]) return null;
