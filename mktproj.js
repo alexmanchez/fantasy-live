@@ -51,7 +51,9 @@ function rung(m, kind, ser) {
   if (p == null && m.hit) { p = 1; src = 'hit'; }
   if (p == null) {
     const { bid, ask, last } = m;
-    if (bid != null && ask != null && ask > 0 && ask - bid <= 0.2) { p = (bid + ask) / 2; src = 'mid'; }
+    // Two-sided quote -> midpoint, even when wide: the last trade can be badly stale in-game
+    // (e.g. last 67c against a 26-40c quote). Last trade only when there is no two-sided quote.
+    if (bid != null && ask != null && ask > 0 && bid > 0) { p = (bid + ask) / 2; src = ask - bid > 0.1 ? 'mid (wide)' : 'mid'; }
     else if (last != null && last > 0) { p = last; src = 'last'; }
     else if (ask != null && ask > 0) { p = ask / 2; src = 'ask/2'; } // only an ask posted: it's an upper bound
   }
@@ -217,7 +219,7 @@ function project(items, opt) {
     // what we read off the ladder, for the breakdown view
     const fair = new Map(rs.map(r => [r.t, r.p]));
     raws.push({ cur, rungs: (it.ladder || []).map(m => ({ m, r: rung(m, S.kind, S.ser) })).filter(x => x.r).sort((a, b) => a.r.t - b.r.t)
-      .map(({ m, r }) => ({ line: String(m.line || r.t + '+'), t: r.t, raw: Math.round(r.p * 1000) / 1000, src: r.src, fair: r.t <= cur ? 1 : (fair.has(r.t) ? Math.round(fair.get(r.t) * 1000) / 1000 : null) })) });
+      .map(({ m, r }) => ({ line: String(m.line || r.t + '+'), venue: m.venue || 'Kalshi', t: r.t, raw: Math.round(r.p * 1000) / 1000, src: r.src, fair: r.t <= cur ? 1 : (fair.has(r.t) ? Math.round(fair.get(r.t) * 1000) / 1000 : null) })) });
   }
   if (!keys.length) return null;
 
@@ -287,7 +289,7 @@ function project(items, opt) {
 const memo = new Map();
 function projectCached(items, opt) {
   const sig = JSON.stringify([
-    (items || []).map(it => [it.ser, (it.ladder || []).map(m => [m.line, m.strike, m.status, m.result, m.hit, m.bid, m.ask, m.last])]),
+    (items || []).map(it => [it.ser, (it.ladder || []).map(m => [m.line, m.strike, m.status, m.result, m.hit, m.bid, m.ask, m.last, m.venue])]),
     opt.act, opt.proj, opt.frac == null ? 1 : Math.round(opt.frac * 50) / 50, opt.a, opt.pr, opt.w,
   ]);
   if (memo.has(sig)) return memo.get(sig);
