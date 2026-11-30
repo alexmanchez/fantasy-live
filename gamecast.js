@@ -425,17 +425,22 @@
 
   /* ---------- state + loop ---------- */
   const key = p => p.s + '|' + p.e + '|' + p.t;
+  function item(m, p, i, fast) { const dir = m.drive.away ? 1 : -1, a = prep(p, m, dir); return { a, i, dir, pre: fast ? .3 : .7, post: a.td ? 2.8 : fast ? .8 : 1.6, speed: fast ? 1.5 : 1, fast }; }
+  // explicit requests from the drive list: animate one play, or the whole drive
+  function show(id, from, to, fast) {
+    const st = states[id], D = st && st.m && st.m.drive; if (!D) return;
+    try { st.queue = D.plays.slice(from, to).map((p, j) => item(st.m, p, from + j, fast)); st.cur = null; st.dirty = true; } catch (e) { st.queue = []; }
+  }
   function set(id, m) {
     const st = states[id] || (states[id] = { queue: [], cur: null, t: 0, hits: [] });
     const D = m.drive, plays = (D && D.plays) || [], dir = D ? (D.away ? 1 : -1) : 0;
     const dk = D ? D.id + '|' + (m.viewing ? 'v' : 'l') : 'none';
-    const mk = (p, i, fast) => ({ a: prep(p, m, dir), i, dir, pre: fast ? .3 : .7, post: 0, speed: fast ? 1.5 : 1, fast });
-    const push = list => list.forEach(x => { if (x.a.k !== 'none' && !reduce) { x.post = x.a.td ? 2.8 : x.fast ? .8 : 1.6; st.queue.push(x); } });
+    const mk = (p, i, fast) => item(m, p, i, fast);
+    const push = list => list.forEach(x => { if (x.a.k !== 'none' && !reduce) st.queue.push(x); });
     try {
       if (st.dk !== dk) {
         const first = st.dk === undefined; st.queue = []; st.cur = null;
-        if (m.viewing) push(plays.map((p, i) => mk(p, i, true)));
-        else if (!first && D && D.live && plays.length && plays.length <= 2) push(plays.map((p, i) => mk(p, i, false)));
+        if (!m.viewing && !first && D && D.live && plays.length && plays.length <= 2) push(plays.map((p, i) => mk(p, i, false)));
         st.dk = dk;
       } else if (plays.length && st.last != null && !m.viewing) {
         let idx = -1; for (let i = plays.length - 1; i >= 0; i--) if (key(plays[i]) === st.last) { idx = i; break; }
@@ -476,7 +481,9 @@
   window.GC = {
     opt, set,
     setOpt(k, v) { opt[k] = v; try { localStorage.setItem('fl.gc', JSON.stringify(opt)); } catch (e) {} },
-    replay(id) { const st = states[id]; if (st) st.dk = null; },
+    kind,
+    play(id, i) { show(id, i, i + 1, false); },
+    replay(id) { show(id, 0, undefined, true); },
     hits(id) { return (states[id] || {}).hits || []; },
     tip(e) { // hover text for a play bar under the pointer
       const cv = e.target, st = states[cv.dataset.gc]; if (!st || !st.hits) return null;

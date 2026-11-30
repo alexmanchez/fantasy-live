@@ -382,7 +382,7 @@ body{padding-bottom:44px}
 .dtabs{flex-wrap:wrap;gap:4px}
 .dtabs .seg{border:1px solid var(--line2)}
 .dlist{display:flex;flex-direction:column;gap:6px;max-height:340px;overflow:auto;padding-right:4px}
-.drow{display:grid;grid-template-columns:24px 1fr;gap:8px;align-items:center;padding:8px 10px;border:1px solid var(--line2);border-radius:9px;cursor:pointer;font-size:12.5px;background:var(--card)}
+.drow{display:grid;grid-template-columns:24px 1fr auto;gap:8px;align-items:center;padding:8px 10px;border:1px solid var(--line2);border-radius:9px;cursor:pointer;font-size:12.5px;background:var(--card)}
 .drow img{width:24px;height:24px}
 .drow:hover{border-color:#3a414a}
 .drow.on{border-color:var(--green);background:var(--gbg)}
@@ -473,3 +473,24 @@ body.is-dragging *{cursor:grabbing !important}
 .gcopt .seg{border:1px solid var(--line2);font-size:11.5px;padding:3px 9px}
 .gcast.arc .bfn{font:400 26px/1.3 "Press Start 2P",var(--num)}
 .gcast.arc .bft .ab{font:400 12px/1.6 "Press Start 2P",var(--num)}
+
+/* drive list: plays drop-down under the selected drive */
+.dchev{color:var(--mut);font-size:12px}
+.dplays{display:flex;flex-direction:column;gap:2px;margin:-2px 0 4px 12px;padding:6px 0 6px 10px;border-left:2px solid var(--line2)}
+.dplh{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px}
+.dplh .seg{border:1px solid var(--line2);font-size:11.5px;padding:3px 9px}
+.prow{display:grid;grid-template-columns:22px 1fr;gap:8px;align-items:start;padding:6px 8px;border-radius:8px;cursor:pointer;font-size:12px;border:1px solid transparent}
+.prow .gckey{margin:7px 0 0}
+.prow:hover{background:var(--card);border-color:var(--line2)}
+.prow.on{background:var(--card);border-color:var(--gold)}
+/* timeouts: filled = left, hollow = used */
+.tos .to1{margin-left:8px;white-space:nowrap} .tos .to1 b{color:var(--mut);font-weight:700;letter-spacing:.04em}
+.tos .tol{color:var(--mut);font-weight:700;letter-spacing:.06em;font-size:9.5px}
+.bft .tos{margin-top:2px}
+/* odds cells: faint fill as wide as the win chance; favorite tinted, underdog neutral.
+   Uses --blue (the "live" accent), not the me/opponent colors, so it never reads as "my team".
+   Rows without a probability (spread, points) can add class "fav" alone for a flat tint. */
+.mk .px.odds{background:linear-gradient(90deg,var(--odds-fill) var(--p),var(--card2) var(--p))}
+.mk .px.odds.fav{--odds-fill:color-mix(in srgb,var(--blue) 24%,var(--card2))}
+.mk .px.odds.dog{--odds-fill:color-mix(in srgb,var(--mut) 13%,var(--card2))}
+.mk .px.fav:not(.odds){background:color-mix(in srgb,var(--blue) 14%,var(--card2))}
