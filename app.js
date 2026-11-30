@@ -50,7 +50,7 @@ document.addEventListener('click', e => {
   const tk = e.target.closest('[data-tk]'); if (tk) { e.stopPropagation(); openMarket(tk.dataset.tk, tk.dataset.lbl || ''); return; }
   const mk = e.target.closest('[data-mkp]'); if (mk) { e.stopPropagation(); if (window.mktView) window.mktView.select(Number(mk.dataset.mkp)); openMu = null; $('modal').classList.add('hid'); setH($('modal'), ''); setView('market'); return; }
   const t = e.target.closest('[data-pid]'); if (t) { selPlayer = Number(t.dataset.pid); openMu = null; $('modal').classList.add('hid'); setH($('modal'), ''); setView('players'); return; }
-  const g = e.target.closest('[data-gid]'); if (g && !e.target.closest('#market')) { selGame = g.dataset.gid; setView('match'); renderMarket(); setTimeout(() => $('market').scrollIntoView({ behavior: 'smooth', block: 'start' }), 30); }
+  const g = e.target.closest('[data-gid]'); if (g && !e.target.closest('#market') && !e.target.closest('.gcast')) { selGame = g.dataset.gid; setView('match'); renderMarket(); setTimeout(() => $('market').scrollIntoView({ behavior: 'smooth', block: 'start' }), 30); }
 }, true);
 window.addEventListener('resize', () => S && renderMarket());
 // No "updated Xs ago" timer: the app just stays live. Only say something if snapshots stop arriving (F5 still forces a refresh).
@@ -373,6 +373,14 @@ function klineRows(L, live) {
   return (L.margin != null ? `<span class="src" title="${tip} spread">SPREAD</span>${cell(sgn(L.margin))}${cell(sgn(-L.margin))}` : '')
     + (L.away != null ? `<span class="src" title="${tip} points (total ${half(L.total)})">${live ? 'FINAL' : 'POINTS'}</span>${cell(f1(L.away))}${cell(f1(L.home))}` : L.total != null ? `<span class="src">TOTAL</span><span class="px" style="grid-column:span 2;justify-content:center"><b>${half(L.total)}</b></span>` : '');
 }
+// Odds cell: a faint fill as wide as the win chance; the favorite's fill is tinted, the underdog's is neutral.
+function oddsCell(p, inner) {
+  if (p == null || isNaN(p)) return `<span class="px">${inner}</span>`;
+  return `<span class="px odds ${p >= .5 ? 'fav' : 'dog'}" style="--p:${Math.max(0, Math.min(100, Math.round(p * 100)))}%">${inner}</span>`;
+}
+// Timeouts left for one team: filled dot = still available, hollow = used.
+const toPips = n => { n = Math.max(0, Math.min(3, n)); return `${'●'.repeat(n)}<span class="dim">${'○'.repeat(3 - n)}</span>`; };
+function toDots(ab, n) { return n == null ? '' : `<span class="to1"><b>${esc(ab)}</b> ${toPips(n)}</span>`; }
 function kpx(side) {
   if (!side || side.last == null) return '<span class="mut">–</span>';
   const c = Math.round(side.last * 100), dl = side.prev != null ? Math.round((side.last - side.prev) * 100) : 0;
@@ -403,13 +411,13 @@ function gameCard(g0) {
       <div class="clk">${live ? `<span class="g">${esc(g.detail)}</span>` : g.state === 'post' ? 'Final' : esc(new Date(g.date).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))}<div class="mut">${esc(g.tv || '')}</div></div>
       <div class="t r"><img src="${esc(g.home.logo)}" alt=""><div><div class="ab">${ballH}${esc(g.home.ab)}</div><div class="rec">${esc(g.home.rec)}</div></div><div class="sc" style="margin-right:auto">${g.state === 'pre' ? '' : g.home.score}</div></div>
     </div>
-    ${live && (g.sit.dd || g.sit.red || K) ? `<div class="dd"><span><b>${esc(g.sit.dd)}</b>${K && K.review ? ' <span class="rz">UNDER REVIEW</span>' : ''}</span><span>${g.sit.red ? '<span class="rz">RED ZONE</span> ' : ''}${K ? `<span class="tos" title="Timeouts left">${'●'.repeat(K.toA ?? 0)}<span class="dim">${'●'.repeat(3 - (K.toA ?? 3))}</span> TO <span class="dim">${'●'.repeat(3 - (K.toH ?? 3))}</span>${'●'.repeat(K.toH ?? 0)}</span>` : ''}</span></div>` : '<div style="height:8px"></div>'}
+    ${live && (g.sit.dd || g.sit.red || K) ? `<div class="dd"><span><b>${esc(g.sit.dd)}</b>${K && K.review ? ' <span class="rz">UNDER REVIEW</span>' : ''}</span><span>${g.sit.red ? '<span class="rz">RED ZONE</span> ' : ''}${K ? `<span class="tos" title="Timeouts left: ${esc(g.away.ab)} ${K.toA ?? '?'}, ${esc(g.home.ab)} ${K.toH ?? '?'}">${toDots(g.away.ab, K.toA)} ${toDots(g.home.ab, K.toH)}</span>` : ''}</span></div>` : '<div style="height:8px"></div>'}
     ${live ? gcField(g.id, g, null, true) : field(g)}
     <div class="mk">
       <span></span><span class="mut sm">${esc(g.away.ab)}</span><span class="mut sm">${esc(g.home.ab)}</span>
-      <span class="src">KALSHI</span><span class="px">${kpx(k && k.away)}</span><span class="px">${kpx(k && k.home)}</span>
-      <span class="src">POLY</span><span class="px">${pm && pm.away != null ? `<b>${pc(pm.away)}%</b>` : '<span class="mut">–</span>'}</span><span class="px">${pm && pm.home != null ? `<b>${pc(pm.home)}%</b>` : '<span class="mut">–</span>'}</span>
-      ${ew != null ? `<span class="src">ESPN</span><span class="px"><b>${pc(1 - ew)}%</b></span><span class="px"><b>${pc(ew)}%</b></span>` : ''}
+      <span class="src">KALSHI</span>${oddsCell(k && k.away && k.away.last, kpx(k && k.away))}${oddsCell(k && k.home && k.home.last, kpx(k && k.home))}
+      <span class="src">POLY</span>${oddsCell(pm && pm.away, pm && pm.away != null ? `<b>${pc(pm.away)}%</b>` : '<span class="mut">–</span>')}${oddsCell(pm && pm.home, pm && pm.home != null ? `<b>${pc(pm.home)}%</b>` : '<span class="mut">–</span>')}
+      ${ew != null ? `<span class="src">ESPN</span>${oddsCell(1 - ew, `<b>${pc(1 - ew)}%</b>`)}${oddsCell(ew, `<b>${pc(ew)}%</b>`)}` : ''}
       ${klineRows(k && k.lines, live)}
     </div>
     ${live && g.sit.last ? `<div class="lp" title="${esc(g.sit.last)}">Last play: ${esc(g.sit.last)}</div>` : ''}
@@ -601,13 +609,7 @@ async function renderPlayer(el, p) {
         <div class="h" style="margin-top:18px"><span>${esc(b.statsTitle || 'Season stats')}</span></div>
         <div class="sgrid">${(b.stats || []).map(x => `<div><div class="mut sm">${esc(x.name)}</div><div class="pts" style="font-size:24px">${esc(x.v)}</div>${x.rank ? `<div class="dim sm">${esc(x.rank)} in NFL</div>` : ''}</div>`).join('') || '<span class="mut">–</span>'}</div>
       </div>
-      <div class="twr">${g ? (() => { const G = mg(g), K = kl(g), sp = G.state === 'in' ? spot(G) : null;
-        const sc = t => `<div class="bft"><img src="${esc(t.logo)}" alt=""><div><div class="ab">${esc(t.ab)}</div><div class="rec">${esc(t.rec)}</div></div></div>`;
-        return `<div class="bigfield clk2" data-gid="${G.id}" style="margin:0">
-          <div class="bfh">${sc(G.away)}<div class="bfs"><span class="bfn">${G.state === 'pre' ? '' : G.away.score}</span>${sp && sp.possAway ? '<span class="poss">●</span>' : ''}<div class="bfc">${G.state === 'in' ? `<span class="g">${esc(G.detail)}</span>` : G.state === 'post' ? 'Final' : esc(new Date(G.date).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }))}<div class="mut sm">${esc(G.sit.dd || '')}${G.sit.red && G.state === 'in' ? ' · <span class="rz">RED ZONE</span>' : ''}</div></div>${sp && sp.possHome ? '<span class="poss">●</span>' : ''}<span class="bfn">${G.state === 'pre' ? '' : G.home.score}</span></div>${sc(G.home).replace('class="bft"', 'class="bft r"')}</div>
-          ${field(G)}
-          ${G.state === 'in' && G.sit.last ? `<div class="lp" style="font-size:12.5px;white-space:normal">${esc(G.sit.last)}</div>` : ''}
-        </div>`; })() : '<div class="mut">No game this week.</div>'}</div>
+      <div class="twr">${g ? gamecast(g, 'p') : '<div class="mut">No game this week.</div>'}</div>
     </div>
     <div class="side-h" style="margin:16px 2px 8px">Kalshi props <span class="mut sm" style="font-weight:400">· click any line for its price chart</span></div>
     ${items.length ? `<div class="two">${items.map(ladder).join('')}</div>` : `<div class="card mut">Kalshi has no props listed for ${esc(p.n)} right now.</div>`}
@@ -856,11 +858,11 @@ async function celebrate(x) {
 /* ---------- GameCast (big field + drive panel) ---------- */
 let gcDrive = {}; const driveFetch = {};
 // Big field: a canvas that gamecast.js animates on its own frame loop. We only hand it the latest state here.
-function gcField(id, G, viewing, mini) {
+function gcField(id, G, viewing, mini, pre) {
   if (!window.GC) return field(G);
   const t = x => ({ ab: x.ab, name: x.name, color: x.color, alt: x.alt, logo: x.logo });
   const sp = G.state === 'in' ? spot(G) : null, D = G.drive;
-  const key = (mini ? 'c' : 'g') + id;
+  const key = (mini ? 'c' : pre || 'g') + id;
   GC.set(key, { away: t(G.away), home: t(G.home), state: G.state, viewing: !!viewing, mini: !!mini, red: !!(G.sit && G.sit.red),
     sp: sp ? { pos: sp.pos, dir: sp.dir || 0, gain: sp.gain } : null,
     label: G.state === 'in' ? G.detail : G.state === 'post' ? G.detail : 'Kickoff ' + new Date(G.date).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }),
@@ -871,23 +873,27 @@ function gcField(id, G, viewing, mini) {
   const cv = `<div class="gcbox${mini ? ' mini' : ''}" style="position:relative;overflow:hidden;aspect-ratio:1000/${mini ? 300 : 420}"><canvas class="gcfx" id="gcfx-${esc(key)}" data-gc="${esc(key)}" style="position:absolute;inset:0;width:100%;height:100%"></canvas></div>`;
   if (mini) return cv;
   return `${cv}
-    <div class="gcopt"><span class="gckey" title="Each bar on the field is one play of this drive. Hover a bar for the play."><span><i></i>Run</span><span><i class="pa"></i>Pass</span><span><i class="pe"></i>Penalty</span><span><i class="ki"></i>Kick</span><span><i class="lo"></i>Loss</span><span><i class="sc"></i>Score</span></span><span class="segs"><button class="seg ${o.skin !== 'retro' ? 'on' : ''}" data-gcskin="cast">Sky Cam</button><button class="seg ${o.skin === 'retro' ? 'on' : ''}" data-gcskin="retro">Arcade</button></span><button class="seg ${o.players ? 'on' : ''}" data-gcpl="1" title="Players are a stylized formation, not real tracking">Players</button></div>`;
+    <div class="gcopt"><span class="gckey" title="Each bar on the field is one play of this drive. Hover a bar for the play, click it to watch it."><span><i></i>Run</span><span><i class="pa"></i>Pass</span><span><i class="pe"></i>Penalty</span><span><i class="ki"></i>Kick</span><span><i class="lo"></i>Loss</span><span><i class="sc"></i>Score</span></span><span class="segs"><button class="seg ${o.skin !== 'retro' ? 'on' : ''}" data-gcskin="cast">Sky Cam</button><button class="seg ${o.skin === 'retro' ? 'on' : ''}" data-gcskin="retro">Arcade</button></span><button class="seg ${o.players ? 'on' : ''}" data-gcpl="1" title="Players are a stylized formation, not real tracking">Players</button></div>`;
 }
-function gamecast(g) {
+// pre = canvas key prefix: 'g' on the Matchup tab, 'p' on a player page (both can be in the DOM at once)
+function gamecast(g, pre = 'g') {
   const G0 = mg(g), K = kl(g);
   const selId = gcDrive[g.id];
   let G = G0, viewing = null;
-  if (selId && (g.drives || []).some(d => d.id === selId)) {
-    const full = driveFetch[g.id + ':' + selId];
-    if (!full) { driveFetch[g.id + ':' + selId] = { loading: true }; window.fl.drive(g.id, selId).then(v => { driveFetch[g.id + ':' + selId] = v || { plays: [] }; renderMarket(); }); }
-    else if (full.plays) {
+  const selD = selId && (g.drives || []).find(d => d.id === selId);
+  if (selD) {
+    const fk = g.id + ':' + selId + ':' + (selD.n || 0); // refetch when an in-progress drive gains a play
+    let full = driveFetch[fk];
+    if (!full) { driveFetch[fk] = { loading: true }; window.fl.drive(g.id, selId).then(v => { driveFetch[fk] = v || { plays: [] }; driveFetch[g.id + ':' + selId] = driveFetch[fk]; renderMarket(); }); full = driveFetch[g.id + ':' + selId]; }
+    if (full && full.plays) {
       viewing = full;
       const last = full.plays[full.plays.length - 1];
       G = { ...G0, state: 'in', drive: { ...full, live: true }, klive: last ? { ...(G0.klive || {}), pos: last.e, possHome: !full.away, yfd: 0, goal: false } : G0.klive, sit: { ...G0.sit, red: false } };
     }
   }
   const sp = G.state === 'in' ? spot(G) : null;
-  const sc = t => `<div class="bft"><img src="${esc(t.logo)}" alt=""><div><div class="ab">${esc(t.ab)}</div><div class="rec">${esc(t.rec)}</div></div></div>`;
+  const toN = t => K && G0.state === 'in' ? (t === G0.away ? K.toA : K.toH) : null;
+  const sc = t => `<div class="bft"><img src="${esc(t.logo)}" alt=""><div><div class="ab">${esc(t.ab)}</div><div class="rec">${esc(t.rec)}</div>${toN(t) != null ? `<div class="tos" title="Timeouts left: ${toN(t)}"><span class="tol">TIMEOUTS</span> ${toPips(toN(t))}</div>` : ''}</div></div>`;
   const ls = (t) => { const a = t.ls || []; return [0, 1, 2, 3].map(i => `<td>${a[i] != null ? a[i] : ''}</td>`).join('') + `<td>${a[4] != null ? a[4] : ''}</td><td><b>${G0.state === 'pre' ? '' : t.score}</b></td>`; };
   const cur = G0.drive;
   const ballOn = (() => { const p = sp ? sp.pos : null; if (p == null) return '–'; return p === 50 ? '50' : p < 50 ? `${G0.away.ab} ${p}` : `${G0.home.ab} ${100 - p}`; })();
@@ -897,12 +903,12 @@ function gamecast(g) {
   const dfilter = gcFilter[g.id] || 'all';
   const dl = drives.filter(d => dfilter === 'all' || (dfilter === 'score' && d.isScore) || (dfilter === 'q' + d.q));
   const qs = [...new Set(drives.map(d => d.q).filter(Boolean))].sort();
-  return `<div class="bigfield gcast${window.GC && GC.opt.skin === 'retro' ? ' arc' : ''}">
+  return `<div class="bigfield gcast${window.GC && GC.opt.skin === 'retro' ? ' arc' : ''}" data-gcg="${esc(g.id)}" data-gck="${pre}"${pre === 'p' ? ' style="margin:0"' : ''}>
     <div class="bfh">${sc(G0.away)}<div class="bfs"><span class="bfn">${G0.state === 'pre' ? '' : G0.away.score}</span>${sp && sp.possAway && !viewing ? '<span class="poss">●</span>' : ''}<div class="bfc">${G0.state === 'in' ? `<span class="g">${esc(G0.detail)}</span>` : G0.state === 'post' ? 'Final' : esc(new Date(G0.date).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }))}<div class="mut sm">${esc(G0.tv || '')}</div></div>${sp && sp.possHome && !viewing ? '<span class="poss">●</span>' : ''}<span class="bfn">${G0.state === 'pre' ? '' : G0.home.score}</span></div>${sc(G0.home).replace('class="bft"', 'class="bft r"')}</div>
     <div class="gcgrid">
       <div>
         ${viewing ? `<div class="viewing">Viewing drive: <b>${esc(viewing.ab)}</b> · ${esc(viewing.desc)} · ${esc(viewing.result || 'in progress')} <button class="seg" data-gcd="">Back to live</button></div>` : ''}
-        ${gcField(g.id, G, viewing)}
+        ${gcField(g.id, G, viewing, false, pre)}
         <div class="gcstats">
           <div><span>Down</span><b>${esc(viewing ? '–' : dd || '–')}</b></div>
           <div><span>Ball on</span><b>${esc(ballOn)}</b></div>
@@ -915,17 +921,32 @@ function gamecast(g) {
         <table class="lsc"><thead><tr><th></th><th>1</th><th>2</th><th>3</th><th>4</th><th>OT</th><th>T</th></tr></thead><tbody>
           <tr><td><b>${esc(G0.away.ab)}</b></td>${ls(G0.away)}</tr><tr><td><b>${esc(G0.home.ab)}</b></td>${ls(G0.home)}</tr></tbody></table>
         <div class="segs dtabs"><button class="seg ${dfilter === 'all' ? 'on' : ''}" data-gcf="all">All drives</button><button class="seg ${dfilter === 'score' ? 'on' : ''}" data-gcf="score">Scoring</button>${qs.map(q => `<button class="seg ${dfilter === 'q' + q ? 'on' : ''}" data-gcf="q${q}">${q > 4 ? 'OT' : ORD(q)}</button>`).join('')}</div>
-        <div class="dlist">${dl.map((d, i) => `<div class="drow ${d.id === selId ? 'on' : ''} ${d.isScore ? 'score' : ''}" data-gcd="${esc(d.id)}">${d.logo ? `<img src="${esc(d.logo)}" alt="">` : ''}<div><b>${esc(d.ab)}</b> <span class="mut">${esc(d.desc)}</span><div class="sm"><span class="${d.isScore ? 'gold' : 'mut'}">${esc(d.result || (i === 0 && G0.state === 'in' ? 'In progress' : ''))}</span> <span class="dim">· ${d.q > 4 ? 'OT' : ORD(d.q || 1)} Qtr · ${esc(d.startText)}${d.endText ? ' → ' + esc(d.endText) : ''}</span></div></div></div>`).join('') || '<div class="mut sm">Drives show up once the game starts.</div>'}</div>
+        <div class="dlist">${dl.map((d, i) => `<div class="drow ${d.id === selId ? 'on' : ''} ${d.isScore ? 'score' : ''}" data-gcd="${esc(d.id)}">${d.logo ? `<img src="${esc(d.logo)}" alt="">` : ''}<div><b>${esc(d.ab)}</b> <span class="mut">${esc(d.desc)}</span><div class="sm"><span class="${d.isScore ? 'gold' : 'mut'}">${esc(d.result || (i === 0 && G0.state === 'in' ? 'In progress' : ''))}</span> <span class="dim">· ${d.q > 4 ? 'OT' : ORD(d.q || 1)} Qtr · ${esc(d.startText)}${d.endText ? ' → ' + esc(d.endText) : ''}</span></div></div><span class="dchev">${d.id === selId ? '▾' : '▸'}</span></div>${d.id === selId ? drivePlays(g.id, viewing) : ''}`).join('') || '<div class="mut sm">Drives show up once the game starts.</div>'}</div>
       </div>
     </div>
   </div>`;
 }
+// Every play of the selected drive; clicking one animates it on the field.
+const gcPlay = {};
+function drivePlays(gid, full) {
+  if (!full || !full.plays) return '<div class="dplays"><div class="mut sm">Loading plays…</div></div>';
+  if (!full.plays.length) return '<div class="dplays"><div class="mut sm">No plays recorded for this drive.</div></div>';
+  const cls = pl => { const k = window.GC ? GC.kind(pl) : ''; return pl.sc ? 'sc' : k === 'pen' ? 'pe' : k === 'sack' || k === 'int' || pl.y < 0 ? 'lo' : k === 'pass' || k === 'inc' ? 'pa' : k === 'kick' || k === 'punt' || k === 'fg' ? 'ki' : ''; };
+  return `<div class="dplays"><div class="dplh"><span class="mut sm">${full.plays.length} play${full.plays.length === 1 ? '' : 's'} · click one to watch it</span><button class="seg" data-gcr="1">▶ Replay drive</button></div>
+    ${full.plays.map((pl, i) => `<div class="prow ${gcPlay[gid] === i ? 'on' : ''}" data-gcp="${i}"><span class="gckey"><i class="${cls(pl)}"></i></span><div><b>${esc(pl.dd || pl.ty || 'Play')}</b><div class="sm mut">${esc(pl.t)}</div></div></div>`).join('')}</div>`;
+}
 const gcFilter = {};
+// GameCast controls work wherever the component is shown (Matchup tab or a player page)
+function gcRedraw() { renderMarket(); if (view === 'players' && selPlayer != null) renderPlayers(); }
 document.addEventListener('click', e => {
-  const d = e.target.closest('[data-gcd]'); if (d) { gcDrive[selGame] = d.dataset.gcd || null; renderMarket(); return; }
-  const f = e.target.closest('[data-gcf]'); if (f) { gcFilter[selGame] = f.dataset.gcf; renderMarket(); return; }
-  const k = e.target.closest('[data-gcskin]'); if (k && window.GC) { GC.setOpt('skin', k.dataset.gcskin); renderMarket(); return; }
-  const pb = e.target.closest('[data-gcpl]'); if (pb && window.GC) { GC.setOpt('players', !GC.opt.players); renderMarket(); }
+  const box = e.target.closest('.gcast'); if (!box) return;
+  const gid = box.dataset.gcg, key = (box.dataset.gck || 'g') + gid;
+  const pp = e.target.closest('[data-gcp]'); if (pp && window.GC) { gcPlay[gid] = Number(pp.dataset.gcp); GC.play(key, gcPlay[gid]); gcRedraw(); return; }
+  const rp = e.target.closest('[data-gcr]'); if (rp && window.GC) { gcPlay[gid] = null; GC.replay(key); gcRedraw(); return; }
+  const d = e.target.closest('[data-gcd]'); if (d) { gcDrive[gid] = d.dataset.gcd && d.dataset.gcd !== gcDrive[gid] ? d.dataset.gcd : null; gcPlay[gid] = null; gcRedraw(); return; }
+  const f = e.target.closest('[data-gcf]'); if (f) { gcFilter[gid] = f.dataset.gcf; gcRedraw(); return; }
+  const k = e.target.closest('[data-gcskin]'); if (k && window.GC) { GC.setOpt('skin', k.dataset.gcskin); gcRedraw(); renderGames(); return; }
+  const pb = e.target.closest('[data-gcpl]'); if (pb && window.GC) { GC.setOpt('players', !GC.opt.players); gcRedraw(); }
 });
 
 

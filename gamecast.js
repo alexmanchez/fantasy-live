@@ -316,7 +316,7 @@
         c.lineCap = dash && dash[0] > 1 ? 'butt' : 'round'; if (dash) c.setLineDash(dash); c.strokeStyle = fill; c.lineWidth = thin ? 4 : 6.5; c.stroke(); c.setLineDash([]); c.lineCap = 'butt';
         if (k === 'int') { const x = dirEnd(D, pl, a, b); c.strokeStyle = '#ff4d4d'; c.lineWidth = 2.6; c.beginPath(); c.moveTo(x - 5, a.y - 5); c.lineTo(x + 5, a.y + 5); c.moveTo(x + 5, a.y - 5); c.lineTo(x - 5, a.y + 5); c.stroke(); }
       }
-      st.hits.push({ x0: a.x - 7, x1: b.x + 7, y: a.y, tip: (pl.dd ? pl.dd + ' — ' : '') + pl.t });
+      st.hits.push({ x0: a.x - 7, x1: b.x + 7, y: a.y, i, tip: (pl.dd ? pl.dd + ' — ' : '') + pl.t });
     }
   }
   const dirEnd = (D, pl, a, b) => ((pl.e == null ? pl.s : pl.e) >= pl.s) ? b.x : a.x;
@@ -425,21 +425,27 @@
 
   /* ---------- state + loop ---------- */
   const key = p => p.s + '|' + p.e + '|' + p.t;
+  function item(m, p, i, fast) { const dir = m.drive.away ? 1 : -1, a = prep(p, m, dir); return { a, i, dir, pre: fast ? .3 : .7, post: a.td ? 2.8 : fast ? .8 : 1.6, speed: fast ? 1.5 : 1, fast }; }
+  // explicit requests from the drive list: animate one play, or the whole drive
+  function show(id, from, to, fast) {
+    const st = states[id], D = st && st.m && st.m.drive; if (!D) return;
+    try { st.queue = D.plays.slice(from, to).map((p, j) => item(st.m, p, from + j, fast)); st.cur = null; st.dirty = true; } catch (e) { st.queue = []; }
+  }
   function set(id, m) {
     const st = states[id] || (states[id] = { queue: [], cur: null, t: 0, hits: [] });
     const D = m.drive, plays = (D && D.plays) || [], dir = D ? (D.away ? 1 : -1) : 0;
     const dk = D ? D.id + '|' + (m.viewing ? 'v' : 'l') : 'none';
-    const mk = (p, i, fast) => ({ a: prep(p, m, dir), i, dir, pre: fast ? .3 : .7, post: 0, speed: fast ? 1.5 : 1, fast });
-    const push = list => list.forEach(x => { if (x.a.k !== 'none' && !reduce) { x.post = x.a.td ? 2.8 : x.fast ? .8 : 1.6; st.queue.push(x); } });
+    const mk = (p, i, fast) => item(m, p, i, fast);
+    const push = list => list.forEach(x => { if (x.a.k !== 'none' && !reduce) st.queue.push(x); });
     try {
       if (st.dk !== dk) {
         const first = st.dk === undefined; st.queue = []; st.cur = null;
-        if (m.viewing) push(plays.map((p, i) => mk(p, i, true)));
-        else if (!first && D && D.live && plays.length && plays.length <= 2) push(plays.map((p, i) => mk(p, i, false)));
+        // only ever the latest play: once when the field first appears or a new drive starts, then one per new play
+        if (!m.viewing && D && D.live && plays.length && !(first && m.mini)) push([mk(plays[plays.length - 1], plays.length - 1, false)]);
         st.dk = dk;
       } else if (plays.length && st.last != null && !m.viewing) {
         let idx = -1; for (let i = plays.length - 1; i >= 0; i--) if (key(plays[i]) === st.last) { idx = i; break; }
-        if (idx >= 0 && idx < plays.length - 1) push(plays.slice(idx + 1).map((p, j) => mk(p, idx + 1 + j, false)).slice(-2));
+        if (idx >= 0 && idx < plays.length - 1) push([mk(plays[plays.length - 1], plays.length - 1, false)]);
       }
     } catch (e) { st.queue = []; st.cur = null; }
     st.last = plays.length ? key(plays[plays.length - 1]) : null;
@@ -472,17 +478,26 @@
     sizeKey = sk;
   }
   requestAnimationFrame(frame);
+  // clicking a play bar on the big field animates that play (cards keep their click-to-open behavior)
+  document.addEventListener('click', e => {
+    const cv = e.target; if (!cv.classList || !cv.classList.contains('gcfx')) return;
+    const st = states[cv.dataset.gc]; if (!st || !st.m || st.m.mini) return;
+    const h = window.GC.hit(e); if (h) show(cv.dataset.gc, h.i, h.i + 1, false);
+  });
 
   window.GC = {
     opt, set,
     setOpt(k, v) { opt[k] = v; try { localStorage.setItem('fl.gc', JSON.stringify(opt)); } catch (e) {} },
-    replay(id) { const st = states[id]; if (st) st.dk = null; },
+    kind,
+    play(id, i) { show(id, i, i + 1, false); },
+    replay(id) { show(id, 0, undefined, true); },
     hits(id) { return (states[id] || {}).hits || []; },
-    tip(e) { // hover text for a play bar under the pointer
+    hit(e) { // the play bar under the pointer, if any
       const cv = e.target, st = states[cv.dataset.gc]; if (!st || !st.hits) return null;
       const r = cv.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * LW, y = (e.clientY - r.top) / r.height * (st.H || 420);
-      for (let i = st.hits.length - 1; i >= 0; i--) { const h = st.hits[i]; if (x >= h.x0 && x <= h.x1 && Math.abs(y - h.y) <= 9) return h.tip; }
+      for (let i = st.hits.length - 1; i >= 0; i--) { const h = st.hits[i]; if (x >= h.x0 && x <= h.x1 && Math.abs(y - h.y) <= 9) return h; }
       return null;
-    }
+    },
+    tip(e) { const h = this.hit(e), st = states[e.target.dataset.gc]; e.target.style.cursor = h && st && !st.m.mini ? 'pointer' : ''; return h ? h.tip + (st && !st.m.mini ? '  (click to watch)' : '') : null; }
   };
 })();
