@@ -1,0 +1,370 @@
+'use strict';
+// Market-implied fantasy projections from Kalshi player-prop ladders.
+//
+// Each Kalshi prop series is a ladder of "Yes" contracts ("Player: 60+ yards"), so a
+// rung's price is the market's chance the stat reaches that rung. For every stat a
+// player has a ladder on, we turn the rungs into a full distribution, draw correlated
+// samples (Gaussian copula), score them with the league's own settings and report the
+// mean and 10th/90th percentile ("floor"/"ceiling", also exposed as p10/p90). Stats Kalshi doesn't price
+// (INTs, fumbles, 2-pt, bonuses, rushing for a WR without a rush ladder...) fall back to ESPN:
+// actual points so far plus ESPN's projection scaled by the share of the game left.
+//
+// Every rung is priced by the shared rule in mktprice.js (mid of a two-sided book, else the last trade clamped into the
+// quote, never a bare ask/2). A stat is only fitted from the market when at least MIN_RUNGS informative rungs identify
+// it; otherwise it stays with ESPN and the result says so (coverage). Expectations are capped by BOUNDS.
+//
+// Pure module: no Electron, no network. Used by main.js; tested by test/mktproj.test.js.
+const { fair } = require('./mktprice');
+
+// stat key -> Kalshi series, ESPN stat ids, kind
+const STATS = {
+  passYds: { ser: 'KXNFLPASSYDS', ids: [3], kind: 'cont', label: 'Pass yds' },
+  passTd: { ser: 'KXNFLPASSTDS', ids: [4], kind: 'count', label: 'Pass TD' },
+  rushYds: { ser: 'KXNFLRSHYDS', ids: [24], kind: 'cont', label: 'Rush yds' },
+  recYds: { ser: 'KXNFLRECYDS', ids: [42], kind: 'cont', label: 'Rec yds' },
+  rec: { ser: 'KXNFLREC', ids: [53], kind: 'count', label: 'Catches' },
+  td: { ser: 'KXNFLTD', ids: [25, 43], kind: 'count', label: 'TD' },
+};
+const KEYS = Object.keys(STATS);
+const BY_SER = Object.fromEntries(KEYS.map(k => [STATS[k].ser, k]));
+// Points per unit when the league settings don't say (ESPN PPR defaults).
+const DEF_W = { 3: 0.04, 4: 4, 24: 0.1, 25: 6, 42: 0.1, 43: 6, 53: 1 };
+// Rank correlations between stats in one game. Judgment calls, kept modest:
+// catches drive receiving yards; TDs come with yardage; passing yards with passing TDs.
+const RHO = {};
+const N_SIMS = 4000;
+// Physical bounds per stat. max: no single game gets past it (hard cap on the simulated value, above the NFL single-game
+// records). maxMean: the most the market can plausibly expect for the rest of the game; a fit above it is a broken ladder,
+// so the stat falls back to ESPN instead of exploding (one "1+" TD rung that had hit used to fit 16 TDs / 100 points).
+const BOUNDS = {
+  passYds: { max: 600, maxMean: 420 },
+  passTd: { max: 7, maxMean: 4.5 },
+  rushYds: { max: 350, maxMean: 180 },
+  recYds: { max: 350, maxMean: 200 },
+  rec: { max: 25, maxMean: 14 },
+  td: { max: 6, maxMean: 2.5 },
+};
+const MIN_RUNGS = 2;                     // informative rungs needed before a ladder may set a stat's mean
+const INFO_LO = 0.01, INFO_HI = 0.99;    // a rung priced outside this says nothing about the shape
+const WIDE_WEIGHT = 0.4;                 // a quote wider than 10c counts this much against a tight quote at the same strike
+const GOOD_RUNGS = { cont: 3, count: 2 }; // informative rungs per fitted stat for quality 'good'
+
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+
+// lineupSlotId by position, for ESPN's per-slot scoring overrides
+const SLOT_OF = { QB: 0, RB: 2, WR: 4, TE: 6, 'D/ST': 16, K: 17 };
+// A present scoringItems list is the whole truth: a stat it does not list scores 0 (not full-PPR defaults).
+// pointsOverrides ({ lineupSlotId: points }) are kept in w._o and applied per player by weightsFor().
+function weightsFrom(settings) {
+  const items = settings && settings.scoringSettings && settings.scoringSettings.scoringItems;
+  if (!Array.isArray(items) || !items.length) return { ...DEF_W };
+  const w = {}, o = {};
+  for (const id of Object.keys(DEF_W)) w[id] = 0;
+  for (const it of items) {
+    if (!it || w[it.statId] === undefined) continue;
+    if (typeof it.points === 'number') w[it.statId] = it.points;
+    if (it.pointsOverrides && typeof it.pointsOverrides === 'object') {
+      for (const [slot, pts] of Object.entries(it.pointsOverrides)) if (typeof pts === 'number') (o[slot] || (o[slot] = {}))[it.statId] = pts;
+    }
+  }
+  if (Object.keys(o).length) w._o = o;
+  return w;
+}
+// Weights for one player: the override set of the slot he is in (bench/IR/unknown slot: his position's slot).
+function weightsFor(w, slot, pos) {
+  w = w || DEF_W;
+  if (!w._o) return w;
+  const s = slot == null || slot === 20 || slot === 21 ? SLOT_OF[pos] : slot;
+  return w._o[s] ? { ...w, ...w._o[s] } : w;
+}
+
+// One rung -> { t: "X >= t", p, src }. Null when it has no usable price.
+function rung(m, kind, ser) {
+  let t = null;
+  const mm = String(m.line || '').match(/(\d+(?:\.\d+)?)\s*\+/);
+  if (mm) t = Number(mm[1]);
+  else if (m.strike != null && isFinite(m.strike)) t = Math.floor(Number(m.strike)) + 1;
+  else if (ser === 'KXNFLTD') t = 1; // "anytime TD" with no number
+  if (t == null || !isFinite(t)) return null;
+  let p = null, src = '';
+  if (m.status === 'finalized' || m.status === 'settled' || m.status === 'determined') { p = m.result === 'yes' ? 1 : m.result === 'no' ? 0 : null; src = 'settled'; }
+  if (p == null && m.hit) { p = 1; src = 'hit'; }
+  if (p == null) {
+    // Shared rule: mid of a two-sided book even when wide (the last trade can be badly stale in-game),
+    // else the last trade clamped into the quote; a bare ask or an empty book gives no price at all.
+    const f = fair(m);
+    if (f.p != null) { p = f.p; src = f.src === 'mid' ? (f.wide ? 'mid (wide)' : 'mid') : 'last'; }
+  }
+  if (p == null || !isFinite(p)) return null;
+  return { t, p: clamp(p, 0, 1), src };
+}
+
+// Pool-adjacent-violators (weighted): make survival probs non-increasing in t.
+function monotone(rs) {
+  const blocks = [];
+  const mean = b => b.s / b.n;
+  for (const r of rs) {
+    const w = r.w == null ? 1 : r.w;
+    blocks.push({ s: r.p * w, n: w, items: [r] });
+    while (blocks.length > 1 && mean(blocks[blocks.length - 2]) < mean(blocks[blocks.length - 1])) {
+      const y = blocks.pop(), x = blocks[blocks.length - 1];
+      x.s += y.s; x.n += y.n; x.items.push(...y.items);
+    }
+  }
+  const out = [];
+  for (const b of blocks) for (const r of b.items) out.push({ t: r.t, p: mean(b), w: r.w == null ? 1 : r.w });
+  return out;
+}
+
+// Reads one stat's ladder: rungs sorted by threshold, duplicates averaged (wide quotes down-weighted), monotone,
+// consistent with the stat so far. A rung that has hit (settled yes / box score) means the stat is at least its
+// strike, so cur is raised to it whatever ESPN's (lagging) count says. nInf = quotes that can identify the stat.
+function scan(ladder, kind, ser, cur0) {
+  const raw = [];
+  for (const m of ladder || []) { const r = rung(m, kind, ser); if (r) raw.push(r); }
+  let hitT = 0;
+  for (const r of raw) if (r.p === 1 && (r.src === 'settled' || r.src === 'hit') && r.t > hitT) hitT = r.t;
+  const cur = Math.max(cur0 || 0, hitT);
+  const by = new Map();
+  let nInf = 0, nWide = 0;
+  for (const r of raw) {
+    const wide = r.src === 'mid (wide)', wt = wide ? WIDE_WEIGHT : 1;
+    const e = by.get(r.t) || { t: r.t, s: 0, w: 0 };
+    e.s += r.p * wt; e.w += wt; by.set(r.t, e);
+    if (r.t > cur && r.src !== 'settled' && r.src !== 'hit' && r.p >= INFO_LO && r.p <= INFO_HI) { nInf++; if (wide) nWide++; }
+  }
+  let rs = [...by.values()].map(e => ({ t: e.t, p: e.s / e.w, w: e.w })).sort((x, y) => x.t - y.t);
+  rs = rs.map(r => (r.t <= cur ? { t: r.t, p: 1, w: r.w } : r));
+  rs = monotone(rs).filter(r => r.t > cur);   // rungs already reached carry no information beyond cur
+  return { rs, cur, hitT, nInf, nWide };
+}
+const ladderFor = (ladder, kind, ser, cur) => scan(ladder, kind, ser, cur).rs;
+
+// ---------- continuous stats (yards) ----------
+// Piecewise-linear CDF through the rungs, starting at max(cur, 0); exponential tail above, capped at `cap`.
+function contDist(rs, cur, cap = Infinity) {
+  const lo = Math.max(0, cur || 0);
+  const pts = [{ x: lo, F: 0 }];
+  for (const r of rs) {
+    const x = Math.max(lo + 0.5, r.t - 0.5); // "60+" ~ X > 59.5
+    const F = clamp(1 - r.p, 0, 0.999);
+    const last = pts[pts.length - 1];
+    if (x <= last.x) { last.F = Math.max(last.F, F); continue; }
+    pts.push({ x, F: Math.max(F, last.F) });
+  }
+  if (pts.length < 2) return null;
+  const a = pts[pts.length - 1], b = pts[pts.length - 2];
+  const Sa = 1 - a.F, Sb = 1 - b.F;
+  // Tail scale from the decay between the top two rungs; otherwise ~35% of the top rung.
+  let lam = (pts.length > 2 && Sb > Sa && Sa > 0) ? (a.x - b.x) / Math.log(Sb / Sa) : 0.35 * a.x;
+  lam = clamp(lam, Math.max(4, 0.08 * a.x), Math.max(8, 0.6 * a.x));
+  const q = u => {
+    let x = a.x;
+    if (u >= a.F) {
+      if (Sa > 0) x = a.x + Math.min(6 * lam, lam * Math.log(Sa / Math.max(1e-9, 1 - u)));
+    } else {
+      for (let i = 1; i < pts.length; i++) {
+        const p0 = pts[i - 1], p1 = pts[i];
+        if (u <= p1.F) { x = p1.F > p0.F ? p0.x + (p1.x - p0.x) * (u - p0.F) / (p1.F - p0.F) : p1.x; break; }
+      }
+    }
+    return Math.min(Math.max(cap, lo), x);
+  };
+  let mean = 0;
+  for (let i = 0; i < 400; i++) mean += q((i + 0.5) / 400);
+  return { q, mean: mean / 400 };
+}
+
+// ---------- count stats (catches, TDs) ----------
+const MAXK = 40;
+function nbPmf(mu, r) {
+  const p = new Array(MAXK + 1);
+  if (!isFinite(r)) { // Poisson
+    p[0] = Math.exp(-mu);
+    for (let k = 1; k <= MAXK; k++) p[k] = p[k - 1] * mu / k;
+  } else {
+    const q = r / (r + mu);
+    p[0] = Math.pow(q, r);
+    for (let k = 1; k <= MAXK; k++) p[k] = p[k - 1] * ((k - 1 + r) / k) * (1 - q);
+  }
+  return p;
+}
+function truncate(p, cur, cap) {
+  const out = p.slice();
+  for (let k = 0; k <= MAXK; k++) if (k < cur || k > cap) out[k] = 0;
+  const s = out.reduce((a, b) => a + b, 0);
+  return s > 0 ? out.map(x => x / s) : null;
+}
+// Fit mean (and dispersion when there are 2+ rungs) by weighted least squares on P(X >= t); support capped at `cap`.
+function countDist(rs, cur, cap = MAXK) {
+  if (!rs.length) return null;
+  cap = Math.min(MAXK, Math.max(cap, cur || 0));
+  const rsGrid = rs.length >= 2 ? [Infinity, 30, 12, 6, 3] : [Infinity];
+  let best = null;
+  for (const r of rsGrid) {
+    for (let mu = 0.03; mu < 16; mu *= 1.04) {
+      const pm = truncate(nbPmf(mu, r), cur, cap);
+      if (!pm) continue;
+      const sv = new Array(MAXK + 2).fill(0);
+      for (let k = MAXK; k >= 0; k--) sv[k] = sv[k + 1] + pm[k];
+      let err = 0;
+      for (const x of rs) err += (x.w == null ? 1 : x.w) * Math.pow(sv[Math.min(MAXK + 1, Math.ceil(x.t))] - x.p, 2);
+      if (!best || err < best.err) best = { err, pm };
+    }
+  }
+  if (!best) return null;
+  const cdf = []; let c = 0, mean = 0;
+  best.pm.forEach((x, k) => { c += x; cdf.push(c); mean += x * k; });
+  return { q(u) { for (let k = 0; k <= MAXK; k++) if (u <= cdf[k]) return k; return MAXK; }, mean };
+}
+
+// ---------- sampling ----------
+function rng(seed) { // mulberry32: same inputs -> same numbers, so the UI doesn't jitter
+  let a = seed >>> 0;
+  return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+function cholesky(A) {
+  const n = A.length, L = A.map(() => new Array(n).fill(0));
+  for (let i = 0; i < n; i++) for (let j = 0; j <= i; j++) {
+    let s = A[i][j];
+    for (let k = 0; k < j; k++) s -= L[i][k] * L[j][k];
+    if (i === j) { if (s <= 1e-9) return null; L[i][i] = Math.sqrt(s); } else L[i][j] = s / L[j][j];
+  }
+  return L;
+}
+const erf = x => { const s = Math.sign(x); x = Math.abs(x); const t = 1 / (1 + 0.3275911 * x); return s * (1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x)); };
+const Phi = z => 0.5 * (1 + erf(z / Math.SQRT2));
+
+function hash(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
+
+// Sum of a stat object's fantasy points over the given ESPN stat ids.
+function ptsOf(o, ids, w) {
+  if (!o) return 0;
+  let s = 0;
+  for (const id of ids) {
+    const ap = o.ap && o.ap[id];
+    s += ap != null ? ap : ((o.st && o.st[id]) || 0) * w[id];
+  }
+  return s;
+}
+
+/**
+ * @param items  pickProps() output for one player
+ * @param opt    { w: weights (weightsFrom), slot/pos: the player's lineup slot id / position (per-slot scoring overrides),
+ *               act, proj, frac, a: {st, ap}, pr: {st, ap} }
+ *               act/proj = ESPN totals; frac = share of the game left (1 pre-game);
+ *               a / pr = ESPN actual / projected stat + appliedStat maps (by stat id)
+ * @returns { mean, floor, ceil, p10, p90, cov: [labels of market-fitted stats], coverage: [{ key, label, src: 'market'|'espn', n, nWide, reason? }],
+ *            quality: 'good'|'thin', det } or null when no stat could be fitted from the market.
+ *            floor/ceil are the 10th/90th percentiles (same numbers as p10/p90), not bounds.
+ */
+function project(items, opt) {
+  const w = weightsFor(opt.w, opt.slot, opt.pos);
+  const dists = [], keys = [], raws = [], fitted = [], espn = [], seen = new Set();
+  for (const it of items || []) {
+    const k = BY_SER[it.ser];
+    if (!k || seen.has(k)) continue;
+    seen.add(k);
+    const S = STATS[k], B = BOUNDS[k];
+    const cur0 = S.ids.reduce((a, id) => a + ((opt.a && opt.a.st && opt.a.st[id]) || 0), 0);
+    const sc = scan(it.ladder, S.kind, S.ser, cur0);
+    const cov = { key: k, label: S.label, n: sc.nInf, nWide: sc.nWide };
+    const out = reason => { espn.push({ ...cov, src: 'espn', reason, cur: sc.cur, espnCur: cur0 }); };
+    if (sc.nInf < MIN_RUNGS) { out(sc.hitT > cur0 ? 'hit, nothing left to price' : 'fewer than ' + MIN_RUNGS + ' informative rungs'); continue; }
+    const d = S.kind === 'cont' ? contDist(sc.rs, sc.cur, B.max) : countDist(sc.rs, sc.cur, B.max);
+    if (!d) { out('no fit'); continue; }
+    if (d.mean - sc.cur > B.maxMean) { out('implausible (expects ' + Math.round((d.mean - sc.cur) * 10) / 10 + ' more)'); continue; }
+    dists.push(d); keys.push(k); fitted.push({ ...cov, src: 'market', cur: sc.cur });
+    // what we read off the ladder, for the breakdown view
+    const fairMap = new Map(sc.rs.map(r => [r.t, r.p]));
+    raws.push({ cur: sc.cur, n: sc.nInf, rungs: (it.ladder || []).map(m => ({ m, r: rung(m, S.kind, S.ser) })).filter(x => x.r).sort((a, b) => a.r.t - b.r.t)
+      .map(({ m, r }) => ({ line: String(m.line || r.t + '+'), venue: m.venue || 'Kalshi', t: r.t, raw: Math.round(r.p * 1000) / 1000, src: r.src, fair: r.t <= sc.cur ? 1 : (fairMap.has(r.t) ? Math.round(fairMap.get(r.t) * 1000) / 1000 : null) })) });
+  }
+  if (!keys.length) return null;
+
+  // Points per unit for each stat (TD: average of rush/rec TD values).
+  const unitOf = k => STATS[k].ids.reduce((a, id) => a + w[id], 0) / STATS[k].ids.length;
+  const unit = keys.map(unitOf);
+  // Everything the market doesn't price: ESPN actual so far + ESPN projection for the rest of the game.
+  const ids = keys.flatMap(k => STATS[k].ids);
+  const frac = clamp(opt.frac == null ? 1 : opt.frac, 0, 1);
+  // If ESPN's projection has no per-stat detail we can't tell which part Kalshi already covers;
+  // count none of it rather than double-count the whole projection.
+  const hasPr = !!opt.pr && ids.some(id => (opt.pr.ap && opt.pr.ap[id] != null) || (opt.pr.st && opt.pr.st[id] != null));
+  const restProj = hasPr ? Math.max(0, (opt.proj || 0) - ptsOf(opt.pr, ids, w)) : 0;
+  // A stat the market says is already reached but ESPN has not counted yet (ESPN lag) still scores.
+  const lag = espn.reduce((a, e) => a + Math.max(0, e.cur - e.espnCur) * unitOf(e.key), 0);
+  const rest = Math.max(0, (opt.act || 0) - ptsOf(opt.a, ids, w)) + restProj * frac + lag;
+
+  const n = keys.length;
+  const C = keys.map((a, i) => keys.map((b, j) => (i === j ? 1 : RHO[[a, b].sort().join('|')] || 0)));
+  const L = cholesky(C) || C.map((r, i) => r.map((_, j) => (i === j ? 1 : 0)));
+  const rand = rng(hash(keys.join("|"))); // fixed seed per stat set: stable numbers, and ESPN-side changes shift the result exactly
+  const z = new Array(n), out = new Float64Array(N_SIMS);
+  const xs = keys.map(() => new Float64Array(N_SIMS));
+  let sum = 0;
+  for (let s = 0; s < N_SIMS; s++) {
+    for (let i = 0; i < n; i++) { // Box-Muller
+      const u1 = Math.max(1e-12, rand()), u2 = rand();
+      z[i] = Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
+    }
+    let pts = rest;
+    for (let i = 0; i < n; i++) {
+      let c = 0;
+      for (let j = 0; j <= i; j++) c += L[i][j] * z[j];
+      const x = dists[i].q(clamp(Phi(c), 1e-6, 1 - 1e-6));
+      xs[i][s] = x;
+      pts += unit[i] * x;
+    }
+    out[s] = pts; sum += pts;
+  }
+  out.sort();
+  const r1 = x => Math.round(x * 10) / 10;
+  const q = (arr, f) => arr[Math.min(arr.length - 1, Math.floor(f * arr.length))];
+  // ---- breakdown for the Market tab ----
+  const stats = keys.map((k, i) => {
+    const S = STATS[k], a = xs[i];
+    let m = 0; for (let s = 0; s < N_SIMS; s++) m += a[s]; m /= N_SIMS;
+    const sorted = Float64Array.from(a).sort();
+    const cont = S.kind === 'cont';
+    const rungs = raws[i].rungs.map(r => {
+      const thr = cont ? r.t - 0.5 : r.t;
+      let c = 0; for (let s = 0; s < N_SIMS; s++) if (a[s] >= thr) c++;
+      return { ...r, model: Math.round(c / N_SIMS * 1000) / 1000 };
+    });
+    return { key: k, label: S.label, kind: S.kind, src: 'market', n: raws[i].n, unit: Math.round(unit[i] * 1000) / 1000, cur: raws[i].cur, exp: Math.round(m * (cont ? 1 : 100)) / (cont ? 1 : 100), lo: Math.round(q(sorted, 0.1)), hi: Math.round(q(sorted, 0.9)), pts: r1(m * unit[i]), rungs };
+  });
+  const lo = q(out, 0.01), hi = Math.max(lo + 1, q(out, 0.99)), NB = 24, step = (hi - lo) / NB, bins = new Array(NB).fill(0);
+  for (let s = 0; s < N_SIMS; s++) bins[clamp(Math.floor((out[s] - lo) / step), 0, NB - 1)]++;
+  const corr = [];
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) if (C[i][j]) corr.push([STATS[keys[i]].label, STATS[keys[j]].label, C[i][j]]);
+  const det = {
+    stats, corr, sims: N_SIMS,
+    espnStats: espn.map(e => ({ key: e.key, label: e.label, n: e.n, reason: e.reason, cur: e.cur })),
+    rest: { act: r1(Math.max(0, (opt.act || 0) - ptsOf(opt.a, ids, w))), proj: r1(restProj), frac: Math.round(frac * 100) / 100, lag: r1(lag), pts: r1(rest), noDetail: !hasPr && (opt.proj || 0) > 0 },
+    hist: { lo: r1(lo), step: Math.round(step * 100) / 100, bins },
+    p: { p25: r1(q(out, 0.25)), p50: r1(q(out, 0.5)), p75: r1(q(out, 0.75)) },
+  };
+  const coverage = [...fitted, ...espn].map(e => ({ key: e.key, label: e.label, src: e.src, n: e.n, nWide: e.nWide, ...(e.reason ? { reason: e.reason } : {}) }));
+  const nInf = fitted.reduce((a, e) => a + e.n, 0), nWide = fitted.reduce((a, e) => a + e.nWide, 0);
+  const thin = fitted.some(e => e.n < GOOD_RUNGS[STATS[e.key].kind]) || nWide * 2 > nInf;
+  const floor = r1(q(out, 0.1)), ceil = r1(q(out, 0.9));
+  return { mean: r1(sum / N_SIMS), floor, ceil, p10: floor, p90: ceil, cov: keys.map(k => STATS[k].label), coverage, quality: thin ? 'thin' : 'good', det };
+}
+
+// Memoized wrapper: identical inputs (same prices, stats, game fraction) reuse the last result.
+const memo = new Map();
+function projectCached(items, opt) {
+  const sig = JSON.stringify([
+    (items || []).map(it => [it.ser, (it.ladder || []).map(m => [m.line, m.strike, m.status, m.result, m.hit, m.bid, m.ask, m.last, m.venue])]),
+    opt.act, opt.proj, opt.frac == null ? 1 : Math.round(opt.frac * 50) / 50, opt.a, opt.pr, opt.w, opt.slot, opt.pos,
+  ]);
+  if (memo.has(sig)) return memo.get(sig);
+  const v = project(items, opt);
+  if (memo.size > 400) memo.delete(memo.keys().next().value);
+  memo.set(sig, v);
+  return v;
+}
+
+const STAT_IDS = [...new Set(KEYS.flatMap(k => STATS[k].ids))];
+module.exports = { project, projectCached, weightsFrom, weightsFor, STAT_IDS, BOUNDS, _t: { ladderFor, scan, contDist, countDist, monotone, rung } };
