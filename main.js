@@ -50,6 +50,19 @@ const ud = (...p) => path.join(app.getPath('userData'), ...p);
 const LOG = (...a) => { try { fs.appendFileSync(ud('main.log'), new Date().toISOString() + ' ' + a.join(' ') + '\n'); } catch {} };
 function loadCfg() { try { cfg = { ...DEF, ...JSON.parse(fs.readFileSync(ud('config.json'), 'utf8')) }; } catch { cfg = { ...DEF }; } if (Number(cfg.refresh) >= 10) cfg.refresh = 1; }
 function saveCfg() { try { fs.writeFileSync(ud('config.json'), JSON.stringify(cfg, null, 2)); } catch {} }
+// The point feed is rebuilt from score changes, so persist it (and the last-seen points) per week:
+// a restart keeps the Big Plays ticker and point updates instead of starting empty, and points
+// scored while the app was closed still show up as one update on the next tick.
+let feedWeek = null, feedSaved = 0;
+function feedRestore(week) {
+  feed.length = 0; for (const k in lastAct) delete lastAct[k];
+  try {
+    const j = JSON.parse(fs.readFileSync(ud('feed.json'), 'utf8'));
+    if (j && j.week === week && j.league === cfg.leagueId && j.season === cfg.season) { feed.push(...(j.feed || []).slice(0, 200)); Object.assign(lastAct, j.lastAct || {}); }
+  } catch {}
+  feedWeek = week;
+}
+function feedSave() { try { fs.writeFileSync(ud('feed.json'), JSON.stringify({ week: feedWeek, league: cfg.leagueId, season: cfg.season, feed, lastAct })); } catch {} }
 
 const erf = x => { const s = Math.sign(x); x = Math.abs(x); const t = 1 / (1 + 0.3275911 * x); const y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x); return s * y; };
 const phi = z => 0.5 * (1 + erf(z / Math.SQRT2));
@@ -654,6 +667,7 @@ async function buildSnapshot() {
     // point-change feed across the whole league
     const realM = F.ms.find(m => m.h && m.a && (m.h.id === F.myId || m.a.id === F.myId));
     const opId = realM ? (realM.h.id === F.myId ? realM.a.id : realM.h.id) : null;
+    if (feedWeek !== F.mp) feedRestore(F.mp);
     const mOf = {}; for (const m of F.ms) if (m.h && m.a) { mOf[m.h.id] = [m.h, m.a]; mOf[m.a.id] = [m.a, m.h]; }
     for (const m of F.ms) for (const sd of [m.h, m.a]) if (sd) for (const p of sd.S) {
       const prev = lastAct[p.id];
@@ -666,6 +680,7 @@ async function buildSnapshot() {
     }
     if (feed.length > 200) feed.length = 200;
     snap.feed = feed;
+    if (Date.now() - feedSaved > 10000) { feedSaved = Date.now(); feedSave(); }
     const rec = {};
     for (const id in T) rec[id] = { id: Number(id), name: T[id].name, w: T[id].w, l: T[id].l, pf: T[id].pf, xw: T[id].w };
     for (const m of F.ms) { if (!m.h || !m.a) continue; const hw = m.h.live > m.a.live ? 1 : m.h.live < m.a.live ? 0 : 0.5; rec[m.h.id].xw += hw; rec[m.a.id].xw += 1 - hw; rec[m.h.id].pf += m.h.live; rec[m.a.id].pf += m.a.live; }
