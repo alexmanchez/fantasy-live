@@ -871,16 +871,16 @@ document.addEventListener('click', e => {
 // The crawl is a conveyor: items scroll left forever; when one leaves the left edge it is removed
 // and the next play in rotation is appended on the right. Live updates only change what comes next
 // (new plays jump the queue) and patch text of items already on screen, so the scroll never jumps.
-const TK = { off: 0, last: 0, hover: false, list: [], byK: new Map(), cur: 0, cycW: 0, lapMax: 0, pending: [], seen: new Set(), newIds: new Set(), running: false };
+const TK = { off: 0, last: 0, hover: false, list: [], byK: new Map(), cur: 0, cycW: 0, lapMax: 0, pending: [], seen: new Set(), newIds: new Set(), running: false, primed: false };
 const TK_PER_TEAM = 5;                                      // up to 5 per team = 10 in rotation
 const TK_SPEED = 0.06;                                      // px per ms (~60 px/s)
 function tickerAgo(t) { const a = Math.round((Date.now() - t) / 60000); return a < 1 ? 'now' : a < 60 ? a + 'm ago' : Math.floor(a / 60) + 'h ago'; }
 function tickerCls(x) { return `tci ${x.mine ? 'mine' : x.opp ? 'opp' : ''} ${TK.newIds.has(x.k) ? 'new' : ''}`; }
 function tickerInner(x) {
   return `${x.head ? `<img src="${esc(x.head)}" alt="">` : ''}
-    <div class="tcb"><div class="tcl1"><b class="tn">${esc(x.n)}</b> <span class="tteam">${esc(x.team)}</span>${x.tot != null ? ` <span class="tt">${f1(x.tot)}–${f1(x.oppTot)}</span>` : ''} <span class="tag">${x.mine ? 'YOUR PLAYER' : x.opp ? 'OPPONENT' : ''}</span><span class="tago">${tickerAgo(x.t)}</span></div>
+    <div class="tcb"><div class="tcl1"><b class="tn">${esc(x.n)}</b> <span class="tteam">${esc(x.team)}</span>${x.tot != null ? ` <span class="tt">${f1(x.tot)}–${f1(x.oppTot)}</span>` : ''} <span class="tag">${x.stat ? x.stat : x.mine ? 'YOUR PLAYER' : x.opp ? 'OPPONENT' : ''}</span>${x.stat ? '' : `<span class="tago">${tickerAgo(x.t)}</span>`}</div>
     <div class="tcl2">${esc((x.play || '').slice(0, 120))}</div></div>
-    <div class="tpts ${x.d >= 0 ? 'g' : 'p'}">${x.d >= 0 ? '+' : ''}${f1(x.d)}<span>PTS</span></div>`;
+    ${x.stat ? `<div class="tpts">${f1(x.act)}<span>PTS</span></div>` : `<div class="tpts ${x.d >= 0 ? 'g' : 'p'}">${x.d >= 0 ? '+' : ''}${f1(x.d)}<span>PTS</span></div>`}`;
 }
 // Merge repeat entries for the same play (ESPN often posts one play in several small updates,
 // and stat corrections re-send the same play text), then keep the most recent per team.
@@ -900,12 +900,29 @@ function tickerPlays(feed) {
   };
   return [...pick('mine'), ...pick('opp')].sort((a, b) => b.t - a.t);
 }
+// No plays yet (e.g. right after kickoff): roll who's scoring in my matchup so the bar is never blank.
+function tickerStatus() {
+  if (!S.me || !S.op) return [];
+  const side = (sd, o, mine) => (sd.S || []).filter(p => p.act || /^(in|live)$/i.test((p.g && p.g.state) || ''))
+    .sort((a, b) => b.act - a.act).slice(0, TK_PER_TEAM)
+    .map(p => { const live = /^(in|live)$/i.test((p.g && p.g.state) || '');
+      return { k: 's|' + p.id, id: p.id, n: p.n, head: p.head, team: sd.name, tot: sd.act, oppTot: o.act, mine, opp: !mine, act: p.act, d: 0, t: Date.now(),
+        stat: live ? 'ON FIELD' : 'SO FAR', play: (p.box && p.box.line) || `${p.pos || ''} · ${(p.g && p.g.ab) || ''}` }; });
+  const a = side(S.me, S.op, true), b = side(S.op, S.me, false), out = [];
+  for (let i = 0; i < Math.max(a.length, b.length); i++) { if (a[i]) out.push(a[i]); if (b[i]) out.push(b[i]); }
+  return out;
+}
 function updateTicker() {
   const tk = $('ticker2'); if (!tk || !S) return;
-  const F = tickerPlays(S.feed || []);
-  if (!F.length) { tk.innerHTML = ''; TK.list = []; TK.byK.clear(); TK.pending = []; TK.off = 0; return; }
-  const first = !TK.seen.size;
-  for (const x of F) if (!TK.seen.has(x.k)) {
+  let F = tickerPlays(S.feed || []);
+  const first = !TK.primed; TK.primed = true;
+  if (!F.length) F = tickerStatus();
+  if (!F.length) {                                          // nothing to roll at all: keep the bar, say why
+    TK.list = []; TK.byK.clear(); TK.pending = []; TK.off = 0;
+    setH(tk, `<div class="tkh"><span>FANTASY</span>BIG PLAYS</div><div class="tview"><div class="tempty">Scoring plays from your matchup will roll here once games start.</div></div>`);
+    return;
+  }
+  for (const x of F) if (!x.stat && !TK.seen.has(x.k)) {
     TK.seen.add(x.k);
     if (!first) { TK.newIds.add(x.k); TK.pending.push(x.k); setTimeout(() => TK.newIds.delete(x.k), 60000); }
   }
@@ -914,7 +931,7 @@ function updateTicker() {
     tk.innerHTML = `<div class="tkh"><span>FANTASY</span>BIG PLAYS</div><div class="tview"><div class="ttrack"></div></div>`;
     const v = tk.querySelector('.tview');
     v.addEventListener('mouseenter', () => TK.hover = true); v.addEventListener('mouseleave', () => TK.hover = false);
-    TK.off = 0; TK.cur = 0; TK.cycW = 0; TK.lapMax = 0;
+    TK.off = 0; TK.cur = 0; TK.cycW = 0; TK.lapMax = 0; TK.pending = [];
   }
   if (TK.pending.length) tickerMakeRoom();
   // refresh items already on screen (points, score, "5m ago") in place

@@ -5,9 +5,6 @@
   --pink:#ff4d79; --pbg:rgba(255,77,121,.12);
   --blue:#4c8dff; --bbg:rgba(76,141,255,.14);
   --gold:#f5c542; --red:#ff5a5a;
-  /* Big Plays ticker team colors: swap these to re-theme the crawl */
-  --tk-mine:var(--green2); --tk-mine-bg:rgba(24,224,149,.10);
-  --tk-opp:var(--pink); --tk-opp-bg:rgba(255,77,121,.10);
   --num:"Barlow Condensed","Bahnschrift","Segoe UI",sans-serif;
 }
 *{box-sizing:border-box}
@@ -405,12 +402,15 @@ body{padding-bottom:44px}
 }
 
 /* rolling ticker */
+/* Big Plays team colors: swap these to re-theme the crawl (picks up the palette's --me/--opp when present) */
+#ticker2{--tk-mine:var(--me2,var(--green2)); --tk-mine-bg:var(--me-bg,rgba(24,224,149,.10)); --tk-opp:var(--opp,var(--pink)); --tk-opp-bg:var(--opp-bg,rgba(255,77,121,.10))}
 .tbar{padding:0;gap:0;height:58px;align-items:stretch}
 .tbar .tkh{flex:none;display:flex;flex-direction:column;justify-content:center;padding:0 18px;background:linear-gradient(180deg,#141821,#0c0f14);border-right:2px solid var(--gold);font:800 15px/1 'Barlow Condensed',sans-serif;letter-spacing:.06em;color:#fff;z-index:2}
 .tbar .tkh span{font-size:9.5px;letter-spacing:.18em;color:var(--gold);margin-bottom:3px}
 .tview{flex:1;overflow:hidden;position:relative;-webkit-mask-image:linear-gradient(90deg,transparent 0,#000 30px,#000 calc(100% - 30px),transparent)}
 .ttrack{display:flex;height:100%;will-change:transform}
 .tsp{flex:none;height:100%}
+.tempty{display:flex;align-items:center;height:100%;padding:0 22px;color:var(--mut);font-size:12.5px}
 .tci{flex:none;display:flex;align-items:center;gap:10px;padding:0 18px;border-right:1px solid var(--line2);cursor:pointer;max-width:560px}
 .tci:hover{background:#151920}
 .tci.mine:hover,.tci.opp:hover{filter:brightness(1.2)}
