@@ -2,6 +2,7 @@
 // Kalshi and Polymarket directly. No AI / no tokens at runtime.
 const { app, BrowserWindow, ipcMain, session, Notification, shell, Menu } = require('electron');
 const path = require('path');
+const MP = require('./mktproj');
 const fs = require('fs');
 
 const PART = 'persist:espn';
@@ -9,7 +10,7 @@ const DEF = { leagueId: 1330096, season: 2026, teamId: 0, refresh: 1, espn_s2: '
 let cfg = { ...DEF };
 let win = null, loginWin = null, timer = null, busy = false, prevSnap = null;
 let proMap = null, proSp = null, stCache = null, lastH = null;
-const lastAct = {}; const feed = []; let focusTid = null;
+const lastAct = {}; const feed = []; let focusTid = null; let scoreW = null; const sxById = {};
 const pmCache = {};
 let kalCache = null, kalBusy = 0;
 
@@ -530,6 +531,8 @@ async function loadFantasy(ck, nflByAb) {
     const op = proMap[pg.homeProTeamId === proId ? pg.awayProTeamId : pg.homeProTeamId];
     return { ab, gid: null, state, frac: state === 'PRE' ? 1 : state === 'FINAL' ? 0 : Math.max(0.05, 1 - hrs / 3.15), kick: new Date(pg.date).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }), vs: (pg.homeProTeamId === proId ? 'vs ' : '@') + (op ? op.ab : '?') };
   };
+  const pick = o => { if (!o) return null; const st = {}, ap = {}; for (const id of MP.STAT_IDS) { if (o.stats && o.stats[id] != null) st[id] = o.stats[id]; if (o.appliedStats && o.appliedStats[id] != null) ap[id] = o.appliedStats[id]; } return { st, ap }; };
+  scoreW = MP.weightsFrom(st.settings);
   const pl = e => {
     const pe = e.playerPoolEntry || {}, p = pe.player || {}, s = p.stats || [];
     const a = s.find(x => x.scoringPeriodId === sp && x.statSourceId === 0);
@@ -543,6 +546,7 @@ async function loadFantasy(ck, nflByAb) {
     else if (g.state === 'PRE') live = out ? 0 : proj;
     else live = act + proj * g.frac;
     const brk = breakdown(POS[p.defaultPositionId], a);
+    sxById[p.id] = { a: pick(a), pr: pick(pr) };
     return { id: p.id, brk, n: short(p.fullName || '?'), full: p.fullName || '?', pid: p.defaultPositionId, pos: POS[p.defaultPositionId] || '', slot: e.lineupSlotId, slotName: SLOT[e.lineupSlotId] || '', act, proj, live, rem: Math.max(0, live - act), g, out, inj: p.injuryStatus || '', head: p.id > 0 ? `https://a.espncdn.com/i/headshots/nfl/players/full/${p.id}.png` : `https://a.espncdn.com/i/teamlogos/nfl/500/${(proMap[p.proTeamId] && proMap[p.proTeamId].ab || PRO[p.proTeamId] || '').toLowerCase()}.png` };
   };
   const side = s => {
@@ -695,6 +699,13 @@ async function buildSnapshot() {
     for (const s of suffixes) { const v = propsCached(s); if (v) mk[s] = v; }
     snap.propsById = {};
     for (const p of roster) { const g = byAb[p.g.ab]; if (g && g.kalshi && mk[g.kalshi.suffix]) { const it = pickProps(mk[g.kalshi.suffix], p); if (it.length) snap.propsById[p.id] = it; } }
+    // market-implied projections (Kalshi ladders -> distribution -> league scoring); see mktproj.js
+    for (const p of roster) {
+      const it = snap.propsById[p.id];
+      if (!it || p.pos === 'K' || p.pos === 'D/ST' || p.out || !['PRE', 'LIVE'].includes(p.g.state)) continue;
+      try { p.mkt = MP.projectCached(it, { w: scoreW, act: p.act, proj: p.proj, frac: p.g.frac, a: sxById[p.id] && sxById[p.id].a, pr: sxById[p.id] && sxById[p.id].pr }); } catch (e) { LOG('mkt err', e && e.stack); }
+    }
+    for (const s of [snap.me, snap.op]) { s.mktN = s.S.filter(p => p.mkt).length; s.mkt = s.S.reduce((a, p) => a + (p.mkt ? p.mkt.mean : p.live), 0); }
     const build = side => side.S.map(p => {
       const g = byAb[p.g.ab];
       if (!g || !g.kalshi || !mk[g.kalshi.suffix]) return null;

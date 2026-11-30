@@ -3,6 +3,6 @@
   "version": "1.0.0",
   "description": "Live fantasy football game-day viewer",
   "main": "main.js",
-  "scripts": { "start": "electron ." },
+  "scripts": { "start": "electron .", "test": "node --test test/*.test.js" },
   "devDependencies": { "electron": "^33.2.0" }
 }
