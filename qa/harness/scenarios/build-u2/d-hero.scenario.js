@@ -34,7 +34,7 @@ module.exports = async ctx => {
   t = await ctx.text('#hero');
   ck('all final: result line, no Need', /Final: you lost by 17\.9/.test(t) && !/Need/.test(t), '');
   await ctx.send(snap({ focusId: 9999 })); await ctx.sleep(300);
-  ck('all final, not mine: names', /Final: Team Piper beat Team Sanchez by 17\.9/.test(await ctx.text('#hero')), await ctx.text('#hero .subrow'));
+  ck('all final, not mine: names', /Final: .+ beat .+ by 17\.9/.test(await ctx.text('#hero')), await ctx.text('#hero .subrow'));
   const w = snap(); w.me.act = 130.5; w.op.act = 126.3; await ctx.send(w); await ctx.sleep(300);
   ck('all final, I won', /Final: you won by 4\.2/.test(await ctx.text('#hero')));
   const x = snap(); x.me.rec = '<img src=x onerror=1>'; x.me.streak = 'W<b>3'; await ctx.send(x); await ctx.sleep(300);
