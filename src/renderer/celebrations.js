@@ -14,15 +14,18 @@ export function setCelebMode(m) { if (!MODES.includes(m)) return; try { localSto
 
 const SEEN_MAX = 1000, MAX_AGE_MS = 60000, QUEUE_MAX = 4;
 const seenFeed = new Set(); let feedPrimed = false; const celebQ = []; let cur = null;
-// A celebration needs a matched play (td / play are set by the main process only when the text is about that player) and never a stat correction.
+// A celebration needs a matched play (td / play are set by the main process only when the text is about that player), never a stat correction,
+// an unmatched change or a kicker's extra point. The passer of a touchdown pass (scorer === false) gets the small "TD PASS" toast, and only
+// when the scorer is not also celebrated for the same play.
 function kindOf(x) {
-  if (x.corr) return null;
-  if (x.td === true) return x.pos === 'D/ST' ? 'DEFENSE TD!' : 'TOUCHDOWN!';
+  if (x.corr || x.unmatched || x.kind === 'xp') return null;
+  if (x.td === true && x.pos !== 'K') return x.scorer === false ? 'TD PASS' : x.pos === 'D/ST' ? 'DEFENSE TD!' : 'TOUCHDOWN!';
   if (!x.play) return null;
   if (x.pos === 'K' && x.d >= 3) return 'FIELD GOAL!';
   if (x.d >= 4) return 'BIG PLAY!';
   return null;
 }
+const donePlay = new Set();   // playKey|id already celebrated, and playKey of every full-screen touchdown
 export function checkCelebrations() {
   const feed = S && S.feed;
   if (!Array.isArray(feed)) return;                       // never prime from a snapshot that has no feed: a restored feed would look new
@@ -35,10 +38,18 @@ export function checkCelebrations() {
   if (seenFeed.size > SEEN_MAX) { let n = seenFeed.size - SEEN_MAX / 2; for (const k of seenFeed) { if (n-- <= 0) break; seenFeed.delete(k); } }
   if (!feedPrimed) { feedPrimed = true; return; }
   if (mode === 'off') return;
+  const scorers = new Set(feed.filter(x => x.playKey && x.td === true && x.scorer !== false && x.pos !== 'K').map(x => x.playKey + (x.mine ? 'm' : 'o')));
   for (const x of fresh.reverse()) {                      // feed is newest first: queue oldest first
     if (!(x.mine || (x.opp && mode === 'all')) || now - x.t > MAX_AGE_MS) continue;
     const kind = kindOf(x);
-    if (kind) { celebQ.push({ ...x, kind }); if (celebQ.length > QUEUE_MAX) celebQ.shift(); }
+    if (!kind) continue;
+    const who = x.playKey ? x.playKey + '|' + x.id : null;
+    if (who && donePlay.has(who)) continue;
+    if (kind === 'TD PASS' && x.playKey && scorers.has(x.playKey + (x.mine ? 'm' : 'o'))) continue;
+    if ((kind === 'TOUCHDOWN!' || kind === 'DEFENSE TD!') && x.playKey) { if (donePlay.has(x.playKey)) continue; donePlay.add(x.playKey); }   // one full-screen celebration per play
+    if (who) donePlay.add(who);
+    if (donePlay.size > SEEN_MAX) donePlay.delete(donePlay.values().next().value);
+    celebQ.push({ ...x, kind }); if (celebQ.length > QUEUE_MAX) celebQ.shift();
   }
   if (!cur && celebQ.length) start();
 }
@@ -56,7 +67,7 @@ function toast(x) {
 }
 export async function celebrate(x) {
   cur = { close() {} };
-  if (reduced()) return toast(x);
+  if (reduced() || x.kind === 'TD PASS') return toast(x);
   const g = S && gameOfAb ? gameOfAb(x.ab) : null;
   const team = g ? (g.home.ab === x.ab ? g.home : g.away) : null;
   x.col = (team && team.color) || '#c8102e'; x.alt = (team && team.alt) || '#ffffff';

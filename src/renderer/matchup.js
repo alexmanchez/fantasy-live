@@ -1,9 +1,10 @@
 /* Matchup page: render(), hero, ESPN win-probability chart, matchup strip, insights, league and standings widgets, head-to-head lineups. */
 
-import { setH, $, C, esc, f1, fmt1, pc, logOnce, RB, PR } from './core.js';
+import { setH, $, C, esc, f1, fmt1, pc, logOnce, RB, PR, ageWords } from './core.js';
 import { S, view, setView, setSelGame, viewingOther } from './state.js';
 import { renderGames } from './games.js';
-import { renderMarket } from './markets.js';
+import { renderMarket, refreshModal } from './markets.js';
+import { termH } from './pop.js';
 import { renderProps } from './props.js';
 import { renderPlayers } from './players.js';
 import { renderSeason } from './season.js';
@@ -13,7 +14,7 @@ import { reduced } from './motion.js';
 
 let showBench = false;
 // the win-chance chart is collapsed by default on a short window, so the score and the first lineup rows stay on the first screen
-let showWP = innerHeight >= 800; try { const v = localStorage.getItem('showWP'); if (v != null) showWP = v === '1'; } catch {}
+let showWP = innerHeight > 1000; try { const v = localStorage.getItem('showWP'); if (v != null) showWP = v === '1'; } catch {}
 
 /* Every widget renders inside its own try/catch: one throwing widget (bad data, bad saved state) must not stop the others.
    Returns true when nothing threw, so the entry only remembers a snapshot as "drawn" after a clean render. */
@@ -23,7 +24,7 @@ export function render() {
     ['chrome', () => renderChrome(d)],
     ['crumb', () => { $('crumb').textContent = d.week ? `${d.leagueName || 'League'} · Week ${d.week}` : 'NFL live'; }],
     ['viewing', renderViewing], ['strip', renderStrip], ['hero', renderHero], ['feed', renderFeed], ['ticker', renderTicker], ['lineups', renderH2H],
-    ['market', renderMarket], ['props', renderProps], ['insights', renderInsights], ['league', renderLeague], ['games', renderGames], ['secnav', renderSecNav],
+    ['market', renderMarket], ['modal', refreshModal], ['props', renderProps], ['insights', renderInsights], ['league', renderLeague], ['games', renderGames], ['secnav', renderSecNav],
     ['players', () => { if (view === 'players') renderPlayers(); }],
     ['marketTab', () => { if (view === 'market' && window.mktView) window.mktView.render(); }],
     ['season', () => { if (view === 'season') renderSeason(); }]
@@ -41,12 +42,15 @@ function renderViewing() {
 }
 
 const proj = t => t.espn ?? t.live;
-const secs = t => { const s = Math.max(0, Math.round((Date.now() - t) / 1000)); return s < 60 ? s + ' seconds' : Math.round(s / 60) + ' minutes'; };
 // one headline projection per team (ESPN's live number), then only the numbers that add something
 function projCol(t) {
   const out = [`<div><span class="pjl">Projected</span> <b>${f1(proj(t))}</b> <span class="pjs">${t.espn != null ? 'ESPN' : 'live'}</span></div>`];
   if (t.espn != null && t.live != null && Math.abs(t.live - t.espn) > 0.05) out.push(`<div class="pj2" title="Points scored plus ESPN's projection scaled by the game time left.">Live, time-weighted <b>${f1(t.live)}</b></div>`);
-  if (t.mktN > 0 && t.mkt != null) out.push(`<div class="pj2 cmk" title="Starters with Kalshi props use the market-implied projection; the rest use ESPN's. ${t.mktAsOf ? 'Prices are ' + esc(secs(t.mktAsOf)) + ' old.' : 'Price age unknown.'}">Market <b>${f1(t.mkt)}</b> (${t.mktN}${t.mktOf ? '/' + t.mktOf : ''} starters priced)</div>`);
+  if (t.mktN > 0 && t.mkt != null) {
+    const age = t.mktAsOf ? Date.now() - t.mktAsOf : null, pre = age != null && age > 1800000 && !(t.S || []).some(x => x.g.state === 'LIVE');
+    const thin = (t.S || []).filter(x => x.mkt && x.mkt.quality === 'thin').length;
+    out.push(`<div class="pj2 cmk" title="Starters with Kalshi props use the market-implied projection; the rest use ESPN's. ${age != null ? (pre ? 'Pre-game prices, ' : 'Prices are ') + esc(ageWords(age)) + ' old.' : 'Price age unknown.'}${thin ? ` ${thin} of them rest on only a few price points.` : ''}">Market <b>${f1(t.mkt)}</b> (${t.mktN}${t.mktOf ? '/' + t.mktOf : ''} starters priced${thin ? `, ${thin} thin` : ''})</div>`);
+  }
   return out.join('');
 }
 const part = (name, t) => { const b = []; if (t.liveN) b.push(`${t.liveN} playing`); if (t.leftN) b.push(`${t.leftN} to play`); return `${name}: ${b.join(', ') || 'none left'}`; };
@@ -94,7 +98,7 @@ function renderInsights() {
   const mine = !viewingOther(d);
   const games = Object.fromEntries((d.games || []).map(g => [g.id, g]));
   const bg = Object.values(d.byGame || {}).map(x => ({ ...x, g: games[x.gid] })).filter(x => x.g && x.g.state !== 'post' && Math.abs(x.net) > 0.3);
-  const lbl = g => `${g.away.ab} @ ${g.home.ab}`;
+  const lbl = g => esc(`${g.away.ab} @ ${g.home.ab}`);
   const roots = bg.filter(x => x.net > 0).sort((a, b) => b.net - a.net).slice(0, 3);
   const sweats = bg.filter(x => x.net < 0).sort((a, b) => a.net - b.net).slice(0, 3);
   const gap = (d.op.espn ?? d.op.live) - (d.me.espn ?? d.me.live);
@@ -120,7 +124,7 @@ function renderLeague() {
   setH($('league'), `<div class="h"><span>League scoreboard</span><span class="sm hsub">score · projected · select a matchup to view it</span></div><table>${d.league.map(m => {
     const mine = m.h.id === d.myId || m.a.id === d.myId;
     const r = (t, o) => `<div class="lgr"><span class="tnm ${t.live > o.live ? '' : 'mut'}">${teamLogo(t)}<span class="ell">${esc(t.name)}</span></span><span class="nw"><b>${f1(t.act)}</b> <span class="mut">projected ${f1(t.live)}</span></span></div>`;
-    return `<tr class="${mine ? 'me-row' : ''} clk2" ${RB} data-mu="${mine ? d.myId : m.h.id}"><td>${r(m.h, m.a)}${r(m.a, m.h)}</td></tr>`;
+    return `<tr class="${mine ? 'me-row' : ''} clk2" ${RB} data-mu="${esc(mine ? d.myId : m.h.id)}"><td>${r(m.h, m.a)}${r(m.a, m.h)}</td></tr>`;
   }).join('')}</table>`);
   const byId = {}; for (const m of d.league) { byId[m.h.id] = m.h; byId[m.a.id] = m.a; }
   if (d.standingsOff) { setH($('standings'), `<div class="h"><span>Standings if this week plays out</span></div><div class="mut">Regular season is over. See the Season tab for the playoff picture.</div>`); return; }
@@ -135,10 +139,10 @@ export function mktTip(m) {
   const from = Array.isArray(m.coverage) ? m.coverage.filter(c => c.src === 'market').map(c => c.label) : m.cov || [];
   return `Market-implied from Kalshi props (${from.join(', ')}); everything else from ESPN. P10–P90 is the range 80% of simulated outcomes fall in.`;
 }
-const BAND_TIP = '80% of simulated outcomes fall in this range';
+const BAND_TIP = 'P10–P90: 80% of simulated outcomes fall in this range';
 function mktLine(x) {
   const m = x.mkt; if (!m) return '';
-  return `<div class="sm cmk mkl" ${RB} data-mkp="${x.id}" title="${esc(mktTip(m))} Select for the breakdown.">Market ${f1(m.mean)}${m.quality === 'thin' ? '<i class="mtag thin" title="Few or wide market prices behind this projection">thin market</i>' : ''}</div><div class="sm dim" title="${BAND_TIP}">P10–P90 ${f1(m.p10 ?? m.floor)}–${f1(m.p90 ?? m.ceil)}</div>`;
+  return `<div class="sm cmk mkl" ${RB} data-mkp="${esc(x.id)}" title="${esc(mktTip(m))} Select for the breakdown.">Market ${f1(m.mean)}${m.quality === 'thin' ? '<i class="mtag thin" title="Few or wide market prices behind this projection">thin market</i>' : ''}</div><div class="sm dim">${termH('likely range', BAND_TIP)} ${f1(m.p10 ?? m.floor)}–${f1(m.p90 ?? m.ceil)}</div>`;
 }
 export function pts(x) {
   if (x.g.state === 'PRE') return `<span class="pts dim">–</span><div class="mut sm">Projected ${f1(x.proj)}</div>${mktLine(x)}`;
@@ -181,8 +185,8 @@ export function stat(x) {
 }
 function pcell(x, right) {
   if (!x) return `<td class="pc2 ${right ? 'rt' : ''}"><span class="dim">—</span></td><td class="pp ${right ? 'lt' : ''}"></td>`;
-  const who = `<div class="pn"><span class="lnk" ${RB} data-pid="${x.id}"><b>${esc(x.n)}</b></span> <span class="mut sm">${esc(x.pos)} · ${esc(x.g.ab)}</span>${x.inj && x.inj !== 'ACTIVE' ? ` <span class="inj">${esc(x.inj[0])}</span>` : ''}</div>${stat(x)}`;
-  const img = x.head ? `<img class="hs2" src="${esc(x.head)}" alt="" data-pid="${x.id}">` : `<div class="hs2 ph2" aria-hidden="true"></div>`;
+  const who = `<div class="pn"><span class="lnk" ${RB} data-pid="${esc(x.id)}"><b>${esc(x.n)}</b></span> <span class="mut sm">${esc(x.pos)} · ${esc(x.g.ab)}</span>${x.inj && x.inj !== 'ACTIVE' ? ` <span class="inj">${esc(x.inj[0])}</span>` : ''}</div>${stat(x)}`;
+  const img = x.head ? `<img class="hs2" src="${esc(x.head)}" alt="" data-pid="${esc(x.id)}">` : `<div class="hs2 ph2" aria-hidden="true"></div>`;
   return right ? `<td class="pp lt">${pts(x)}</td><td class="pc2 rt"><div class="cell r">${img}<div>${who}</div></div></td>` : `<td class="pc2"><div class="cell">${img}<div>${who}</div></div></td><td class="pp">${pts(x)}</td>`;
 }
 function pairs(a, b, slots) {
@@ -262,7 +266,7 @@ const schedWP = () => { if (!wpRaf) wpRaf = requestAnimationFrame(() => { wpRaf 
 /* ---------- section nav under the hero: Lineups · Game · Markets · Props · League ---------- */
 // Targets are found by id, so it works with any widget order the user dragged to. The current section is the one the reading line is in.
 const SECS = [['w-h2h', 'Lineups'], ['w-market', 'Game'], ['mk-chart', 'Markets'], ['w-props', 'Props'], ['w-lg', 'League']];
-let secOn = null, secRaf = 0;
+let secOn = null, secRaf = 0, secLock = 0;   // secLock: after a click the pill stays on what was clicked until the scroll it started has stopped (each scroll event extends it)
 const secLive = id => { const e = $(id); return e && e.getClientRects().length && e.offsetHeight > 20 ? e : null; };
 function renderSecNav() {
   const el = $('secnav'); if (!el) return;
@@ -273,17 +277,22 @@ function renderSecNav() {
 }
 function spySections() {
   secRaf = 0;
-  const nav = $('secnav'); if (!nav || !nav.firstChild || document.hidden) return;
+  const nav = $('secnav'); if (!nav || !nav.firstChild || document.hidden || Date.now() < secLock) return;
   const line = nav.getBoundingClientRect().bottom + 24;
-  let best = null, bd = 1e9;
-  for (const [id] of SECS) { const e = secLive(id); if (!e) continue; const r = e.getBoundingClientRect(); const d = r.top <= line && r.bottom > line ? 0 : r.top > line ? r.top - line : 1e6 + line - r.bottom; if (d < bd) { bd = d; best = id; } }
+  // the section whose top is last above the reading line; "Markets" sits inside "Game", so the later start wins
+  let best = null, bd = 1e9, bt = -1e9;
+  for (const [id] of SECS) {
+    const e = secLive(id); if (!e) continue;
+    const r = e.getBoundingClientRect(), d = r.top <= line + 12 && r.bottom > line ? 0 : r.top > line ? r.top - line : 1e6 + line - r.bottom;
+    if (d < bd || (d === 0 && bd === 0 && r.top > bt)) { bd = d; bt = r.top; best = id; }
+  }
   if (best && best !== secOn) { secOn = best; renderSecNav(); }
 }
 export function initMatchup() {
   document.addEventListener('click', e => {
     if (e.target.closest('#tWP')) { showWP = !showWP; try { localStorage.setItem('showWP', showWP ? '1' : '0'); } catch {} try { renderHero(); } catch (er) { logOnce('hero', er); } return; }
     const r = e.target.closest('.wpr'); if (r) { wpRange = r.dataset.r; schedWP(); return; }
-    const sc = e.target.closest('[data-sec]'); if (sc) { const t = $(sc.dataset.sec); if (t) { secOn = sc.dataset.sec; renderSecNav(); t.scrollIntoView({ behavior: reduced() ? 'auto' : 'smooth', block: 'start' }); } }
+    const sc = e.target.closest('[data-sec]'); if (sc) { const t = $(sc.dataset.sec); if (t) { secOn = sc.dataset.sec; renderSecNav(); secLock = Date.now() + 500; t.scrollIntoView({ behavior: reduced() ? 'auto' : 'smooth', block: 'start' }); } }
   });
   document.addEventListener('mousemove', e => {
     const svg = wpGeo && e.target.closest && e.target.closest('#wpsvg svg'); if (!svg) return;
@@ -298,11 +307,13 @@ export function initMatchup() {
   window.addEventListener('resize', schedWP);
   // the strip has no visible scrollbar room: the wheel scrolls it sideways
   $('strip').addEventListener('wheel', e => { const s = $('strip'); if (s.scrollWidth > s.clientWidth && Math.abs(e.deltaY) > Math.abs(e.deltaX)) { s.scrollLeft += e.deltaY; e.preventDefault(); } }, { passive: false });
-  window.addEventListener('scroll', () => { if (!secRaf) secRaf = requestAnimationFrame(spySections); }, { passive: true });
+  window.addEventListener('resize', () => { if (S) renderStrip(); });
+  window.addEventListener('scroll', () => { if (Date.now() < secLock) { secLock = Date.now() + 250; return; } if (!secRaf) secRaf = requestAnimationFrame(spySections); }, { passive: true });
 }
 
 /* ---------- league strip: one row of matchup chips; select one to switch the whole Matchup page to it ---------- */
-let pendingFocus = null, stripShown = null;
+let pendingFocus = null, stripShown = null, stripLeg = true;   // stripLeg: the status legend is shown while the strip has room for it
+const LEG_W = 230, LONG_NAME = 24;
 export function focusTeam(tid) {
   pendingFocus = tid; setSelGame(null); showBench = false;
   setView('match'); window.fl.focus(tid); renderStrip(); window.scrollTo(0, 0);
@@ -326,11 +337,17 @@ function renderStrip() {
     const [t1, t2] = mine && m.a.id === S.myId ? [m.a, m.h] : [m.h, m.a];   // my team is always the first row of my chip
     const tie = f1(t1.act) === f1(t2.act) && t1.act !== t2.act, sc = t => tie ? (Math.round(t.act * 100) / 100).toFixed(2) : f1(t.act);
     const w1 = t1.winProb != null ? t1.winProb : t2.winProb != null ? 1 - t2.winProb : null;
-    const row = (t, lead) => `<span class="mc-r${lead ? ' lead' : ''}"><span class="mc-n">${t.id === S.myId ? '<i class="mc-you">YOU</i>' : ''}<span class="ell">${esc(t.name)}</span></span><b>${sc(t)}</b></span>`;
+    // a very long name gives way to the team's abbreviation when it has one; the full names are always in the title and the label
+    const shown = t => { const ab = t.ab || t.abbrev; return ab && String(t.name).length > LONG_NAME ? ab : t.name; };
+    const row = (t, lead) => `<span class="mc-r${lead ? ' lead' : ''}"><span class="mc-n">${t.id === S.myId ? '<i class="mc-you">YOU</i>' : ''}<span class="ell">${esc(shown(t))}</span></span><b>${sc(t)}</b></span>`;
     const lead1 = t1.act >= t2.act;
     const label = `${t1.name} ${sc(t1)}, ${t2.name} ${sc(t2)}, ${stTxt}${w1 != null ? `, win chance ${pc(w1)} percent for ${t1.name}` : ''}${mine ? ', your matchup' : ''}`;
-    return `<button class="mc${on ? ' on' : ''}${mine ? ' mine' : ''}" data-mu="${mine ? S.myId : m.h.id}" aria-pressed="${on}" aria-label="${esc(label)}" title="${esc(`${stTxt}: view this matchup${w1 != null ? ` · win chance ${t1.name} ${pc(w1)}%` : ''}`)}"><span class="mc-st ${st}" aria-hidden="true"></span><span class="mc-tms">${row(t1, lead1)}${row(t2, !lead1)}</span>${w1 != null ? `<span class="mc-wp" aria-hidden="true"><i style="width:${pc(w1)}%"></i></span>` : ''}</button>`;
+    return `<button class="mc${on ? ' on' : ''}${mine ? ' mine' : ''}" data-mu="${esc(mine ? S.myId : m.h.id)}" aria-pressed="${on}" aria-label="${esc(label)}" title="${esc(`${t1.name} ${sc(t1)}, ${t2.name} ${sc(t2)} (${stTxt}): view this matchup${w1 != null ? ` · win chance ${t1.name} ${pc(w1)}%` : ''}`)}"><span class="mc-st ${st}" role="img" aria-label="${stTxt}"></span><span class="mc-tms">${row(t1, lead1)}${row(t2, !lead1)}</span>${w1 != null ? `<span class="mc-wp" aria-hidden="true"><i style="width:${pc(w1)}%"></i></span>` : ''}</button>`;
   };
-  setH(el, lg.map(chip).join(''));
+  const legend = `<span class="mc-leg" aria-hidden="true"><span><i class="mc-st live"></i>live</span><span><i class="mc-st done"></i>final</span><span><i class="mc-st pre"></i>upcoming</span></span>`;
+  setH(el, lg.map(chip).join('') + (stripLeg ? legend : ''));
+  // the legend is only for a strip with room: the chips' own width plus the legend's must fit (a scroll container's scrollWidth never shrinks below its width)
+  const used = [...el.querySelectorAll('.mc')].reduce((w, c) => w + c.offsetWidth + 8, 32), room = used + LEG_W <= el.clientWidth;
+  if (room !== stripLeg) { stripLeg = room; setH(el, lg.map(chip).join('') + (stripLeg ? legend : '')); }
   if (stripShown !== fid) { stripShown = fid; const on = el.querySelector('.mc.on'); if (on) on.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
 }

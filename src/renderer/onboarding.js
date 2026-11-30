@@ -16,17 +16,25 @@ const inits = n => esc((n || '?').split(/\s+/).map(w => w[0]).join('').slice(0, 
 const btn = (k, label, cls = '') => `<button${cls ? ` class="${cls}"` : ''} data-fl="${k}">${label}</button>`;
 
 /* ---------- banner, header chip ---------- */
+// Known error patterns in plain words; anything else is shown as the source sent it.
+function plainErr(e) {
+  const t = String(e ?? '').trim(), src = (/^(ESPN|NFL|Kalshi|Polymarket)/i.exec(t) || [])[1] || 'A data source';
+  if (/\b429\b|too many requests|rate.?limit/i.test(t)) return `${src} is limiting requests.`;
+  if (/time(?:d)?[ -]?out|ETIMEDOUT|aborted/i.test(t)) return `${src} is slow to respond.`;
+  return /[.!?]$/.test(t) ? t : t + '.';
+}
+const plainErrs = E => [...new Set(E.map(plainErr))].map(esc).join(' ');
 function bannerOf(d, a) {
   const E = d.errors || [], wrap = (txt, btns = '') => `<span class="bn"><span class="bn-t">${txt}</span>${btns ? `<span class="bn-b">${btns}</span>` : ''}</span>`;
   if (a === 'signedOut') return { cls: '', html: '' };
   if (a === 'notMember') return { cls: 'err', html: wrap(`You're signed in to ESPN, but this account isn't in league ${esc(d.leagueId)}. Sign in with a different account or change the league.`, btn('switch', 'Switch account') + btn('league', 'Change league')) };
   if (a === 'leagueNotFound') return { cls: 'err', html: wrap(`League ${esc(d.leagueId)} wasn't found for ${esc(d.seasonYear)}. Check the league ID.`, btn('league', 'Change league')) };
-  if (a === 'error') return { cls: 'err', html: wrap(`${esc(E[0] || "ESPN couldn't be reached.")} Retrying automatically.`) };
+  if (a === 'error') return { cls: 'err', html: wrap(`${E.length ? plainErrs(E.slice(0, 1)) : "ESPN couldn't be reached."} Retrying automatically.`, btn('retry', 'Retry now')) };
   if (d.stale) {
     const t = d.sources && d.sources.espn && d.sources.espn.lastOk;
-    return { cls: 'note', html: wrap(`ESPN isn't responding. Showing ${t ? 'data from ' + ago(t) + ' ago' : 'the last data we had'}.${E.length ? ' ' + esc(E.join(' · ')) : ''}`) };
+    return { cls: 'note', html: wrap(`ESPN isn't responding. Showing ${t ? 'data from ' + ago(t) + ' ago' : 'the last data we had'}.${E.length ? ' ' + plainErrs(E) : ''}`, btn('retry', 'Retry now')) };
   }
-  if (E.length) return { cls: 'err', html: wrap(esc(E.join(' · '))) };
+  if (E.length) return { cls: 'err', html: wrap(`${plainErrs(E)} Showing the last data we have. Retrying automatically.`, btn('retry', 'Retry now')) };
   if (d.needTeam && d.me) return { cls: 'note', html: wrap(`You haven't picked your team yet, so nothing here is marked as yours.`, btn('teamset', 'Pick your team')) };
   return { cls: '', html: '' };
 }
@@ -145,6 +153,7 @@ async function act(k, b) {
   try {
     if (k === 'login') await window.fl.login();
     else if (k === 'switch') { await window.fl.logout(); await window.fl.login(); }
+    else if (k === 'retry') await window.fl.refresh();
     else if (k === 'league') openSettings('sLeague');
     else if (k === 'teamset') openSettings('sTeam');
     else if (k === 'pick') { pick = { id: Number(b.dataset.id), t: Date.now() }; paintHero(); await window.fl.setCfg({ teamId: pick.id }); }

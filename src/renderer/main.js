@@ -26,8 +26,9 @@ document.addEventListener('error', e => {
 }, true);
 
 /* A snapshot is only re-rendered when something a widget shows has changed: the counters and timestamps that change on every
-   tick (seq, buildMs, t, per-source lastOk) are not part of the key. Time-dependent labels refresh from the 1 s timer below. */
-const keyOf = d => JSON.stringify({ ...d, seq: 0, buildMs: 0, t: 0, sources: d.sources && Object.fromEntries(Object.entries(d.sources).map(([k, s]) => [k, s && { ok: s.ok, backoff: s.backoff, err: s.err }])) });
+   tick (seq, buildMs, t, per-source lastOk) are not part of the key. Time-dependent labels refresh from the 1 s timer below.
+   The one exception is how old Kalshi's live feed is: it is in the key as fresh or not, so the KALSHI LIVE tag goes the moment it passes 20 s. */
+const keyOf = d => JSON.stringify({ ...d, seq: 0, buildMs: 0, t: 0, kfresh: (Array.isArray(d.games) ? d.games : []).map(g => { const K = g && g.klive, ts = K && (K.upd != null ? K.upd : K.lastTs); return Number.isFinite(ts) && d.t - ts <= 20000 ? 1 : 0; }).join(''), sources: d.sources && Object.fromEntries(Object.entries(d.sources).map(([k, s]) => [k, s && { ok: s.ok, backoff: s.backoff, err: s.err }])) });
 let lastKey = '', lastSeq = null, lastRender = 0;
 function paint(k) {
   try { recordLive(S); } catch (e) { logOnce('recordLive', e); }

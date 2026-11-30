@@ -35,26 +35,26 @@ const bar = (p, o) => `<span class="sbar"><i style="width:${Math.round(p * 100)}
   if (!wks.includes(selWeek)) selWeek = wks[0];
   const sched = wks.length ? `<div class="card"><div class="h"><span>Remaining schedule · predicted scores</span></div>
     <div class="segs tabs tabs-wk">${wks.map(w => `<button class="seg ${w === selWeek ? 'on' : ''}" data-wk="${w}"${PR(w === selWeek)}>Week ${w}${w === Z.cur ? ' · live' : ''}</button>`).join('')}</div>
-    <table><tbody>${(Z.weeks[selWeek] || []).map(f => { const m = mine(f.h) || mine(f.a);
+    <table class="schtbl"><tbody>${(Z.weeks[selWeek] || []).map(f => { const m = mine(f.h) || mine(f.a);
       const side = (id, mean, p, act) => `<div class="mrow"><span>${tlogo(Z, id)}<span class="ell ${p >= .5 ? '' : 'mut'}">${esc(N[id])}</span></span><span class="nw">${act ? `<span class="mut sm">${f1(act)} now · </span>` : ''}<b class="pts">${f1(mean)}</b> <span class="${p >= .5 ? '' : 'mut'}" style="display:inline-block;width:42px;text-align:right">${pc(p)}%</span></span></div>`;
       return `<tr class="${m ? 'me-row' : ''}"><td>${side(f.h, f.hm, f.p, f.hact)}${side(f.a, f.am, 1 - f.p, f.aact)}<span class="wpt" style="display:block;margin-top:4px"><i style="width:${pc(f.p)}%"></i></span></td></tr>`; }).join('')}</tbody></table></div>` : '';
   let br = '';
   if (Z.bracket) {
     const B = Z.bracket, seedOf = id => B.seeds.indexOf(id) + 1;
-    const gm = g => { const fav = g.p >= .5 ? g.a : g.b; const row = (id, m, p) => `<div class="bt ${id === fav ? 'win' : ''} ${mine(id) ? 'mine' : ''}"><span><span class="seed">${seedOf(id)}</span>${esc(N[id])}</span><span><b>${f1(m)}</b> <span class="mut sm">${g.done ? (id === fav ? 'won' : '') : pc(p) + '%'}</span></span></div>`; return `<div class="bg">${row(g.a, g.am, g.p)}${row(g.b, g.bm, 1 - g.p)}</div>`; };
+    const gm = g => { const fav = g.p >= .5 ? g.a : g.b; const row = (id, m, p) => `<div class="bt ${id === fav ? 'win' : ''} ${mine(id) ? 'mine' : ''}"><span class="btn"><span class="seed">${seedOf(id)}</span><span class="ell">${esc(N[id])}</span></span><span><b>${f1(m)}</b> <span class="mut sm">${g.done ? (id === fav ? 'won' : '') : pc(p) + '%'}</span></span></div>`; return `<div class="bg">${row(g.a, g.am, g.p)}${row(g.b, g.bm, 1 - g.p)}</div>`; };
     const byes = B.byes || [], cols = B.rounds.length + 1 + (byes.length ? 1 : 0);
     br = `<div class="card"><div class="h"><span>${playoffs ? 'Playoff bracket' : 'Predicted playoff bracket'}</span><span class="sm hsub">${playoffs ? 'finished rounds are real results · ' : 'most likely seeds · '}predicted scores · favorite advances</span></div>
-      <div class="bracket" style="grid-template-columns:repeat(${cols},1fr)">
-        ${byes.length ? `<div class="bcol"><div class="bh">Byes</div>${byes.map(id => `<div class="bg"><div class="bt ${mine(id) ? 'mine' : ''}"><span><span class="seed">${seedOf(id)}</span>${esc(N[id])}</span><span class="mut sm">bye</span></div></div>`).join('')}</div>` : ''}
+      <div class="bracket" style="grid-template-columns:repeat(${cols},minmax(0,1fr))">
+        ${byes.length ? `<div class="bcol"><div class="bh">Byes</div>${byes.map(id => `<div class="bg"><div class="bt ${mine(id) ? 'mine' : ''}"><span class="btn"><span class="seed">${seedOf(id)}</span><span class="ell">${esc(N[id])}</span></span><span class="mut sm">bye</span></div></div>`).join('')}</div>` : ''}
         ${B.rounds.map(r => `<div class="bcol"><div class="bh">${esc(r.name)}</div>${r.games.map(gm).join('')}</div>`).join('')}
-        <div class="bcol"><div class="bh">Champion</div><div class="bg champ"><div class="bt win ${mine(B.champ) ? 'mine' : ''}"><span><span class="seed">${seedOf(B.champ)}</span>${esc(N[B.champ])}</span><span>🏆</span></div></div></div>
+        <div class="bcol"><div class="bh">Champion</div><div class="bg champ"><div class="bt win ${mine(B.champ) ? 'mine' : ''}"><span class="btn"><span class="seed">${seedOf(B.champ)}</span><span class="ell">${esc(N[B.champ])}</span></span><span>🏆</span></div></div></div>
       </div></div>`;
   }
   const sdTxt = Z.sdMin === Z.sdMax ? `±${Z.sd}` : `about ±${Z.sd} (${Z.sdMin}-${Z.sdMax} by team)`;
   const wk = Z.roundLen > 1 ? `${Z.roundLen}-week playoff rounds use the sum of the weekly means and the weekly spread × √${Z.roundLen}. ` : '';
   const sdWhy = Z.sdTeams ? `${Z.sdTeams} of ${st.length} teams use their own spread from at least 6 weeks of scores, the rest use 24` : 'every team uses 24 until it has 6 weeks of scores';
-  setH(el, `<div class="pv-h"><h1>Season</h1><span class="mut">Simulated standings, playoff odds and the bracket.</span></div>${notes}<div class="two">${curTbl}${table}</div><div class="two">${seedDist}${sched}</div>${br}
-    <p class="foot mut sm">How these odds are made: ${Z.sims.toLocaleString()} simulated seasons. A team's weekly score is the best lineup its league slots allow from its current roster, using ESPN's rest-of-season projections per game (byes zeroed, players who are out, suspended or on IR removed), plus random week-to-week noise of ${sdTxt} points (${sdWhy}). ${wk}${playoffs ? 'Finished playoff games are real results and the round in progress uses live scores. ' : 'This week uses live scores and ESPN\'s live projections. '}Not modelled: head-to-head and division tiebreaks, trades, waiver moves and injured players returning.</p>`);
+  setH(el, `<div class="pv-h"><h1>Season</h1><span class="mut">Simulated standings, playoff odds and the bracket.</span></div>${notes}<div class="two seas1">${curTbl}${table}</div><div class="two">${seedDist}${sched}</div>${br}
+    <p class="foot mut sm">How these odds are made: ${Z.sims.toLocaleString()} simulated seasons. A team's weekly score is the best lineup its league slots allow from its current roster, using ESPN's rest-of-season projections per game (byes zeroed), plus random week-to-week noise of ${sdTxt} points (${sdWhy}). Players listed out miss this week only; players on IR or suspended miss the rest of the season. ${wk}${playoffs ? 'Finished playoff games are real results and the round in progress uses live scores. ' : 'This week uses live scores and ESPN\'s live projections. '}Not modelled: head-to-head and division tiebreaks, trades, waiver moves and injured players returning.</p>`);
   el.querySelectorAll('[data-wk]').forEach(b => b.onclick = () => { selWeek = Number(b.dataset.wk); renderSeason(); });
 }
 

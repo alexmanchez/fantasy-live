@@ -37,6 +37,9 @@ export const money = v => v == null ? '–' : v >= 1e6 ? '$' + (v / 1e6).toFixed
 export const half = v => (Math.round(v * 2) / 2).toFixed(1);
 export const sgn = v => { const h = Math.round(v * 2) / 2; return h === 0 ? 'PK' : (h > 0 ? '+' : '−') + Math.abs(h).toFixed(1); };
 
+/* an age in plain words: "40 s", "12 min", "17 h", "3 days" */
+export const ageWords = ms => { const s = Math.max(0, Math.round(ms / 1000)); return s < 90 ? s + ' s' : s < 5400 ? Math.round(s / 60) + ' min' : s < 172800 ? Math.round(s / 3600) + ' h' : Math.round(s / 86400) + ' days'; };
+
 export const ORD = n => n + (['th', 'st', 'nd', 'rd'][n] || 'th');
 
 /* a failing widget logs once per distinct message, not once per tick */

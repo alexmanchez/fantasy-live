@@ -1,11 +1,12 @@
 /* Sidebar game cards, the small SVG field, field position (spot), Kalshi live-data helpers and the Around the NFL list. */
 
-import { setH, $, esc, f1, BALL, half, sgn, ORD, RB } from './core.js';
+import { setH, $, esc, f1, BALL, half, sgn, ORD, RB, ageWords } from './core.js';
 import { S, viewingOther } from './state.js';
 import { gcField } from './gamecast.js';
 import { DRAG, gameOrder } from './layout.js';
 import { GC } from './gcengine.js';
 import { fairOf, chanceH, chgH, ageH } from './markets.js';
+import { termH } from './pop.js';
 
 export function spot(g) {
   const K = g.klive;
@@ -49,8 +50,8 @@ export function field(g) {
       if (rz) {
         const x0 = sp.dir > 0 ? X(80) : X(0), x1 = sp.dir > 0 ? X(100) : X(20);
         const ezx = sp.dir > 0 ? W - ez : 0;
-        s += `<defs><linearGradient id="rzg${g.id}" x1="${sp.dir > 0 ? 0 : 1}" x2="${sp.dir > 0 ? 1 : 0}" y1="0" y2="0"><stop offset="0" stop-color="#ff2d2d" stop-opacity=".08"/><stop offset="1" stop-color="#ff2d2d" stop-opacity=".55"/></linearGradient></defs>`;
-        s += `<rect class="rzpulse" x="${x0}" y="0" width="${x1 - x0}" height="${H}" fill="url(#rzg${g.id})"/>`;
+        s += `<defs><linearGradient id="rzg${esc(g.id)}" x1="${sp.dir > 0 ? 0 : 1}" x2="${sp.dir > 0 ? 1 : 0}" y1="0" y2="0"><stop offset="0" stop-color="#ff2d2d" stop-opacity=".08"/><stop offset="1" stop-color="#ff2d2d" stop-opacity=".55"/></linearGradient></defs>`;
+        s += `<rect class="rzpulse" x="${x0}" y="0" width="${x1 - x0}" height="${H}" fill="url(#rzg${esc(g.id)})"/>`;
         s += `<rect class="rzpulse" x="${ezx + 1}" y="1" width="${ez - 2}" height="${H - 2}" fill="none" stroke="#ff2d2d" stroke-width="2.5"/>`;
         s += `<text x="${(x0 + x1) / 2}" y="13" text-anchor="middle" font-size="8.5" font-weight="800" letter-spacing="1.5" fill="#ffd0d0">RED ZONE</text>`;
       }
@@ -100,8 +101,8 @@ function klineRows(L, live) {
   const cell = (t, fav) => `<span class="px${fav ? ' fav' : ''}"><b>${t}</b></span>`;
   const fh = L.margin != null && Math.round(L.margin * 2) > 0, fa = L.margin != null && Math.round(L.margin * 2) < 0;
   const old = L.asOf != null && S && S.t - L.asOf > 120000;
-  const tip = `Kalshi-implied (median of the Kalshi ladders), to half a point${old ? ', read ' + Math.round((S.t - L.asOf) / 60000) + ' min ago' : ''}${live && L.clamped ? '; raised to the live score' : ''}. Not a posted line.`;
-  const lbl = t => `<span class="src impl${old ? ' stale' : ''}" title="${esc(tip)}">${t}</span>`;
+  const tip = `Median of Kalshi's spread and total markets, to half a point${old ? ', read ' + ageWords(S.t - L.asOf) + ' ago' : ''}${live && L.clamped ? '; raised to the live score' : ''}. Not a posted line.`;
+  const lbl = t => termH(t, tip, `src impl${old ? ' stale' : ''}`);
   return (L.margin != null ? `${lbl('IMPLIED SPREAD')}${cell(sgn(L.margin), fa)}${cell(sgn(-L.margin), fh)}` : '')
     + (L.away != null ? `${lbl(live ? 'IMPLIED FINAL' : 'IMPLIED PTS')}${cell(half(L.away), fa)}${cell(half(L.home), fh)}` : L.total != null ? `${lbl('IMPLIED TOTAL')}<span class="px" style="grid-column:span 2;justify-content:center"><b>${half(L.total)}</b></span>` : '')
     + `<span class="mcap" style="grid-column:1/-1">Kalshi median${ageH(L.asOf, S && S.t) ? ' · ' + ageH(L.asOf, S && S.t) : ''}</span>`;
@@ -122,17 +123,36 @@ const pmSide = (pm, sd) => (pm && pm.fair && pm.fair[sd]) || { p: pm ? pm[sd] : 
 
 const fin = x => typeof x === 'number' && isFinite(x);
 const clkSec = c => { const m = /^(\d+):(\d\d)$/.exec(String(c || '')); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
-// Kalshi's live feed, but only when it is fresh (updated within 20 s of this snapshot) and not behind ESPN's own game clock.
+// Down and distance as "3&2" from ESPN's text ("3rd & 2 at KC 25"); '' when it has none.
+const ddOf = t => { const m = /(\d)(?:st|nd|rd|th)\s*&\s*(\d+|goal)/i.exec(String(t || '')); return m ? m[1] + '&' + m[2].toLowerCase() : ''; };
+// When each source's score and down-and-distance last changed, per game (snapshot time): the source that changed last is the newer one.
+const seen = {};
+function track(g, K) {
+  const e = `${g.away.score}-${g.home.score}|${ddOf(g.sit && g.sit.dd)}`, k = `${K.away}-${K.home}|${K.down ? K.down + '&' + (K.goal ? 'goal' : K.yfd) : ''}`;
+  const s = seen[g.id] || (seen[g.id] = { e, te: S.t, k, tk: S.t });
+  if (s.e !== e) { s.e = e; s.te = S.t; }
+  if (s.k !== k) { s.k = k; s.tk = S.t; }
+  return s;
+}
+// Kalshi's live feed, but only when it is fresh (updated within 20 s of this snapshot), not behind ESPN's game clock and not older than ESPN's
+// own numbers: never a lower score total than ESPN's, ESPN's down and distance at an equal clock, and otherwise whichever source changed last.
 function freshK(g) {
   const K = g.klive;
   if (!K || K.away == null || K.home == null || g.state !== 'in' || !S) return null;
+  const s = fin(S.t) ? track(g, K) : null;
   const ts = K.upd != null ? K.upd : K.lastTs;
   if (!fin(ts) || !fin(S.t) || S.t - ts > 20000) return null;
+  const kc = clkSec(K.clock), sameClk = fin(g.period) && fin(K.quarter) && K.quarter === g.period && fin(g.clockSec) && kc != null && kc === g.clockSec;
   if (fin(g.period) && fin(K.quarter)) {
     if (K.quarter < g.period) return null;
-    const kc = clkSec(K.clock);
     if (K.quarter === g.period && fin(g.clockSec) && kc != null && kc > g.clockSec) return null;
   }
+  const ea = Number(g.away.score), eh = Number(g.home.score);
+  if (fin(ea) && fin(eh) && K.away + K.home < ea + eh) return null;
+  const ed = ddOf(g.sit && g.sit.dd), kd = K.down ? K.down + '&' + (K.goal ? 'goal' : K.yfd) : '';
+  const ddDiff = !!ed && !!kd && ed !== kd;
+  if (sameClk && ddDiff) return null;
+  if (s && (K.away !== ea || K.home !== eh || ddDiff) && s.te >= s.tk) return null;
   return K;
 }
 export function kl(g) {
@@ -171,7 +191,7 @@ function gameCard(g0, dense) {
   const net = bg ? bg.net : 0, sumRem = a => a.reduce((t, p) => t + Math.max(0, p.rem || 0), 0);
   const myRem = bg ? sumRem(bg.me) : 0, opRem = bg ? sumRem(bg.op) : 0;
   const other = viewingOther(d), A = other ? esc(d.me.name) : 'you', B = other ? esc(d.op.name) : 'opp';
-  return `<div class="gc ${live ? 'live' : ''}${dense ? ' dense' : ''} clk2" ${RB} data-gid="${g.id}" aria-label="${esc(`${g.away.ab} ${g.away.score}, ${g.home.ab} ${g.home.score}, ${g.detail}. Open this game`)}">
+  return `<div class="gc ${live ? 'live' : ''}${dense ? ' dense' : ''} clk2" ${RB} data-gid="${esc(g.id)}" aria-label="${esc(`${g.away.ab} ${g.away.score}, ${g.home.ab} ${g.home.score}, ${g.detail}. Open this game`)}">
     <div class="row">
       <div class="t"><img src="${esc(g.away.logo)}" alt=""><div><div class="ab">${esc(g.away.ab)}${ballA}</div><div class="rec">${esc(g.away.rec)}</div></div><div class="sc" style="margin-left:auto">${g.state === 'pre' ? '' : g.away.score}</div></div>
       <div class="clk" data-clk="${K ? 'kalshi' : 'espn'}">${live ? `<span class="tlive">${esc(g.detail)}</span>${K ? '<i class="ktag" title="Score and clock from Kalshi\'s live feed, updated within the last 20 seconds">KALSHI LIVE</i>' : ''}` : g.state === 'post' ? 'Final' : esc(new Date(g.date).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))}<div class="mut">${esc(g.tv || '')}</div></div>
@@ -189,7 +209,7 @@ function gameCard(g0, dense) {
 function upcomingCard(g) {
   const bg = S.byGame && S.byGame[g.id], t = x => `<span class="t"><img src="${esc(x.logo)}" alt=""><b class="ab">${esc(x.ab)}</b><span class="rec">${esc(x.rec)}</span></span>`;
   const when = new Date(g.date).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
-  return `<div class="gc gc-up clk2" ${RB} data-gid="${g.id}" aria-label="${esc(`${g.away.ab} at ${g.home.ab}, ${when}. Open this game`)}">
+  return `<div class="gc gc-up clk2" ${RB} data-gid="${esc(g.id)}" aria-label="${esc(`${g.away.ab} at ${g.home.ab}, ${when}. Open this game`)}">
     <div class="gcu">${t(g.away)}<span class="mut">at</span>${t(g.home)}<span class="gcu-k">${esc(when)}${g.tv ? ` · ${esc(g.tv)}` : ''}</span></div>
     ${marketRows(g, false)}${playerChips(bg)}
   </div>`;
@@ -198,7 +218,7 @@ function upcomingCard(g) {
 function finalRow(g) {
   const bg = S.byGame && S.byGame[g.id], aw = g.away.score > g.home.score, hw = g.home.score > g.away.score;
   const pl = bg ? [...bg.me.map(p => [p, false]), ...bg.op.map(p => [p, true])].map(([p, o]) => `<span class="pc${o ? ' op' : ''}" title="${o ? 'Opponent: ' : ''}${esc(p.n)}">${esc(p.n)} <b>${f1(p.act)}</b></span>`).join('') : '';
-  return `<div class="gfr clk2" ${RB} data-gid="${g.id}" aria-label="${esc(`Final: ${g.away.ab} ${g.away.score}, ${g.home.ab} ${g.home.score}. Open this game`)}"><span class="gfr-s${aw ? ' w' : ''}"><img src="${esc(g.away.logo)}" alt="">${esc(g.away.ab)} <b>${g.away.score}</b></span><span class="gfr-s${hw ? ' w' : ''}"><img src="${esc(g.home.logo)}" alt="">${esc(g.home.ab)} <b>${g.home.score}</b></span><span class="gfr-p">${pl}</span></div>`;
+  return `<div class="gfr clk2" ${RB} data-gid="${esc(g.id)}" aria-label="${esc(`Final: ${g.away.ab} ${g.away.score}, ${g.home.ab} ${g.home.score}. Open this game`)}"><span class="gfr-s${aw ? ' w' : ''}"><img src="${esc(g.away.logo)}" alt="">${esc(g.away.ab)} <b>${g.away.score}</b></span><span class="gfr-s${hw ? ' w' : ''}"><img src="${esc(g.home.logo)}" alt="">${esc(g.home.ab)} <b>${g.home.score}</b></span><span class="gfr-p">${pl}</span></div>`;
 }
 let finUser = null, multiPref = false;
 try { multiPref = localStorage.getItem('fl.multi') === '1'; } catch {}
@@ -215,13 +235,13 @@ export function renderGames() {
   document.body.classList.toggle('multi', multi);
   setH($('gcount'), mine.length ? `${live.length} live · ${up.length} upcoming · ${fin.length} final${live.length >= 3 ? ` <button class="seg" id="gMulti" aria-pressed="${multi}" title="Smaller live cards so all of them fit on the screen">Compact</button>` : ''}` : '');
   const finOpen = finUser ?? (live.length + up.length + rest0.length === 0);
-  const card = g => `<div class="gwrap" data-wg="${g.id}">${g.state === 'in' ? gameCard(g, multi) : g.state === 'pre' ? upcomingCard(g) : gameCard(g, false)}</div>`;
+  const card = g => `<div class="gwrap" data-wg="${esc(g.id)}">${g.state === 'in' ? gameCard(g, multi) : g.state === 'pre' ? upcomingCard(g) : gameCard(g, false)}</div>`;
   if (!DRAG.on) setH($('games'), mine.length ? [...live, ...up, ...rest0].map(card).join('') + (fin.length ? `<div class="gfin"><button class="gfin-h" id="gFin" aria-expanded="${finOpen}">Final (${fin.length}) <span aria-hidden="true">${finOpen ? '▾' : '▸'}</span></button>${finOpen ? fin.map(finalRow).join('') : ''}</div>` : '') : `<div class="card empty">No games to show yet.</div>`);
   const rest = all.filter(g => !mine.includes(g)).sort((a, b) => so(a) - so(b));
   setH($('ticker'), rest.map(g => {
     const k = g.kalshi;
     const kp = s => { const q = fairOf(s).p; return q == null ? '–' : `${Math.round(q * 100)}%`; };
-    return `<div class="tk clk2" ${RB} data-gid="${g.id}"><div class="tt"><span><img src="${esc(g.away.logo)}" alt="">${esc(g.away.ab)}</span><span><img src="${esc(g.home.logo)}" alt="">${esc(g.home.ab)}</span></div>
+    return `<div class="tk clk2" ${RB} data-gid="${esc(g.id)}"><div class="tt"><span><img src="${esc(g.away.logo)}" alt="">${esc(g.away.ab)}</span><span><img src="${esc(g.home.logo)}" alt="">${esc(g.home.ab)}</span></div>
       <div class="kp"><b>${g.state === 'pre' ? '' : g.away.score}</b><b>${g.state === 'pre' ? '' : g.home.score}</b></div>
       <div class="kp"><span>${kp(k && k.away)}</span><span>${kp(k && k.home)}</span></div>
       <div class="mut sm tk-d">${esc(g.state === 'in' ? (g.detail + (g.sit.dd ? ' · ' + g.sit.dd : '')) : g.state === 'post' ? g.detail : new Date(g.date).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }))}</div></div>`;

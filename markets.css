@@ -9,6 +9,7 @@
 
 /* change arrows carry their baseline: tiny suffix where there is room */
 .chg .cb{font-style:normal;font-size:12px;font-weight:600;margin-left:2px;opacity:.7}
+.chg{white-space:nowrap}
 
 /* Yes / No asks: an empty book is a quiet dash, never a price */
 .yes.none,.no.none{background:transparent;color:var(--dim);font-weight:500}

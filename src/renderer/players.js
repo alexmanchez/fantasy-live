@@ -5,7 +5,8 @@ import { S, view, selPlayer, setSelPlayer } from './state.js';
 import { mktTip, pts, stat } from './matchup.js';
 import { gamecast } from './gamecast.js';
 import { emptyMsg } from './onboarding.js';
-import { chanceH, chgH, yesH, noH, volH, itemLabel, itemTitle, isSleeper, settledRung } from './markets.js';
+import { chanceH, chgH, yesH, noH, volH, itemLabel, itemTitle, isSleeper, settledRung, skipLine, ageH } from './markets.js';
+import { termH } from './pop.js';
 import { propChip } from './props.js';
 
 /* ---------- players page ---------- */
@@ -35,7 +36,7 @@ export function renderPlayers() {
     const it = (S.propsById || {})[x.id] || [];
     const mini = it.filter(i => i.main).slice(0, 3).map(i => propChip(x, i).replace('class="prop clk2"', 'class="prop sm2 clk2"')).join('');
     const where = [x.slotName, x.pos !== x.slotName ? x.pos : null, x.g.ab].filter(Boolean).join(' · ');
-    return `<div class="pcard" ${RB} data-pid="${x.id}">${x.head ? `<img src="${esc(x.head)}" alt="">` : `<div class="ph2" aria-hidden="true"></div>`}<div class="pcb"><div><b>${esc(x.n)}</b> <span class="mut sm">${esc(where)}</span></div>
+    return `<div class="pcard" ${RB} data-pid="${esc(x.id)}">${x.head ? `<img src="${esc(x.head)}" alt="">` : `<div class="ph2" aria-hidden="true"></div>`}<div class="pcb"><div><b>${esc(x.n)}</b> <span class="mut sm">${esc(where)}</span></div>
       <div class="sm">${stat(x)}</div>${mini ? `<div class="chips" style="margin-top:6px">${mini}</div>` : ''}</div><div class="pcp">${pts(x)}</div></div>`;
   };
   // live games first, then upcoming, then final (stable inside each group)
@@ -70,7 +71,7 @@ async function renderPlayer(el, p) {
     const sl = isSleeper(it);
     // the box-score stat is compared with the line only for league-neutral stats, never for Sleeper-scored points
     const cur = !sl && p.box && STATKEY[it.label] ? STATKEY[it.label](p.box) : null;
-    return `<div class="card lad${sl ? ' sleeper' : ''}"><div class="h"><span${sl ? ` title="${esc(itemTitle(it))}"` : ''}>${esc(itemLabel(it))}${sl ? ' <i class="mtag" title="' + esc(itemTitle(it)) + '">not your scoring</i>' : ''}</span><span>${cur != null ? `Now <b style="color:var(--tx)">${cur}</b>` : ''}</span></div>
+    return `<div class="card lad${sl ? ' sleeper' : ''}"><div class="h"><span${sl ? ` title="${esc(itemTitle(it))}"` : ''}>${esc(itemLabel(it))}${sl ? ' <i class="mtag" title="' + esc(itemTitle(it)) + '">not your scoring</i>' : ''}</span><span>${ageH(it.asOf, S.t)}${cur != null ? ` Now <b style="color:var(--tx)">${cur}</b>` : ''}</span></div>
       <table><thead><tr><th>Line</th><th class="r" title="Fair price: midpoint of bid and ask, or the last trade where nobody quotes both sides">Chance</th><th class="r" title="Kalshi: vs yesterday's close. Polymarket: vs 1 hour ago.">Change <span class="dim sm">vs close</span></th><th class="r" title="The price to buy Yes now">Yes ask</th><th class="r" title="The price to buy No now">No ask</th><th class="r" style="width:26%">${sl ? 'Volume' : 'Progress'}</th></tr></thead><tbody>
       ${it.ladder.map(m => { const off = settledRung(m), pm = m.venue === 'Polymarket' || !m.ticker; const need = m.strike != null ? m.strike + 0.5 : null; const prog = cur != null && need && !m.hit ? Math.min(1, cur / need) : null;
         const tk = m.ticker ? `role="button" tabindex="0" data-tk="${esc(m.ticker)}" data-lbl="${esc((b.name || p.n) + ' · ' + itemLabel(it) + ' ' + m.line)}"` : '';
@@ -88,7 +89,7 @@ async function renderPlayer(el, p) {
     <div class="card tw" style="margin-top:14px">
       <div class="twl">
         <div class="h"><span>This week</span></div>
-        <div style="display:flex;gap:26px;align-items:flex-end"><div><div class="mut sm">Fantasy pts</div><div class="pts" style="font-size:52px">${f1(p.act)}</div></div><div><div class="mut sm">ESPN projected</div><div class="pts" style="font-size:30px">${f1(p.proj)}</div></div><div><div class="mut sm" title="Points scored plus ESPN's projection scaled by the game time left.">Live projected</div><div class="pts" style="font-size:30px">${f1(p.live)}</div></div>${p.mkt ? `<div data-mkp="${p.id}" ${RB} class="mkl" title="${esc(mktTip(p.mkt))} Select for the breakdown."><div class="mut sm">Market projected</div><div class="pts cmk" style="font-size:30px">${f1(p.mkt.mean)} <span class="sm dim bandtxt" title="80% of simulated outcomes fall in this range">P10–P90 ${f1(p.mkt.p10 ?? p.mkt.floor)}–${f1(p.mkt.p90 ?? p.mkt.ceil)}</span>${p.mkt.quality === 'thin' ? ' <i class="mtag thin" title="Few or wide market prices behind this projection">thin market</i>' : ''}</div></div>` : ''}</div>
+        <div style="display:flex;gap:26px;align-items:flex-end"><div><div class="mut sm">Fantasy pts</div><div class="pts" style="font-size:52px">${f1(p.act)}</div></div><div><div class="mut sm">ESPN projected</div><div class="pts" style="font-size:30px">${f1(p.proj)}</div></div><div><div class="mut sm" title="Points scored plus ESPN's projection scaled by the game time left.">Live projected</div><div class="pts" style="font-size:30px">${f1(p.live)}</div></div>${p.mkt ? `<div data-mkp="${esc(p.id)}" ${RB} class="mkl" title="${esc(mktTip(p.mkt))} Select for the breakdown."><div class="mut sm">Market projected</div><div class="pts cmk" style="font-size:30px">${f1(p.mkt.mean)} <span class="sm dim bandtxt">${termH('likely range', 'P10–P90: 80% of simulated outcomes fall in this range')} ${f1(p.mkt.p10 ?? p.mkt.floor)}–${f1(p.mkt.p90 ?? p.mkt.ceil)}</span>${p.mkt.quality === 'thin' ? ' <i class="mtag thin" title="Few or wide market prices behind this projection">thin market</i>' : ''}</div></div>` : ''}</div>
         <div style="margin-top:12px">${stat(p)}</div>
         ${bx.line || p.brk ? '' : '<div class="dim sm" style="margin-top:6px">No stats yet</div>'}
         <div class="h" style="margin-top:18px"><span>${esc(b.statsTitle || 'Season stats')}</span></div>
@@ -97,6 +98,7 @@ async function renderPlayer(el, p) {
       <div class="twr">${g ? gamecast(g, 'p') : '<div class="mut">No game this week.</div>'}</div>
     </div>
     <h2 class="side-h pv-sec">Kalshi props <span class="mut sm">· select a line for its price chart</span></h2>
+    ${skipLine(p)}
     ${items.length ? `<div class="two">${items.map(ladder).join('')}</div>` : `<div class="card mut">Kalshi has no props listed for ${esc(p.n)} right now.</div>`}
     <h2 class="side-h pv-sec">Game log <span class="mut sm">· fantasy points in your league's scoring</span></h2>
     <div class="card" id="glog">${glogHtml(id, p)}</div>`);
@@ -121,7 +123,7 @@ function glogHtml(id, p) {
   const v = x => x == null ? '<span class="dim">–</span>' : (Math.round(x * 10) / 10);
   const head = qb ? ['CMP/ATT', 'YDS', 'TD', 'INT', 'CAR', 'YDS', 'TD'] : kd ? [] : ['REC', 'YDS', 'TD', 'TAR', 'CAR', 'YDS', 'TD'];
   // K and D/ST rows show the scoring breakdown text when the row has one
-  const brkOf = r => !r.brk ? '' : typeof r.brk === 'string' ? r.brk : (r.brk.items || []).map(i => i.text ?? i.l).join(' · ');
+  const brkOf = r => { if (!r.brk) return ''; if (typeof r.brk === 'string') return r.brk; const it = Array.isArray(r.brk) ? r.brk : r.brk.items || []; return it.map(i => `${i.text ?? i.l ?? ''}${typeof i.pts === 'number' ? ` ${i.pts > 0 ? '+' : ''}${Math.round(i.pts * 10) / 10}` : ''}`.trim()).filter(Boolean).join(' · '); };
   const showBrk = kd && L.rows.some(r => brkOf(r)), none = r => /^(DNP|BYE|–)$/.test(r.opp);
   const cells = r => qb ? [r.cmp != null ? `${r.cmp}/${r.att}` : null, r.passYds, r.passTd, r.int, r.car, r.rushYds, r.rushTd] : kd ? [] : [r.rec, r.recYds, r.recTd, r.tgt, r.car, r.rushYds, r.rushTd];
   const played = L.rows.filter(r => r.fpts != null);

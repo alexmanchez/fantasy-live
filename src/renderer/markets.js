@@ -1,31 +1,35 @@
 /* Matchup market panel: Kalshi/Polymarket price history, the market chart, hover crosshair and the any-market modal. */
 
-import { setH, $, C, esc, f1, money, half, sgn, PR } from './core.js';
+import { setH, $, C, esc, f1, money, half, sgn, PR, ageWords } from './core.js';
 import { S, selGame, setSelGame, viewingOther } from './state.js';
 import { gamecast } from './gamecast.js';
 import { openDialog } from './dialog.js';
+import { termH } from './pop.js';
 
 let range = 'ALL';
 
 /* ---------- display helpers shared by the props, players, game-card and market-tab modules ---------- */
 const fin = x => typeof x === 'number' && isFinite(x);
-const TIP_LAST = 'Last trade; no two-sided quote right now', TIP_WIDE = 'Bid and ask are more than 10¢ apart';
+const TIP_WIDE = 'Bid and ask are more than 10¢ apart';
+// A price that is not a midpoint says what it is: the last trade, or the best ask or bid when only one side is quoted (then it is that quote, not a trade).
+const SRC_TAG = { last: ['last trade', 'Last trade; no two-sided quote right now'], ask: ['ask', 'Best ask; no bid right now'], bid: ['bid', 'Best bid; no ask right now'] };
 // The fair price of a price object: p when the snapshot has it, the old last-trade field only when p is undefined (older build).
 export function fairOf(o) {
   if (!o) return { p: null, src: null, wide: false };
   const p = o.p !== undefined ? o.p : o.last;
   return { p: fin(p) ? p : null, src: o.src || null, wide: !!o.wide };
 }
-// A chance is always a percent: muted with a "last" tag when it is only a last trade, a "wide" tag when bid and ask are far apart.
+// A chance is always a percent (nothing when the book is too wide or empty): muted with a tag when it is a last trade, a best ask or bid, and a "wide spread" tag when bid and ask are far apart.
 export function chanceH(o) {
   const q = fairOf(o);
+  if (o && o.miss && o.src === 'box') return '<span class="mut">missed</span>';   // a finished game decided from the box score
   if (q.p == null) return '<span class="mut">–</span>';
-  const last = q.src === 'last';
-  return `<span class="mkp${last ? ' mlast' : ''}"${last ? ` title="${TIP_LAST}"` : ''}>${Math.round(q.p * 100)}%</span>${last ? `<i class="mtag" title="${TIP_LAST}">last</i>` : ''}${q.wide ? `<i class="mtag mwide" title="${TIP_WIDE}">wide</i>` : ''}`;
+  const tg = SRC_TAG[q.src];
+  return `<span class="mkp${tg ? ' mlast' : ''}"${tg ? ` title="${esc(tg[1])}"` : ''}>${Math.round(q.p * 100)}%</span>${tg ? termH(tg[0], tg[1], 'mtag', tg[1]) : ''}${q.wide ? termH('wide spread', TIP_WIDE, 'mtag mwide', TIP_WIDE) : ''}`;
 }
-export const chanceTxt = o => { const q = fairOf(o); return q.p == null ? '–' : Math.round(q.p * 100) + '%' + (q.src === 'last' ? ' (last trade)' : '') + (q.wide ? ' (wide)' : ''); };
+export const chanceTxt = o => { const q = fairOf(o); return q.p == null ? '–' : Math.round(q.p * 100) + '%' + (SRC_TAG[q.src] ? ` (${SRC_TAG[q.src][0]})` : '') + (q.wide ? ' (wide spread)' : ''); };
 // Change in points and its baseline. Old snapshots have no chg: last minus prev, which is yesterday's close for Kalshi.
-const CHG_BASE = { prevClose: ["yesterday's close", 'cl'], '1h': ['1 hour ago', '1h'] };
+const CHG_BASE = { prevClose: ["yesterday's close", 'vs yesterday', "The change in points since yesterday's close"], '1h': ['1 hour ago', '1h', 'The change in points in the last hour'] };
 export function chgPts(o) {
   if (!o) return null;
   if (o.chg !== undefined) return fin(o.chg) ? Math.round(o.chg * 100) : null;
@@ -36,7 +40,7 @@ export function chgH(o, opt = {}) {
   const d = chgPts(o), b = CHG_BASE[(o && o.chgBase) || opt.base || 'prevClose'] || CHG_BASE.prevClose;
   if (d == null || d === 0) return `<span class="chg mut" title="${d === 0 ? 'No change' : 'No baseline to compare with'} vs ${b[0]}">–</span>`;
   const t = `${d > 0 ? '+' : '−'}${Math.abs(d)} pts vs ${b[0]}`;
-  return `<span class="chg ${d > 0 ? 'up' : 'dn'}" title="${t}">${d > 0 ? '▲' : '▼'}${Math.abs(d)}${opt.sfx ? `<i class="cb">${b[1]}</i>` : ''}</span>`;
+  return `<span class="chg ${d > 0 ? 'up' : 'dn'}" title="${t}">${d > 0 ? '▲' : '▼'}${Math.abs(d)}${opt.sfx ? termH(b[1], b[2], 'cb') : ''}</span>`;
 }
 export const chgName = o => ((o && o.chgBase) === '1h' ? '1 hour ago' : "yesterday's close");
 // Tradeable prices are asks in cents: Yes ask is the book's ask; No ask is the No book's ask (1 minus the Yes bid). No ask or no bid: none.
@@ -64,7 +68,13 @@ export const isSleeper = it => !!it && it.scoring === 'sleeper-ppr';
 export const itemLabel = it => isSleeper(it) ? SLEEPER_LBL : it.label;
 export const itemTitle = it => isSleeper(it) ? SLEEPER_TIP : '';
 export const settledRung = m => !!m && (m.hit || m.miss || (m.status && m.status !== 'active'));
-export const ageH = (asOf, now, ms = 120000) => { const a = fin(asOf) && fin(now) ? now - asOf : 0; return a > ms ? `<span class="age" title="Read ${Math.round(a / 60000)} min ago">${Math.round(a / 60000)}m old</span>` : ''; };
+export const ageH = (asOf, now, ms = 120000) => { const a = fin(asOf) && fin(now) ? now - asOf : 0; return a > ms ? `<span class="age" title="Read ${ageWords(a)} ago">${ageWords(a)} old</span>` : ''; };
+// The line under a player when Kalshi lists prices that were not used for the projection (main process: mktSkip), with the plain reason.
+export function skipLine(p) {
+  const sk = p && Array.isArray(p.mktSkip) ? p.mktSkip.filter(x => x && (x.label || x.line)) : [];
+  const pc = v => !fin(v) ? '' : ` at ${v < 0.1 ? (v * 100).toFixed(1) : Math.round(v * 100)}%`;
+  return sk.length ? `<div class="sm mut mskip">Kalshi lists ${sk.map(x => `${esc([x.label, x.line].filter(Boolean).join(' '))}${pc(x.p)}${x.reason ? ` (${esc(x.reason)})` : ''}`).join(', ')}: not used</div>` : '';
+}
 const liveH = {}, remoteH = {}, histReq = {};
 const num = v => (fin(v) ? v : null);
 export function recordLive(d) {
@@ -105,7 +115,7 @@ export function renderMarket() {
   const g = gs.find(x => x.id === selGame);
   loadHist(g.id);
   const k = g.kalshi || {}, pm = g.pm || {};
-  const tabs = gs.map(x => `<button class="seg ${x.id === selGame ? 'on' : ''}" data-g="${x.id}"${PR(x.id === selGame)}>${x.away.logo ? `<img class="nlg" src="${esc(x.away.logo)}" alt="">` : ''}${esc(x.away.ab)} @ ${x.home.logo ? `<img class="nlg" src="${esc(x.home.logo)}" alt="">` : ''}${esc(x.home.ab)} <span class="dim">${esc(x.state === 'in' ? x.detail.replace(/ - /, ' ') : x.state === 'post' ? 'F' : new Date(x.date).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))}</span></button>`).join('');
+  const tabs = gs.map(x => `<button class="seg ${x.id === selGame ? 'on' : ''}" data-g="${esc(x.id)}"${PR(x.id === selGame)}>${x.away.logo ? `<img class="nlg" src="${esc(x.away.logo)}" alt="">` : ''}${esc(x.away.ab)} @ ${x.home.logo ? `<img class="nlg" src="${esc(x.home.logo)}" alt="">` : ''}${esc(x.home.ab)} <span class="dim">${esc(x.state === 'in' ? x.detail.replace(/ - /, ' ') : x.state === 'post' ? 'F' : new Date(x.date).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))}</span></button>`).join('');
   const pill = g.state === 'in' ? `<span class="pill"><i></i>LIVE</span>` : g.state === 'post' ? `<span class="pill off"><i></i>FINAL</span>` : `<span class="pill off"><i></i>${esc(clk(g))}</span>`;
   const CA = C('chart-a'), CH = C('chart-b');
   const closed = !!pm.closed, pmCh = pm.chg !== undefined ? pm.chg : pm.ch1h;
@@ -126,8 +136,8 @@ export function renderMarket() {
     <div class="mut sm" style="display:flex;gap:14px;margin:2px 0 10px"><span>━ Kalshi</span><span>┅ Polymarket</span>${g.state === 'in' && g.sit.dd ? `<span style="margin-left:auto">${esc(g.sit.dd)}</span>` : ''}</div>
     <table><thead><tr><th>Team</th><th class="r" title="Fair price: the midpoint of the bid and ask. Only a last trade when nobody quotes both sides (tagged last).">Chance</th><th class="r" title="Kalshi: change vs yesterday's close. Polymarket: change vs 1 hour ago.">Change <span class="dim sm">vs close</span></th><th class="r" title="The price to buy Yes right now">Yes ask</th><th class="r" title="The price to buy No right now">No ask</th><th class="r">Polymarket <span class="dim sm">1h</span></th><th class="r" title="Kalshi volume is in contracts">Volume</th></tr></thead><tbody>
     ${[['away', g.away, CA], ['home', g.home, CH]].map(([sd, t, col]) => { const x = k[sd]; const ps = pmSide(sd); return `<tr><td><img class="tav" src="${esc(t.logo)}" alt=""><b>${esc(t.name)}</b> <span class="mut sm">${esc(t.rec)}</span></td><td class="r ct"><span class="pct" style="color:${col}">${x ? chanceH(x) : '–'}</span></td><td class="r">${x ? chgH(x) : '–'}</td><td class="r">${yesH(x)}</td><td class="r">${noH(x)}</td><td class="r"><b>${chanceH(ps)}</b>${closed ? ' <i class="mtag" title="This Polymarket market is closed">closed</i>' : ` <span class="sm">${chgH(pmChg(sd), { base: '1h', sfx: 1 })}</span>`}</td><td class="r mut">${volH(x)}</td></tr>`; }).join('')}
-    ${L && L.margin != null ? `<tr><td><b>Spread: ${esc(L.margin >= 0 ? g.home.name : g.away.name)} ${sgn(-Math.abs(L.margin))}</b> <span class="mut sm" title="${IMPL}">Kalshi-implied median</span> ${lineAge}</td><td></td><td></td><td></td><td></td><td class="r mut sm">${L.away != null ? `implied ${esc(g.away.ab)} ${half(L.away)} · ${esc(g.home.ab)} ${half(L.home)}${L.clamped ? ' (raised to the live score)' : ''}` : ''}</td><td></td></tr>` : ''}
-    ${L && L.total != null ? `<tr><td><b>Total points: O/U ${half(L.total)}</b> <span class="mut sm" title="${IMPL}">Kalshi-implied median</span> ${lineAge}</td><td></td><td></td><td></td><td></td><td></td><td></td></tr>` : ''}
+    ${L && L.margin != null ? `<tr><td><b>Spread: ${esc(L.margin >= 0 ? g.home.name : g.away.name)} ${sgn(-Math.abs(L.margin))}</b> ${termH('Kalshi-implied median', IMPL, 'mut sm')} ${lineAge}</td><td></td><td></td><td></td><td></td><td class="r mut sm">${L.away != null ? `implied ${esc(g.away.ab)} ${half(L.away)} · ${esc(g.home.ab)} ${half(L.home)}${L.clamped ? ' (raised to the live score)' : ''}` : ''}</td><td></td></tr>` : ''}
+    ${L && L.total != null ? `<tr><td><b>Total points: O/U ${half(L.total)}</b> ${termH('Kalshi-implied median', IMPL, 'mut sm')} ${lineAge}</td><td></td><td></td><td></td><td></td><td></td><td></td></tr>` : ''}
     ${pmRow(pm.spread)}${pmRow(pm.total)}
     </tbody></table>`);
   el.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { setSelGame(b.dataset.g); renderMarket(); });
@@ -205,15 +215,31 @@ function ladderOf(tk) {
 }
 function ladderTable(it, tk) {
   const sl = isSleeper(it);
-  return `<div class="mlad"><div class="sm mut" style="margin:10px 0 4px"><b${sl ? ` title="${SLEEPER_TIP}"` : ''}>${esc(itemLabel(it))}</b> ladder · ${sl ? esc(SLEEPER_TIP) : 'chance and the price to buy Yes or No now'}</div>
+  return `<div class="mlad"><div class="sm mut" style="margin:10px 0 4px"><b${sl ? ` title="${SLEEPER_TIP}"` : ''}>${esc(itemLabel(it))}</b> ladder · ${sl ? esc(SLEEPER_TIP) : 'chance and the price to buy Yes or No now'} ${ageH(it.asOf, S && S.t)}</div>
     <table class="sm ladt"><thead><tr><th>Line</th><th class="r">Chance</th><th class="r" title="vs yesterday's close for Kalshi, 1 hour ago for Polymarket">Change</th><th class="r">Yes ask</th><th class="r">No ask</th><th class="r">Venue</th></tr></thead><tbody>
     ${it.ladder.map(m => { const off = settledRung(m); return `<tr class="${m.ticker === tk ? 'cur' : ''}"><td><b>${esc(m.line)}</b></td><td class="r">${chanceH(m)}</td><td class="r">${chgH(m, { off })}</td><td class="r">${yesH(m, off)}</td><td class="r">${noH(m, off)}</td><td class="r mut">${esc(m.venue || 'Kalshi')}</td></tr>`; }).join('')}
     </tbody></table></div>`;
 }
+// The headline is the snapshot's fair price for this rung (the number the ladder table shows), redrawn as snapshots arrive; the chart sits below it.
+let mtk = null, mHist = null;   // ticker of the open chart modal; its first price, its start time and its last candle once the history has loaded
+function modalHead() {
+  const { first, since, lb } = mHist, it = ladderOf(mtk), rung = it && it.ladder.find(r => r.ticker === mtk);
+  const off = settledRung(rung), fp = rung ? fairOf(rung).p : lb[1], d = fp == null ? null : Math.round((fp - first) * 100);
+  const bid = rung && fin(rung.bid) ? rung.bid : fin(lb[2]) ? lb[2] : null, ask = rung && fin(rung.ask) ? rung.ask : fin(lb[3]) ? lb[3] : null;
+  const dh = d === 0 ? `<span class="chg mut" title="No change since ${esc(since)}">–</span>` : d == null ? '' : `<span class="chg ${d > 0 ? 'up' : 'dn'}" title="${d > 0 ? '+' : '−'}${Math.abs(d)} pts since ${esc(since)}">${d > 0 ? '▲' : '▼'}${Math.abs(d)}</span>`;
+  return `<div class="it"><span class="k"><i style="background:var(--mkt)"></i>Yes chance</span><span class="v cmk">${rung ? chanceH(rung) : fp == null ? '–' : Math.round(fp * 100) + '%'}${off || d == null ? '' : `<span class="d">${dh}</span><span class="mut sm" style="margin-left:6px">since ${esc(since)}</span>`}</span></div>${bid != null && ask != null ? `<div class="it"><span class="k">Bid / Ask</span><span class="v" style="font-size:22px">${Math.round(bid * 100)}¢ / ${Math.round(ask * 100)}¢</span></div>` : ''}`;
+}
+export function refreshModal() {
+  if (mtk == null) return;
+  const it = ladderOf(mtk), l = $('mlad'), h = $('mhead');
+  if (it && l) setH(l, ladderTable(it, mtk));
+  if (mHist && h) setH(h, modalHead());
+}
 export async function openMarket(ticker, label) {
   const tok = ++openTok;
-  const item = ladderOf(ticker), rung = item && item.ladder.find(r => r.ticker === ticker);
-  const dlg = openDialog(`<div class="dlg wide"><div class="dlg-h"><h2 id="mTitle">${esc(label || ticker)}</h2><button id="mClose">Close</button></div><div class="mut sm" style="margin:4px 0 10px">Kalshi · ${esc(ticker)}</div><div id="mcv"><div class="mut">Loading price history…</div></div>${item ? ladderTable(item, ticker) : ''}</div>`, { labelledBy: 'mTitle', onClose: () => { openTok++; delete charts.modal; delete hover.modal; } });
+  const item = ladderOf(ticker);
+  mtk = ticker; mHist = null;
+  const dlg = openDialog(`<div class="dlg wide"><div class="dlg-h"><h2 id="mTitle">${esc(label || ticker)}</h2><button id="mClose">Close</button></div><div class="mut sm" style="margin:4px 0 10px">Kalshi price history <details class="mdet"><summary>Details</summary>Market id: ${esc(ticker)}</details></div><div id="mcv"><div class="mut">Loading price history…</div></div><div id="mlad">${item ? ladderTable(item, ticker) : ''}</div></div>`, { labelledBy: 'mTitle', onClose: () => { openTok++; mtk = null; mHist = null; delete charts.modal; delete hover.modal; } });
   $('mClose').onclick = () => dlg.close();
   let h = [];
   try { h = (await window.fl.mhist(ticker)) || []; } catch { h = null; }
@@ -222,7 +248,7 @@ export async function openMarket(ticker, label) {
   if (h === null) { setH(el, '<div class="mut">Could not load the price history. Close and open it again to retry.</div>'); return; }
   const pts = (Array.isArray(h) ? h : []).filter(x => x && fin(x[0]) && fin(x[1]));
   if (pts.length < 2) { setH(el, '<div class="mut">Not enough trading history yet for this line.</div>'); return; }
-  const last = pts[pts.length - 1][1], first = pts[0][1], d = Math.round((last - first) * 100);
+  const last = pts[pts.length - 1][1], first = pts[0][1];
   const base = pts[0][7] && fin(pts[0][7].ts) ? pts[0][7].ts : pts[0][0];
   const since = new Date(base).toLocaleString([], { weekday: (Date.now() - base) > 86400000 ? 'short' : undefined, hour: 'numeric', minute: '2-digit' });
   const W = Math.max(500, el.clientWidth || 800), H = 280, pl = 6, pr = 46, pt = 12, pb = 26, iw = W - pl - pr, ih = H - pt - pb;
@@ -231,10 +257,8 @@ export async function openMarket(ticker, label) {
   let path = `M${X(pts[0][0])},${Y(pts[0][1])}`; for (let i = 1; i < pts.length; i++) path += `H${X(pts[i][0])}V${Y(pts[i][1])}`; path += `H${X(t1)}`;
   const grid = [0, .25, .5, .75, 1].map(p => `<line x1="${pl}" x2="${pl + iw}" y1="${Y(p)}" y2="${Y(p)}" stroke="${C('grid')}" stroke-dasharray="2 4"/><text x="${W - 4}" y="${Y(p) + 4}" text-anchor="end" font-size="12" fill="${C('axis')}">${p * 100}%</text>`).join('');
   let ticks = ''; for (let i = 0; i <= 4; i++) { const t = t0 + (t1 - t0) * i / 4; ticks += `<text x="${X(t)}" y="${H - 6}" text-anchor="${i === 0 ? 'start' : i === 4 ? 'end' : 'middle'}" font-size="12" fill="${C('axis')}">${new Date(t).toLocaleString([], { weekday: (t1 - t0) > 86400000 ? 'short' : undefined, hour: 'numeric', minute: '2-digit' })}</text>`; }
-  const lb = pts[pts.length - 1], quote = fin(lb[2]) && fin(lb[3]);
-  const off = settledRung(rung);
-  const dh = d === 0 ? `<span class="chg mut" title="No change since ${esc(since)}">–</span>` : `<span class="chg ${d > 0 ? 'up' : 'dn'}" title="${d > 0 ? '+' : '−'}${Math.abs(d)} pts since ${esc(since)}">${d > 0 ? '▲' : '▼'}${Math.abs(d)}</span>`;
-  setH(el, `<div class="leg"><div class="it"><span class="k"><i style="background:var(--mkt)"></i>Yes chance</span><span class="v cmk">${Math.round(last * 100)}%${off ? '' : `<span class="d">${dh}</span><span class="mut sm" style="margin-left:6px">since ${esc(since)}</span>`}</span></div>${quote ? `<div class="it"><span class="k">Bid / Ask</span><span class="v" style="font-size:22px">${Math.round(lb[2] * 100)}¢ / ${Math.round(lb[3] * 100)}¢</span></div>` : ''}</div>
+  mHist = { first, since, lb: pts[pts.length - 1] };
+  setH(el, `<div class="leg" id="mhead">${modalHead()}</div>
     <div id="mcv2" class="hvw"></div>
     <div class="mut sm" style="margin-top:4px">Midpoint of bid and ask; the last trade where nobody quotes both sides.</div>`);
   const body = `${grid}${ticks}<path d="${path}" fill="none" stroke="${C('mkt')}" stroke-width="2.4"/><circle cx="${X(t1)}" cy="${Y(last)}" r="4.5" fill="${C('mkt')}"/>`;
