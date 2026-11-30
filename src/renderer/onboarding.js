@@ -30,7 +30,7 @@ function bannerOf(d, a) {
   if (d.needTeam && d.me) return { cls: 'note', html: wrap(`You haven't picked your team yet, so nothing here is marked as yours.`, btn('teamset', 'Pick your team')) };
   return { cls: '', html: '' };
 }
-function paintBanner(d, a) { const b = bannerOf(d, a); $('banner').className = b.cls; setH($('banner'), b.html); }
+function paintBanner(d, a) { const b = bannerOf(d, a), el = $('banner'); if (el.className !== b.cls) el.className = b.cls; setH(el, b.html); }
 
 export function renderChrome(d) {
   const a = authOf(d);
@@ -66,7 +66,7 @@ function picker(d) {
   const pn = picked ? teamName(d, picked.id) : null;
   return `<div class="onb onb-wide" aria-busy="${picked ? 'true' : 'false'}"><h2>${pn ? `Loading ${esc(pn)}…` : 'Which team is yours?'}</h2>
     <p class="onb-lead">Your ESPN login doesn't own a team in this league. Pick yours to see your matchup. You can change this later in Settings.</p>
-    <div class="onb-teams">${T.map(t => `<button class="onb-team${picked && picked.id === t.id ? ' sel' : ''}" data-fl="pick" data-id="${esc(t.id)}"${picked ? ' disabled' : ''}>${t.logo ? `<img class="onb-av" src="${esc(t.logo)}" alt="">` : `<span class="onb-av ini">${inits(t.name)}</span>`}<span class="onb-tn">${esc(t.name)}</span></button>`).join('')}</div>
+    <div class="onb-teams">${T.map(t => `<button class="onb-team${picked && picked.id === t.id ? ' sel' : ''}" data-fl="pick" data-id="${esc(t.id)}"${picked ? ' disabled' : ''}>${t.logo ? `<img class="onb-av" src="${esc(t.logo)}" alt="" data-ini="${inits(t.name)}" data-cls="onb-av ini">` : `<span class="onb-av ini">${inits(t.name)}</span>`}<span class="onb-tn">${esc(t.name)}</span></button>`).join('')}</div>
     <div class="onb-cta">${btn('switch', 'Switch account')}${btn('league', 'Change league')}</div></div>`;
 }
 
@@ -111,13 +111,14 @@ export function refreshLive() {
 const STEPS = [
   ['nMatch', 'Matchup', 'Your live score, win odds, lineups and the field for every game in play.'],
   ['nPlayers', 'Players', 'Every player in your matchup, with game logs and prop prices.'],
-  ['nMarket', 'Market', 'What Kalshi and Polymarket prices say about each player this week.'],
+  ['nMarket', 'Projections', 'What Kalshi and Polymarket prices say each player will score this week.'],
   ['nSeason', 'Season', 'Simulated standings, playoff odds and the bracket.']
 ];
 let tour = null;
 const tourSeen = () => { try { return localStorage.getItem('fl.tour') === '1'; } catch { return true; } };
 
-function maybeTour(d, a) { if (!tour && a === 'ok' && !d.needTeam && (d.me || d.bye) && !tourSeen()) startTour(); }
+const dialogShown = () => !$('modal').classList.contains('hid');
+function maybeTour(d, a) { if (!tour && a === 'ok' && !d.needTeam && !dialogShown() && (d.me || d.bye) && !tourSeen()) startTour(); }
 export function startTour() {
   try { localStorage.setItem('fl.tour', '1'); } catch {}
   tour = { i: 0 }; paintTour();
@@ -128,13 +129,15 @@ function paintTour() {
   document.querySelectorAll('.tour-on').forEach(x => x.classList.remove('tour-on'));
   const a = tour && $(STEPS[tour.i][0]);
   if (!a) { tour = null; el.classList.add('hid'); setH(el, ''); return; }
+  // never over a dialog or the team picker: the tour waits and comes back when they are gone
+  if (dialogShown() || (S && S.needTeam)) { el.classList.add('hid'); return; }
   const [, name, txt] = STEPS[tour.i], last = tour.i === STEPS.length - 1;
   a.classList.add('tour-on');
   setH(el, `<div class="tour-h">${tour.i + 1} of ${STEPS.length} · ${esc(name)}</div><p>${esc(txt)}</p><div class="tour-b">${last ? '<span></span>' : btn('tourSkip', 'Skip', 'link')}${btn('tourNext', last ? 'Done' : 'Next', 'primary')}</div>`);
   el.classList.remove('hid');
-  const r = a.getBoundingClientRect(), w = 280, left = Math.max(8, Math.min(r.left + r.width / 2 - w / 2, innerWidth - w - 8));
-  el.style.left = left + 'px'; el.style.top = Math.round(r.bottom + 10) + 'px'; el.style.setProperty('--ax', Math.round(r.left + r.width / 2 - left) + 'px');
-  const nb = el.querySelector('[data-fl="tourNext"]'); if (nb && $('modal').classList.contains('hid') && !el.contains(document.activeElement)) nb.focus();
+  const r = a.getBoundingClientRect(), w = Math.min(280, innerWidth - 16), left = Math.max(8, Math.min(r.left + r.width / 2 - w / 2, innerWidth - w - 8));
+  el.style.width = w + 'px'; el.style.left = left + 'px'; el.style.top = Math.round(r.bottom + 10) + 'px'; el.style.setProperty('--ax', Math.max(14, Math.min(w - 14, Math.round(r.left + r.width / 2 - left))) + 'px');
+  const nb = el.querySelector('[data-fl="tourNext"]'); if (nb && !el.contains(document.activeElement)) nb.focus();
 }
 
 /* ---------- events ---------- */
@@ -170,4 +173,5 @@ export function initOnboarding() {
     else if (e.key === 'Enter' && !e.target.closest('button, input, select, textarea, a')) act('tourNext');
   });
   window.addEventListener('resize', () => { if (tour) paintTour(); });
+  document.addEventListener('fldialog', () => { if (tour) paintTour(); });
 }

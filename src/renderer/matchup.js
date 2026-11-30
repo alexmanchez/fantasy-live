@@ -1,6 +1,6 @@
 /* Matchup page: render(), hero, ESPN win-probability chart, matchup strip, insights, league and standings widgets, head-to-head lineups. */
 
-import { setH, $, C, esc, f1, pc, TILE, logOnce } from './core.js';
+import { setH, $, C, esc, f1, fmt1, pc, logOnce, RB, PR } from './core.js';
 import { S, view, setView, setSelGame, viewingOther } from './state.js';
 import { renderGames } from './games.js';
 import { renderMarket } from './markets.js';
@@ -9,9 +9,11 @@ import { renderPlayers } from './players.js';
 import { renderSeason } from './season.js';
 import { renderFeed, renderTicker } from './feed.js';
 import { renderChrome, emptyHero } from './onboarding.js';
+import { reduced } from './motion.js';
 
 let showBench = false;
-let showWP = true; try { showWP = localStorage.getItem('showWP') !== '0'; } catch {}
+// the win-chance chart is collapsed by default on a short window, so the score and the first lineup rows stay on the first screen
+let showWP = innerHeight >= 800; try { const v = localStorage.getItem('showWP'); if (v != null) showWP = v === '1'; } catch {}
 
 /* Every widget renders inside its own try/catch: one throwing widget (bad data, bad saved state) must not stop the others.
    Returns true when nothing threw, so the entry only remembers a snapshot as "drawn" after a clean render. */
@@ -21,7 +23,7 @@ export function render() {
     ['chrome', () => renderChrome(d)],
     ['crumb', () => { $('crumb').textContent = d.week ? `${d.leagueName || 'League'} · Week ${d.week}` : 'NFL live'; }],
     ['viewing', renderViewing], ['strip', renderStrip], ['hero', renderHero], ['feed', renderFeed], ['ticker', renderTicker], ['lineups', renderH2H],
-    ['market', renderMarket], ['props', renderProps], ['insights', renderInsights], ['league', renderLeague], ['games', renderGames],
+    ['market', renderMarket], ['props', renderProps], ['insights', renderInsights], ['league', renderLeague], ['games', renderGames], ['secnav', renderSecNav],
     ['players', () => { if (view === 'players') renderPlayers(); }],
     ['marketTab', () => { if (view === 'market' && window.mktView) window.mktView.render(); }],
     ['season', () => { if (view === 'season') renderSeason(); }]
@@ -42,13 +44,15 @@ const proj = t => t.espn ?? t.live;
 const secs = t => { const s = Math.max(0, Math.round((Date.now() - t) / 1000)); return s < 60 ? s + ' seconds' : Math.round(s / 60) + ' minutes'; };
 // one headline projection per team (ESPN's live number), then only the numbers that add something
 function projCol(t) {
-  const out = [`<div><span class="pjl">Projected</span> <b>${f1(proj(t))}</b> <span class="pjs">${t.espn != null ? 'ESPN' : 'clock-based'}</span></div>`];
-  if (t.espn != null && t.live != null && Math.abs(t.live - t.espn) > 0.05) out.push(`<div class="pj2" title="Points scored plus ESPN's projection scaled by game time left.">Clock-based <b>${f1(t.live)}</b></div>`);
-  if (t.mktN > 0 && t.mkt != null) out.push(`<div class="pj2 bl" title="Starters with Kalshi props use the market-implied projection; the rest use ESPN's. ${t.mktAsOf ? 'Prices are ' + esc(secs(t.mktAsOf)) + ' old.' : 'Price age unknown.'}">Market <b>${f1(t.mkt)}</b> (${t.mktN}${t.mktOf ? '/' + t.mktOf : ''} starters priced)</div>`);
+  const out = [`<div><span class="pjl">Projected</span> <b>${f1(proj(t))}</b> <span class="pjs">${t.espn != null ? 'ESPN' : 'live'}</span></div>`];
+  if (t.espn != null && t.live != null && Math.abs(t.live - t.espn) > 0.05) out.push(`<div class="pj2" title="Points scored plus ESPN's projection scaled by the game time left.">Live, time-weighted <b>${f1(t.live)}</b></div>`);
+  if (t.mktN > 0 && t.mkt != null) out.push(`<div class="pj2 cmk" title="Starters with Kalshi props use the market-implied projection; the rest use ESPN's. ${t.mktAsOf ? 'Prices are ' + esc(secs(t.mktAsOf)) + ' old.' : 'Price age unknown.'}">Market <b>${f1(t.mkt)}</b> (${t.mktN}${t.mktOf ? '/' + t.mktOf : ''} starters priced)</div>`);
   return out.join('');
 }
 const part = (name, t) => { const b = []; if (t.liveN) b.push(`${t.liveN} playing`); if (t.leftN) b.push(`${t.leftN} to play`); return `${name}: ${b.join(', ') || 'none left'}`; };
 
+// the three states of a game for my players, as shape as well as colour: live = filled circle, done = filled square, upcoming = hollow circle
+const DOT = { LIVE: ['live', 'playing now'], PRE: ['pre', 'yet to play'], FINAL: ['done', 'done'], BYE: ['done', 'bye'] };
 function renderHero() {
   const d = S, el = $('hero');
   if (!d.me) { setH(el, emptyHero(d)); return; }
@@ -56,24 +60,28 @@ function renderHero() {
   const anyLive = all.some(x => x.g.state === 'LIVE');
   const allDone = all.length > 0 && all.every(x => x.g.state === 'FINAL' || x.g.state === 'BYE');
   const pill = anyLive ? `<span class="pill"><i></i>LIVE</span>` : allDone ? `<span class="pill off"><i></i>FINAL</span>` : `<span class="pill off"><i></i>UPCOMING</span>`;
-  const dots = s => `<div class="dots">${[...s.S].sort((a, b) => ord(a) - ord(b)).map(x => `<i class="${x.g.state === 'LIVE' ? 'live' : x.g.state === 'PRE' ? '' : 'done'}" title="${esc(x.n)}"></i>`).join('')}</div>`;
-  const logo = t => t.logo ? `<img src="${esc(t.logo)}" alt="">` : `<div class="ph ini">${esc((t.name || '?').split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase())}</div>`;
-  const rec = t => `${esc(t.rec)}${t.streak ? ` · <span class="${String(t.streak)[0] === 'W' ? 'g' : 'p'}">${esc(t.streak)}</span>` : ''}`;
+  const dots = s => `<div class="dots" role="img" aria-label="${esc(s.name)}: ${s.liveN || 0} playing, ${s.leftN || 0} yet to play, ${s.doneN || 0} done">${[...s.S].sort((a, b) => ord(a) - ord(b)).map(x => { const k = DOT[x.g.state] || DOT.PRE; return `<i class="${k[0]}" title="${esc(x.n)}: ${k[1]}"></i>`; }).join('')}</div>`;
+  const logo = t => { const ini = esc((t.name || '?').split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase()); return t.logo ? `<img src="${esc(t.logo)}" alt="" data-ini="${ini}" data-cls="ph ini">` : `<div class="ph ini" aria-hidden="true">${ini}</div>`; };
+  const rec = t => `${esc(t.rec)}${t.streak ? ` · <span class="${String(t.streak)[0] === 'W' ? 'up' : 'dn'}">${esc(t.streak)}</span>` : ''}`;
   const lead = me.act >= op.act, diff = me.act - op.act, gap = proj(op) - proj(me);
   const a = esc(me.name), b = esc(op.name);
   const result = Math.abs(diff) < 0.05 ? 'Final: tied'
     : mine ? `Final: you ${diff > 0 ? 'won' : 'lost'} by ${f1(Math.abs(diff))}` : `Final: ${diff > 0 ? a : b} beat ${diff > 0 ? b : a} by ${f1(Math.abs(diff))}`;
   const sub = allDone ? `<div class="subrow fin"><span class="res">${result}</span></div>`
-    : `<div class="subrow"><div class="pjc">${projCol(me)}</div><div class="pjm">${gap <= 0 ? `${mine ? 'Projected' : a + ' projected'} to win by <b class="g">${f1(-gap)}</b>` : `${mine ? 'Need' : a + ' needs'} <b class="gold">${f1(gap)}</b> more than projected`}</div><div class="pjc r">${projCol(op)}</div></div>`;
+    : `<div class="subrow"><div class="pjc">${projCol(me)}</div><div class="pjm">${gap <= 0 ? `${mine ? 'Projected' : a + ' projected'} to win by <b class="up">${f1(-gap)}</b>` : `${mine ? 'Need' : a + ' needs'} <b class="gold">${f1(gap)}</b> more than projected`}</div><div class="pjc r">${projCol(op)}</div></div>`;
+  const w = me.winProb != null ? pc(me.winProb) : null, ln = mine ? 'You' : a, lo = mine ? 'Opponent' : b;
+  const win = w == null ? '' : `<div class="wcb"><div class="wc-h"><span class="wc-t">Win chance</span><span class="mut sm">from ESPN</span><button class="seg" id="tWP" aria-expanded="${showWP}" aria-controls="wpcv">${showWP ? 'Hide chart' : 'Show chart'}</button></div>
+      <div class="wpbar"><span class="cme wpl"><b>${ln} ${w}%</b></span><div class="wpt" role="img" aria-label="Win chance: ${esc(mine ? 'you' : me.name)} ${w} percent, ${esc(mine ? 'opponent' : op.name)} ${100 - w} percent"><i style="width:${w}%"></i></div><span class="copp wpl r"><b>${100 - w}% ${lo}</b></span></div>
+      ${showWP ? '<div id="wpcv"></div>' : ''}</div>`;
   setH(el, `
-    <div class="hero-top"><div class="tile">${TILE}</div><div><div class="kick">Fantasy football · Week ${esc(d.week)}</div><h1>${a} vs ${b}</h1></div><button class="seg" id="tWP" style="margin-left:auto;border:1px solid var(--line2)">${showWP ? 'Hide' : 'Show'} ESPN win %</button>${pill}</div>
+    <div class="hero-top"><h1 title="Fantasy football, week ${esc(d.week)}">${a} vs ${b}</h1>${pill}</div>
     <div class="score">
-      <div class="tm">${logo(me)}<div style="min-width:0"><div class="nm">${a}</div><div class="rc">${rec(me)}</div>${dots(me)}</div></div>
+      <div class="tm">${logo(me)}<div class="tmb"><div class="nm">${a}</div><div class="rc">${rec(me)}</div>${dots(me)}</div></div>
       <div class="mid"><div class="big"><span class="${lead ? 'lead' : 'trail'}">${f1(me.act)}</span><span class="dash">–</span><span class="${lead ? 'trail' : 'lead'}">${f1(op.act)}</span></div>
-        <div class="status">${allDone ? '' : `${part(mine ? 'You' : a, me)} · ${part(mine ? 'Opp' : b, op)}`}</div></div>
-      <div class="tm r">${logo(op)}<div style="min-width:0"><div class="nm">${b}</div><div class="rc">${rec(op)}</div>${dots(op)}</div></div>
+        <div class="status">${allDone ? '' : `${part(mine ? 'You' : a, me)} · ${part(mine ? 'Opponent' : b, op)}`}</div></div>
+      <div class="tm r">${logo(op)}<div class="tmb"><div class="nm">${b}</div><div class="rc">${rec(op)}</div>${dots(op)}</div></div>
     </div>
-    ${showWP && me.winProb != null ? `<div class="wpbar"><span class="g"><b>${pc(me.winProb)}%</b></span><div class="wpt"><i style="width:${pc(me.winProb)}%"></i></div><span class="p"><b>${100 - pc(me.winProb)}%</b></span></div><div class="mut sm" style="text-align:center;margin-top:2px">ESPN chance to win</div><div id="wpcv"></div>` : ''}
+    ${win}
     ${sub}`);
   drawWP();
 }
@@ -90,43 +98,52 @@ function renderInsights() {
   const roots = bg.filter(x => x.net > 0).sort((a, b) => b.net - a.net).slice(0, 3);
   const sweats = bg.filter(x => x.net < 0).sort((a, b) => a.net - b.net).slice(0, 3);
   const gap = (d.op.espn ?? d.op.live) - (d.me.espn ?? d.me.live);
-  let html = `<div class="h"><span>Insights</span></div><div class="ins">`;
+  let html = `<div class="h"><span>${mine ? 'What you need' : 'What this team needs'}</span></div><div class="ins">`;
   const who = mine ? 'You need' : `${esc(d.me.name)} needs`;
   html += gap > 0 ? `<div class="al warn">${who} <b>${f1(gap)}</b> more points than projected.</div>` : `<div class="al good">${mine ? 'Projected' : esc(d.me.name) + ' projected'} to win by <b>${f1(-gap)}</b>.</div>`;
-  html += `<div class="al">Players left: ${mine ? 'you' : esc(d.me.name)} <b>${d.me.leftN}</b> to play + <b>${d.me.liveN}</b> live · ${mine ? 'them' : esc(d.op.name)} <b>${d.op.leftN}</b> + <b>${d.op.liveN}</b> live.</div>`;
+  html += `<div class="al">Players left: ${mine ? 'you' : esc(d.me.name)} <b>${d.me.leftN}</b> to play + <b>${d.me.liveN}</b> playing · ${mine ? 'them' : esc(d.op.name)} <b>${d.op.leftN}</b> + <b>${d.op.liveN}</b> playing.</div>`;
   if (mine) for (const a of d.alerts || []) html += `<div class="al ${a.lvl}">${a.html}</div>`;   // lineup advice is about my lineup only
   html += `</div>`;
   if (roots.length || sweats.length) {
-    html += `<div class="h" style="margin-top:14px"><span>Games that swing it</span><span class="sm" style="text-transform:none;letter-spacing:0">${mine ? 'your points left minus theirs' : `${esc(d.me.name)} points left minus ${esc(d.op.name)}'s`}</span></div>`;
-    html += [...roots, ...sweats].map(x => `<div class="root"><span><b>${lbl(x.g)}</b> <span class="mut sm">${esc(x.g.state === 'in' ? x.g.detail : new Date(x.g.date).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))}</span><br><span class="sm mut">${x.me.map(p => esc(p.n)).join(', ') || '—'} <span class="dim">vs</span> ${x.op.map(p => esc(p.n)).join(', ') || '—'}</span></span><b class="${x.net > 0 ? 'g' : 'p'}">${x.net > 0 ? '+' : ''}${f1(x.net)}</b></div>`).join('');
+    html += `<div class="h" style="margin-top:14px"><span>Games with the most points left</span><span class="sm hsub">${mine ? 'your points left minus theirs' : `${esc(d.me.name)} points left minus ${esc(d.op.name)}'s`}</span></div>`;
+    html += [...roots, ...sweats].map(x => `<div class="root"><span><b>${lbl(x.g)}</b> <span class="mut sm">${esc(x.g.state === 'in' ? x.g.detail : new Date(x.g.date).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))}</span><br><span class="sm mut">${x.me.map(p => esc(p.n)).join(', ') || '—'} <span class="dim">vs</span> ${x.op.map(p => esc(p.n)).join(', ') || '—'}</span></span><b class="${x.net > 0 ? 'up' : 'dn'}">${x.net > 0 ? '+' : ''}${f1(x.net)}</b></div>`).join('');
   }
   setH($('insights'), html);
-  setH($('swings'), `<div class="h"><span>Biggest swings still to come</span></div>${(d.swings || []).length ? `<table class="pr">${d.swings.map(x => `<tr><td>${x.head ? `<img class="hs" src="${esc(x.head)}" alt="">` : ''}<span class="${x.who === 'me' ? 'g' : 'p'}">${x.who === 'me' ? '▲' : '▼'}</span> <b>${esc(x.n)}</b> <span class="mut sm">${esc(x.pos)} · ${esc(x.g.vs)} · ${x.g.state === 'LIVE' ? esc(x.g.clock || 'live') : esc(x.g.kick)}</span></td><td class="r"><span class="pts">+${f1(x.rem)}</span></td></tr>`).join('')}</table>` : `<div class="mut">Nothing left to play.</div>`}`);
+  setH($('swings'), `<div class="h"><span>Plays that could flip it</span></div>${(d.swings || []).length ? `<table class="pr">${d.swings.map(x => `<tr><td>${x.head ? `<img class="hs" src="${esc(x.head)}" alt="">` : ''}<span class="who ${x.who === 'me' ? 'cme' : 'copp'}">${x.who === 'me' ? (mine ? 'YOU' : 'TEAM') : 'OPP'}</span> <b>${esc(x.n)}</b> <span class="mut sm">${esc(x.pos)} · ${esc(x.g.vs)} · ${x.g.state === 'LIVE' ? esc(x.g.clock || 'live') : esc(x.g.kick)}</span></td><td class="r"><span class="pts">+${f1(x.rem)}</span></td></tr>`).join('')}</table>` : `<div class="mut">Nothing left to play.</div>`}`);
 }
 
 // fantasy team avatar (ESPN logo, or initials when a team has none)
-const teamLogo = t => t && t.logo ? `<img class="tlg" src="${esc(t.logo)}" alt="">` : `<span class="tlg ini">${esc(((t && t.name) || '?').split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase())}</span>`;
+const teamLogo = t => { const ini = esc(((t && t.name) || '?').split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase()); return t && t.logo ? `<img class="tlg" src="${esc(t.logo)}" alt="" data-ini="${ini}" data-cls="tlg ini">` : `<span class="tlg ini" aria-hidden="true">${ini}</span>`; };
 function renderLeague() {
   const d = S;
   if (!d.league) { setH($('league'), ''); setH($('standings'), ''); return; }
-  setH($('league'), `<div class="h"><span>League scoreboard</span><span class="sm" style="text-transform:none;letter-spacing:0">score · live proj · click a matchup to view it</span></div><table>${d.league.map(m => {
+  setH($('league'), `<div class="h"><span>League scoreboard</span><span class="sm hsub">score · projected · select a matchup to view it</span></div><table>${d.league.map(m => {
     const mine = m.h.id === d.myId || m.a.id === d.myId;
-    const r = (t, o) => `<div style="display:flex;justify-content:space-between;gap:8px"><span class="tnm ${t.live > o.live ? '' : 'mut'}">${teamLogo(t)}${esc(t.name)}</span><span><b>${f1(t.act)}</b> <span class="mut">proj ${f1(t.live)}</span></span></div>`;
-    return `<tr class="${mine ? 'me-row' : ''} clk2" data-mu="${mine ? d.myId : m.h.id}"><td>${r(m.h, m.a)}${r(m.a, m.h)}</td></tr>`;
+    const r = (t, o) => `<div class="lgr"><span class="tnm ${t.live > o.live ? '' : 'mut'}">${teamLogo(t)}<span class="ell">${esc(t.name)}</span></span><span class="nw"><b>${f1(t.act)}</b> <span class="mut">projected ${f1(t.live)}</span></span></div>`;
+    return `<tr class="${mine ? 'me-row' : ''} clk2" ${RB} data-mu="${mine ? d.myId : m.h.id}"><td>${r(m.h, m.a)}${r(m.a, m.h)}</td></tr>`;
   }).join('')}</table>`);
   const byId = {}; for (const m of d.league) { byId[m.h.id] = m.h; byId[m.a.id] = m.a; }
-  const n1 = v => v != null && isFinite(v) ? (Math.round(v * 10) / 10).toFixed(1) : '–';
-  setH($('standings'), `<div class="h"><span>Standings if this week plays out</span><span class="sm" style="text-transform:none;letter-spacing:0">top ${d.playoff} make it · ties broken by points for</span></div><table class="stbl"><thead><tr><th>#</th><th>Team</th><th class="r">W-L${d.week > 1 ? ` (Wk ${d.week - 1})` : ' now'}</th><th class="r">Proj W-L${d.week ? ` (Wk ${d.week})` : ''}</th><th class="r" title="Season points for, with this week's live projection added">Proj PF</th><th class="r" title="Season points against, with this week's opponent's live projection added">Proj PA</th></tr></thead><tbody>${d.standings.map((r, i) => `<tr class="${r.id === d.myId ? 'me-row' : ''} ${i === d.playoff - 1 ? 'cut' : ''}"><td>${i + 1}</td><td><span class="tnm">${teamLogo(byId[r.id] || r)}${esc(r.name)}</span></td><td class="r mut">${r.w}-${r.l}</td><td class="r"><b>${Math.round(r.xw)}-${r.w + r.l + 1 - Math.round(r.xw)}</b></td><td class="r">${n1(r.pf)}</td><td class="r mut">${n1(r.pa)}</td></tr>`).join('')}</tbody></table>`);
+  if (d.standingsOff) { setH($('standings'), `<div class="h"><span>Standings if this week plays out</span></div><div class="mut">Regular season is over. See the Season tab for the playoff picture.</div>`); return; }
+  // records as W-L, with -T only when there is a tie
+  const rec = (w, l, t) => w == null ? '–' : `${w}-${l}${t > 0 ? '-' + t : ''}`;
+  setH($('standings'), `<div class="h"><span>Standings if this week plays out</span><span class="sm hsub">top ${d.playoff} make it · ties broken by points for</span></div><table class="stbl"><thead><tr><th>#</th><th>Team</th><th class="r"${d.week > 1 ? ` title="Record after week ${d.week - 1}"` : ''}>Now</th><th class="r"${d.week ? ` title="Record if week ${d.week} ends as projected"` : ''}>Projected</th><th class="r" title="Season points for, with this week's projection added">Projected PF</th><th class="r" title="Season points against, with this week's opponent's projection added">Projected PA</th></tr></thead><tbody>${d.standings.map((r, i) => `<tr class="${r.id === d.myId ? 'me-row' : ''} ${i === d.playoff - 1 ? 'cut' : ''}"><td>${i + 1}</td><td><span class="tnm">${teamLogo(byId[r.id] || r)}<span class="ell">${esc(r.name)}</span></span></td><td class="r mut nw">${rec(r.w, r.l, r.t)}</td><td class="r nw"><b>${rec(r.pw, r.pl, r.pt)}</b></td><td class="r">${fmt1(r.pf)}</td><td class="r mut">${fmt1(r.pa)}</td></tr>`).join('')}</tbody></table>`);
 }
 
 /* ---------- head-to-head lineup ---------- */
 const SLOT_ORD = ['QB', 'RB', 'WR', 'TE', 'FLEX', 'D/ST', 'K'];
-export function mktTip(m) { return `Market-implied from Kalshi props (${(m.cov || []).join(', ')}); everything else from ESPN. Floor/ceiling = 10th/90th percentile.`; }
-function mktLine(x) { const m = x.mkt; return m ? `<div class="sm bl" data-mkp="${x.id}" style="cursor:pointer" title="${esc(mktTip(m))} Click for the breakdown.">mkt ${f1(m.mean)} <span class="dim">${f1(m.floor)}–${f1(m.ceil)}</span></div>` : ''; }
+export function mktTip(m) {
+  const from = Array.isArray(m.coverage) ? m.coverage.filter(c => c.src === 'market').map(c => c.label) : m.cov || [];
+  return `Market-implied from Kalshi props (${from.join(', ')}); everything else from ESPN. P10–P90 is the range 80% of simulated outcomes fall in.`;
+}
+const BAND_TIP = '80% of simulated outcomes fall in this range';
+function mktLine(x) {
+  const m = x.mkt; if (!m) return '';
+  return `<div class="sm cmk mkl" ${RB} data-mkp="${x.id}" title="${esc(mktTip(m))} Select for the breakdown.">Market ${f1(m.mean)}${m.quality === 'thin' ? '<i class="mtag thin" title="Few or wide market prices behind this projection">thin market</i>' : ''}</div><div class="sm dim" title="${BAND_TIP}">P10–P90 ${f1(m.p10 ?? m.floor)}–${f1(m.p90 ?? m.ceil)}</div>`;
+}
 export function pts(x) {
-  if (x.g.state === 'PRE') return `<span class="pts dim">–</span><div class="mut sm">proj ${f1(x.proj)}</div>${mktLine(x)}`;
+  if (x.g.state === 'PRE') return `<span class="pts dim">–</span><div class="mut sm">Projected ${f1(x.proj)}</div>${mktLine(x)}`;
   if (x.g.state === 'BYE') return `<span class="pts dim">BYE</span>`;
-  return `<span class="pts">${f1(x.act)}</span><div class="mut sm">${x.g.state === 'LIVE' ? 'proj ' + f1(x.live) : 'final'}</div>${x.g.state === 'LIVE' ? mktLine(x) : ''}`;
+  return `<span class="pts">${f1(x.act)}</span><div class="mut sm">${x.g.state === 'LIVE' ? 'Projected ' + f1(x.live) : 'final'}</div>${x.g.state === 'LIVE' ? mktLine(x) : ''}`;
 }
 export function gameOfAb(ab) { return (S.games || []).find(g => g.home.ab === ab || g.away.ab === ab); }
 function phase(x) {
@@ -159,13 +176,13 @@ export function stat(x) {
   const ph = phase(x);
   const when = x.g.state === 'PRE' ? x.g.kick : x.g.state === 'LIVE' ? (x.g.clock || 'live') : x.g.state === 'FINAL' ? 'Final' : '';
   const chip = ph ? `<span class="chip ${ph.c}">${ph.t}</span>` : '';
-  const brk = x.brk && x.g.state !== 'PRE' ? `<div class="bl2">${esc(x.brk.head)}</div><div class="brk">${x.brk.items.map(i => `<span class="${i.pts > 0 ? 'g' : i.pts < 0 ? 'p' : 'mut'}">${i.n > 1 ? i.n + ' ' : ''}${esc(i.l)}${i.n > 1 && !/PA|YA/.test(i.l) ? 's' : ''} ${i.pts > 0 ? '+' : ''}${(Math.round(i.pts * 10) / 10)}</span>`).join('')}</div>` : '';
+  const brk = x.brk && x.g.state !== 'PRE' ? `<div class="bl2">${esc(x.brk.head)}</div><div class="brk">${x.brk.items.map(i => `<span class="${i.pts > 0 ? 'up' : i.pts < 0 ? 'dn' : 'mut'}">${esc(i.text ?? i.l)} ${i.pts > 0 ? '+' : ''}${(Math.round(i.pts * 10) / 10)}</span>`).join('')}</div>` : '';
   return `${chip}<span class="mut sm">${esc(x.g.vs)} · ${esc(when)}</span>${brk || (x.box && x.box.line ? `<div class="bl2">${esc(x.box.line)}</div>` : '')}`;
 }
 function pcell(x, right) {
   if (!x) return `<td class="pc2 ${right ? 'rt' : ''}"><span class="dim">—</span></td><td class="pp ${right ? 'lt' : ''}"></td>`;
-  const who = `<div class="pn"><span class="lnk" data-pid="${x.id}"><b>${esc(x.n)}</b></span> <span class="mut sm">${esc(x.pos)} · ${esc(x.g.ab)}</span>${x.inj && x.inj !== 'ACTIVE' ? ` <span class="inj">${esc(x.inj[0])}</span>` : ''}</div>${stat(x)}`;
-  const img = x.head ? `<img class="hs2" src="${esc(x.head)}" alt="" data-pid="${x.id}">` : `<div class="hs2 ph2"></div>`;
+  const who = `<div class="pn"><span class="lnk" ${RB} data-pid="${x.id}"><b>${esc(x.n)}</b></span> <span class="mut sm">${esc(x.pos)} · ${esc(x.g.ab)}</span>${x.inj && x.inj !== 'ACTIVE' ? ` <span class="inj">${esc(x.inj[0])}</span>` : ''}</div>${stat(x)}`;
+  const img = x.head ? `<img class="hs2" src="${esc(x.head)}" alt="" data-pid="${x.id}">` : `<div class="hs2 ph2" aria-hidden="true"></div>`;
   return right ? `<td class="pp lt">${pts(x)}</td><td class="pc2 rt"><div class="cell r">${img}<div>${who}</div></div></td>` : `<td class="pc2"><div class="cell">${img}<div>${who}</div></div></td><td class="pp">${pts(x)}</td>`;
 }
 function pairs(a, b, slots) {
@@ -179,7 +196,7 @@ function pairs(a, b, slots) {
 function renderH2H() {
   const el = $('h2h');
   if (!S.me) { setH(el, ''); return; }
-  setH(el, `<div class="h"><span>Lineups</span><span class="sm" style="text-transform:none;letter-spacing:0">live box score from ESPN · click a player for his page</span></div>` + h2hTable(S.me, S.op, showBench) + `<div style="text-align:center;margin-top:8px"><button class="seg" id="tBench">${showBench ? 'Hide bench' : 'Show bench'}</button></div>`);
+  setH(el, `<div class="h"><span>Lineups</span><span class="sm hsub">live box score from ESPN · select a player for the player page</span></div>` + h2hTable(S.me, S.op, showBench) + `<div style="text-align:center;margin-top:8px"><button class="seg" id="tBench">${showBench ? 'Hide bench' : 'Show bench'}</button></div>`);
   $('tBench').onclick = () => { showBench = !showBench; renderH2H(); };
 }
 function h2hTable(me, op, bench) {
@@ -189,9 +206,9 @@ function h2hTable(me, op, bench) {
   const bn = [];
   const A = [...(me.bn || [])].sort((x, y) => y.live - x.live), B = [...(op.bn || [])].sort((x, y) => y.live - x.live);
   for (let i = 0; i < Math.max(A.length, B.length); i++) bn.push(['BN', A[i], B[i]]);
-  return `<table class="h2h"><thead><tr><th>${esc(me.name)}</th><th class="pp">PTS</th><th class="sl"></th><th class="pp lt">PTS</th><th class="rt">${esc(op.name)}</th></tr></thead><tbody>
+  return `<table class="h2h"><thead><tr><th>${esc(me.name)}</th><th class="pp">pts</th><th class="sl"><span class="vh">Slot</span></th><th class="pp lt">pts</th><th class="rt">${esc(op.name)}</th></tr></thead><tbody>
     ${rows.map(r => row(r)).join('')}
-    <tr class="tot"><td><b>Total</b> <span class="mut sm">proj ${f1(me.espn ?? me.live)}</span></td><td class="pp"><span class="pts big2">${f1(me.act)}</span></td><td class="sl"></td><td class="pp lt"><span class="pts big2">${f1(op.act)}</span></td><td class="rt"><span class="mut sm">proj ${f1(op.espn ?? op.live)}</span> <b>Total</b></td></tr>
+    <tr class="tot"><td><b>Total</b> <span class="mut sm">Projected ${f1(me.espn ?? me.live)}</span></td><td class="pp"><span class="pts big2">${f1(me.act)}</span></td><td class="sl"></td><td class="pp lt"><span class="pts big2">${f1(op.act)}</span></td><td class="rt"><span class="mut sm">Projected ${f1(op.espn ?? op.live)}</span> <b>Total</b></td></tr>
     ${bench ? bn.map(r => row(r, true)).join('') : ''}
     </tbody></table>`;
 }
@@ -202,21 +219,30 @@ function h2hTable(me, op, bench) {
 const WP_GAP = 120000;
 let wpRange = 'ALL', wpHover = null, wpGeo = null, wpRaf = 0;
 const wpAt = (pts, t) => { let v = null; for (const p of pts) { if (p[0] <= t) v = p[1]; else break; } return v; };
+const cut = (t, n) => { const x = String(t || ''); return x.length > n ? x.slice(0, n - 1) + '…' : x; };
 function drawWP() {
   const wrap = $('wpcv'); if (!wrap || !S || !S.me) return;
   let h = (S.hist || []).filter(p => p.wp != null);
-  const now = Date.now();
+  const now = Date.now(), mine = !viewingOther(S);
   if (S.me.winProb != null) h = h.concat([{ t: now, wp: S.me.winProb, me: S.me.act, op: S.op.act }]);
-  if (wpRange !== 'ALL') { const cut = now - { '1H': 3.6e6, '3H': 3 * 3.6e6 }[wpRange]; const b4 = h.filter(p => p.t < cut).pop(); h = (b4 ? [{ ...b4, t: cut }] : []).concat(h.filter(p => p.t >= cut)); }
-  const W = Math.max(300, wrap.clientWidth || 800), H = 170, pl = 6, pr = 46, pt = 10, pb = 24, iw = W - pl - pr, ih = H - pt - pb;
+  if (wpRange !== 'ALL') { const c = now - { '1H': 3.6e6, '3H': 3 * 3.6e6 }[wpRange]; const b4 = h.filter(p => p.t < c).pop(); h = (b4 ? [{ ...b4, t: c }] : []).concat(h.filter(p => p.t >= c)); }
+  const W = Math.max(300, wrap.clientWidth || 800), H = 150, pl = 38, pr = 128, pt = 10, pb = 24, iw = W - pl - pr, ih = H - pt - pb;
   const t0 = h.length ? h[0].t : now - 60000, t1 = Math.max(now, t0 + 60000);
   const X = t => pl + iw * (t - t0) / (t1 - t0), Y = p => pt + ih * (1 - p);
   wpGeo = { W, pl, iw, t0, t1 };
   // a gap of more than two minutes (sleep, app closed) breaks the line instead of drawing a flat stretch across it
   const step = f => h.map((p, i) => i === 0 || p.t - h[i - 1].t > WP_GAP ? `M${X(p.t)},${Y(f(p))}h.1` : `H${X(p.t)}V${Y(f(p))}`).join('');
-  const grid = [0, .5, 1].map(p => `<line x1="${pl}" x2="${pl + iw}" y1="${Y(p)}" y2="${Y(p)}" stroke="${C('grid')}" stroke-dasharray="2 4"/><text x="${W - 4}" y="${Y(p) + 4}" text-anchor="end" font-size="11" fill="${C('axis')}">${p * 100}%</text>`).join('');
-  let ticks = ''; for (let i = 0; i <= 4; i++) { const t = t0 + (t1 - t0) * i / 4; ticks += `<text x="${X(t)}" y="${H - 6}" text-anchor="${i === 0 ? 'start' : i === 4 ? 'end' : 'middle'}" font-size="11" fill="${C('axis')}">${new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</text>`; }
+  const grid = [0, .5, 1].map(p => `<line x1="${pl}" x2="${pl + iw}" y1="${Y(p)}" y2="${Y(p)}" stroke="${C('grid')}" stroke-dasharray="2 4"/><text x="${pl - 5}" y="${Y(p) + 4}" text-anchor="end" font-size="12" fill="${C('axis')}">${p * 100}%</text>`).join('');
+  let ticks = ''; for (let i = 0; i <= 4; i++) { const t = t0 + (t1 - t0) * i / 4; ticks += `<text x="${X(t)}" y="${H - 6}" text-anchor="${i === 0 ? 'start' : i === 4 ? 'end' : 'middle'}" font-size="12" fill="${C('axis')}">${new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</text>`; }
   const ptsMe = h.map(p => [p.t, p.wp]), ptsOp = h.map(p => [p.t, 1 - p.wp]);
+  // direct labels at the end of each line: who the line is, and where it stands now
+  let ends = '';
+  if (h.length) {
+    const w = h[h.length - 1].wp; let ym = Y(w), yo = Y(1 - w);
+    if (Math.abs(ym - yo) < 16) { const mid = (ym + yo) / 2, up = ym < yo ? -1 : 1; ym = mid + up * 8; yo = mid - up * 8; }
+    const lab = (y, txt, col) => `<text x="${pl + iw + 10}" y="${y + 4}" font-size="12" font-weight="700" fill="${col}">${esc(txt)}</text>`;
+    ends = lab(ym, `${mine ? 'You' : cut(S.me.name, 11)} ${Math.round(w * 100)}%`, C('me')) + lab(yo, `${mine ? 'Opp' : cut(S.op.name, 11)} ${Math.round((1 - w) * 100)}%`, C('opp'));
+  }
   let cross = '', tip = '';
   if (wpHover != null && h.length) {
     const t = Math.max(t0, Math.min(t1, wpHover)), x = X(t), rows = [[S.me.name, C('me'), wpAt(ptsMe, t)], [S.op.name, C('opp'), wpAt(ptsOp, t)]].filter(r => r[2] != null);
@@ -225,17 +251,39 @@ function drawWP() {
     const pos = x / W > 0.6 ? `right:${((1 - x / W) * 100).toFixed(2)}%;margin-right:12px` : `left:${(x / W * 100).toFixed(2)}%;margin-left:12px`;
     tip = `<div class="ctip" style="${pos};top:10px"><div class="mut">${esc(new Date(t).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }))}</div>${rows.map(r => `<div><i style="background:${r[1]}"></i>${esc(r[0])} <b>${Math.round(r[2] * 100)}%</b></div>`).join('')}${q && q.me != null ? `<div class="mut">Score ${f1(q.me)} – ${f1(q.op)}</div>` : ''}</div>`;
   }
-  setH(wrap, `<div style="display:flex;justify-content:flex-end;margin-top:8px" class="segs">${['1H', '3H', 'ALL'].map(r => `<button class="seg wpr ${r === wpRange ? 'on' : ''}" data-r="${r}">${r}</button>`).join('')}</div>
-    <div id="wpsvg" style="position:relative"><svg class="chart-svg" style="height:${H}px" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">${grid}${ticks}
+  setH(wrap, `<div class="segs wpr-segs">${['1H', '3H', 'ALL'].map(r => `<button class="seg wpr ${r === wpRange ? 'on' : ''}" data-r="${r}"${PR(r === wpRange)}>${r}</button>`).join('')}</div>
+    <div id="wpsvg" class="wpsvg"><svg class="chart-svg" style="height:${H}px" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Win chance over time for both teams">${grid}${ticks}
     <path d="${step(p => 1 - p.wp)}" fill="none" stroke="${C('opp')}" stroke-width="2" stroke-linecap="round"/><path d="${step(p => p.wp)}" fill="none" stroke="${C('me')}" stroke-width="2.6" stroke-linecap="round"/>
-    ${h.length ? `<circle cx="${X(t1)}" cy="${Y(h[h.length - 1].wp)}" r="4.5" fill="${C('me')}"/>` : ''}
+    ${h.length ? `<circle cx="${X(t1)}" cy="${Y(h[h.length - 1].wp)}" r="4.5" fill="${C('me')}"/>` : ''}${ends}
     ${h.length < 3 ? `<text x="${pl + iw / 2}" y="${pt + 16}" text-anchor="middle" font-size="12" fill="${C('axis')}">Builds up while the app is open (ESPN updates its odds every few seconds)</text>` : ''}${cross}</svg>${tip}</div>`);
 }
 const schedWP = () => { if (!wpRaf) wpRaf = requestAnimationFrame(() => { wpRaf = 0; try { drawWP(); } catch (e) { logOnce('wp', e); } }); };
+
+/* ---------- section nav under the hero: Lineups · Game · Markets · Props · League ---------- */
+// Targets are found by id, so it works with any widget order the user dragged to. The current section is the one the reading line is in.
+const SECS = [['w-h2h', 'Lineups'], ['w-market', 'Game'], ['mk-chart', 'Markets'], ['w-props', 'Props'], ['w-lg', 'League']];
+let secOn = null, secRaf = 0;
+const secLive = id => { const e = $(id); return e && e.getClientRects().length && e.offsetHeight > 20 ? e : null; };
+function renderSecNav() {
+  const el = $('secnav'); if (!el) return;
+  const list = S && S.me ? SECS.filter(([id]) => secLive(id)) : [];
+  if (!list.length) { setH(el, ''); return; }
+  if (!list.some(x => x[0] === secOn)) secOn = list[0][0];
+  setH(el, list.map(([id, lbl]) => `<button class="seg${id === secOn ? ' on' : ''}" data-sec="${id}"${id === secOn ? ' aria-current="true"' : ''}>${lbl}</button>`).join(''));
+}
+function spySections() {
+  secRaf = 0;
+  const nav = $('secnav'); if (!nav || !nav.firstChild || document.hidden) return;
+  const line = nav.getBoundingClientRect().bottom + 24;
+  let best = null, bd = 1e9;
+  for (const [id] of SECS) { const e = secLive(id); if (!e) continue; const r = e.getBoundingClientRect(); const d = r.top <= line && r.bottom > line ? 0 : r.top > line ? r.top - line : 1e6 + line - r.bottom; if (d < bd) { bd = d; best = id; } }
+  if (best && best !== secOn) { secOn = best; renderSecNav(); }
+}
 export function initMatchup() {
   document.addEventListener('click', e => {
     if (e.target.closest('#tWP')) { showWP = !showWP; try { localStorage.setItem('showWP', showWP ? '1' : '0'); } catch {} try { renderHero(); } catch (er) { logOnce('hero', er); } return; }
-    const r = e.target.closest('.wpr'); if (r) { wpRange = r.dataset.r; schedWP(); }
+    const r = e.target.closest('.wpr'); if (r) { wpRange = r.dataset.r; schedWP(); return; }
+    const sc = e.target.closest('[data-sec]'); if (sc) { const t = $(sc.dataset.sec); if (t) { secOn = sc.dataset.sec; renderSecNav(); t.scrollIntoView({ behavior: reduced() ? 'auto' : 'smooth', block: 'start' }); } }
   });
   document.addEventListener('mousemove', e => {
     const svg = wpGeo && e.target.closest && e.target.closest('#wpsvg svg'); if (!svg) return;
@@ -248,23 +296,41 @@ export function initMatchup() {
     wpHover = null; schedWP();
   });
   window.addEventListener('resize', schedWP);
+  // the strip has no visible scrollbar room: the wheel scrolls it sideways
+  $('strip').addEventListener('wheel', e => { const s = $('strip'); if (s.scrollWidth > s.clientWidth && Math.abs(e.deltaY) > Math.abs(e.deltaX)) { s.scrollLeft += e.deltaY; e.preventDefault(); } }, { passive: false });
+  window.addEventListener('scroll', () => { if (!secRaf) secRaf = requestAnimationFrame(spySections); }, { passive: true });
 }
 
-/* ---------- matchup strip (switch the whole Matchup page to any game) ---------- */
-let pendingFocus = null;
+/* ---------- league strip: one row of matchup chips; select one to switch the whole Matchup page to it ---------- */
+let pendingFocus = null, stripShown = null;
 export function focusTeam(tid) {
   pendingFocus = tid; setSelGame(null); showBench = false;
   setView('match'); window.fl.focus(tid); renderStrip(); window.scrollTo(0, 0);
+}
+// live / final / upcoming for one fantasy matchup, from the state of both rosters' games
+function stripStatus(m) {
+  const all = [...(m.h.S || []), ...(m.a.S || [])];
+  if (all.some(x => x.g.state === 'LIVE')) return ['live', 'live'];
+  if (all.length && all.every(x => x.g.state === 'FINAL' || x.g.state === 'BYE')) return ['done', 'final'];
+  return ['pre', 'upcoming'];
 }
 function renderStrip() {
   const el = $('strip'); if (!el) return;
   if (!S || !S.league) { setH(el, ''); return; }
   const fid = pendingFocus != null ? pendingFocus : (S.focusId || S.myId);
   if (pendingFocus != null && S.focusId === pendingFocus) pendingFocus = null;
-  const lg = [...S.league].sort((a, b) => ((b.h.id === S.myId || b.a.id === S.myId) - (a.h.id === S.myId || a.a.id === S.myId)));
-  el.style.setProperty('--sn', lg.length); el.style.setProperty('--sh', Math.ceil(lg.length / 2));
-  const tl = t => t.logo ? `<img src="${esc(t.logo)}" alt="">` : `<span class="ini">${esc((t.name || '?').split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase())}</span>`;
-  setH(el, lg.map(m => { const on = m.h.id === fid || m.a.id === fid, mine = m.h.id === S.myId || m.a.id === S.myId;
-    const row = t => `<div class="sr" ${mine ? '' : `data-mu="${t.id}"`}>${tl(t)}<span class="sn ${t.id === S.myId ? 'g' : ''}">${esc(t.name)}</span><b>${(Math.round(t.act * 100) / 100).toFixed(2)}</b></div>`;
-    return `<div class="sm3 ${on ? 'on' : ''} ${mine ? 'mine' : ''}" data-mu="${mine ? S.myId : m.h.id}">${row(m.h)}${row(m.a)}</div>`; }).join(''));
+  const has = m => m.h.id === S.myId || m.a.id === S.myId;
+  const lg = [...S.league].sort((a, b) => has(b) - has(a));
+  const chip = m => {
+    const on = m.h.id === fid || m.a.id === fid, mine = has(m), [st, stTxt] = stripStatus(m);
+    const [t1, t2] = mine && m.a.id === S.myId ? [m.a, m.h] : [m.h, m.a];   // my team is always the first row of my chip
+    const tie = f1(t1.act) === f1(t2.act) && t1.act !== t2.act, sc = t => tie ? (Math.round(t.act * 100) / 100).toFixed(2) : f1(t.act);
+    const w1 = t1.winProb != null ? t1.winProb : t2.winProb != null ? 1 - t2.winProb : null;
+    const row = (t, lead) => `<span class="mc-r${lead ? ' lead' : ''}"><span class="mc-n">${t.id === S.myId ? '<i class="mc-you">YOU</i>' : ''}<span class="ell">${esc(t.name)}</span></span><b>${sc(t)}</b></span>`;
+    const lead1 = t1.act >= t2.act;
+    const label = `${t1.name} ${sc(t1)}, ${t2.name} ${sc(t2)}, ${stTxt}${w1 != null ? `, win chance ${pc(w1)} percent for ${t1.name}` : ''}${mine ? ', your matchup' : ''}`;
+    return `<button class="mc${on ? ' on' : ''}${mine ? ' mine' : ''}" data-mu="${mine ? S.myId : m.h.id}" aria-pressed="${on}" aria-label="${esc(label)}" title="${esc(`${stTxt}: view this matchup${w1 != null ? ` · win chance ${t1.name} ${pc(w1)}%` : ''}`)}"><span class="mc-st ${st}" aria-hidden="true"></span><span class="mc-tms">${row(t1, lead1)}${row(t2, !lead1)}</span>${w1 != null ? `<span class="mc-wp" aria-hidden="true"><i style="width:${pc(w1)}%"></i></span>` : ''}</button>`;
+  };
+  setH(el, lg.map(chip).join(''));
+  if (stripShown !== fid) { stripShown = fid; const on = el.querySelector('.mc.on'); if (on) on.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
 }

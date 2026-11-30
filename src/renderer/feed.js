@@ -1,7 +1,8 @@
 /* Point-updates feed and the rolling Big Plays ticker. */
 
-import { setH, $, esc, f1, agoAttr, agoText, refreshAgo } from './core.js';
+import { setH, $, esc, f1, agoAttr, agoText, refreshAgo, RB, PR } from './core.js';
 import { S } from './state.js';
+import { reduced } from './motion.js';
 
 /* ---------- point-change feed ---------- */
 let feedMode = 'match';
@@ -13,8 +14,8 @@ export function renderFeed() {
   const F = (S.feed || []).filter(x => feedMode === 'league' || x.mine || x.opp);
   // keep the reader's place: if they've scrolled down, new updates arriving on top must not push the list
   const fe0 = el.querySelector('.feed'), st0 = fe0 ? fe0.scrollTop : 0, sh0 = fe0 ? fe0.scrollHeight : 0, mode0 = el.dataset.mode;
-  setH(el, `<div class="h"><span>Point updates</span><span class="segs"><button class="seg fm ${feedMode === 'match' ? 'on' : ''}" data-f="match">My matchup</button><button class="seg fm ${feedMode === 'league' ? 'on' : ''}" data-f="league">League</button></span></div>
-    <div class="feed">${F.slice(0, 300).map(x => `<div class="fi ${x.mine ? 'mine' : x.opp ? 'opp' : ''}">${x.head ? `<img src="${esc(x.head)}" alt="" data-pid="${x.id}">` : '<div class="ph2" style="width:34px;height:34px"></div>'}<div class="fb"><div><b class="lnk" data-pid="${x.id}">${esc(x.n)}</b> <span class="mut sm">${esc(x.pos)} · ${esc(x.ab)} · ${esc(x.team)}</span></div>${playLine(x)}</div><div class="fd"><b class="${x.d >= 0 ? 'g' : 'p'}">${x.d >= 0 ? '+' : ''}${f1(x.d)}</b><div class="dim sm">${f1(x.act)} pts · ${ago(x.t)}</div></div>${x.tot != null ? `<div class="ftot" data-mu="${x.tid}"><span class="${x.mine ? 'g' : x.opp ? 'p' : ''}">${esc(x.team)}</span> <b>${f1(x.tot)}</b> <span class="dim">–</span> <b>${f1(x.oppTot)}</b> <span class="mut">${esc(x.oppName)}</span></div>` : ''}</div>`).join('') || '<div class="mut sm" style="padding:8px 0">Scoring changes show up here the moment ESPN posts them.</div>'}</div>`);
+  setH(el, `<div class="h"><span>Live feed</span><span class="segs"><button class="seg fm ${feedMode === 'match' ? 'on' : ''}" data-f="match"${PR(feedMode === 'match')}>This matchup</button><button class="seg fm ${feedMode === 'league' ? 'on' : ''}" data-f="league"${PR(feedMode === 'league')}>League</button></span></div>
+    <div class="feed">${F.slice(0, 300).map(x => `<div class="fi ${x.mine ? 'mine' : x.opp ? 'opp' : ''}">${x.head ? `<img src="${esc(x.head)}" alt="" data-pid="${x.id}">` : '<div class="ph2 fph" aria-hidden="true"></div>'}<div class="fb"><div><b class="lnk" ${RB} data-pid="${x.id}">${esc(x.n)}</b> <span class="mut sm">${esc(x.pos)} · ${esc(x.ab)} · ${esc(x.team)}</span></div>${playLine(x)}</div><div class="fd"><b class="${x.d >= 0 ? 'up' : 'dn'}">${x.d >= 0 ? '+' : ''}${f1(x.d)}</b><div class="dim sm">${f1(x.act)} pts · ${ago(x.t)}</div></div>${x.tot != null ? `<div class="ftot" ${RB} data-mu="${x.tid}"><span class="${x.mine ? 'cme' : x.opp ? 'copp' : ''}">${esc(x.team)}</span> <b>${f1(x.tot)}</b> <span class="dim">–</span> <b>${f1(x.oppTot)}</b> <span class="mut">${esc(x.oppName)}</span></div>` : ''}</div>`).join('') || '<div class="mut sm pad8">Scoring changes show up here the moment ESPN posts them.</div>'}</div>`);
   const fe1 = el.querySelector('.feed');
   if (fe1) { if (mode0 !== feedMode) fe1.scrollTop = 0; else if (st0 > 2) fe1.scrollTop = st0 + (fe1.scrollHeight - sh0); }
   el.dataset.mode = feedMode;
@@ -35,7 +36,7 @@ function tickerInner(x) {
   return `${x.head ? `<img src="${esc(x.head)}" alt="">` : ''}
     <div class="tcb"><div class="tcl1"><b class="tn">${esc(x.n)}</b> <span class="tteam">${esc(x.team)}</span>${x.tot != null ? ` <span class="tt">${f1(x.tot)}–${f1(x.oppTot)}</span>` : ''} <span class="tag">${x.mine ? 'YOUR PLAYER' : x.opp ? 'OPPONENT' : ''}</span><span class="tago" ${agoAttr(x.t, 't')}>${agoText(x.t, 't')}</span></div>
     ${txt ? `<div class="tcl2" title="${esc(x.corr ? 'ESPN changed this player\'s stats without a new play' : x.play)}">${esc(txt)}</div>` : ''}</div>
-    <div class="tpts ${x.d >= 0 ? 'g' : 'p'}">${x.d >= 0 ? '+' : ''}${f1(x.d)}<span>PTS</span></div>`;
+    <div class="tpts ${x.d >= 0 ? 'up' : 'dn'}">${x.d >= 0 ? '+' : ''}${f1(x.d)}<span>pts</span></div>`;
 }
 // Merge repeat entries for the same play (ESPN often posts one play in several small updates),
 // drop plays older than 30 minutes when newer ones exist, then keep the most recent per team, newest first.
@@ -64,7 +65,7 @@ function drawTicker() {
   setH(tk, `${head}<div class="tview" tabindex="0" role="region" aria-label="Big plays ticker"><div class="ttrack" data-ks>${TK.q.map(e => {
     if (e.sp) return `<div class="tsp" id="${e.id}" style="width:${e.w}px"></div>`;
     const x = TK.byK.get(e.k) || e.x; e.x = x;
-    return `<div class="${tickerCls(x)}" id="${e.id}" data-k="${esc(e.k)}" data-pid="${x.id}">${tickerInner(x)}</div>`;
+    return `<div class="${tickerCls(x)}" id="${e.id}" data-k="${esc(e.k)}" ${RB} data-pid="${x.id}">${tickerInner(x)}</div>`;
   }).join('')}</div></div>`);
   TK.tr = tk.querySelector('.ttrack');
   if (tk._h !== before) measureTicker();
@@ -121,15 +122,22 @@ function wireTicker(tk) {
   tk.addEventListener('focusout', () => { TK.focus = false; ensureLoop(); });
   document.addEventListener('visibilitychange', ensureLoop);
   window.addEventListener('resize', () => { measureTicker(); });
+  document.addEventListener('flmotion', () => { if (S) renderTicker(); });
+}
+// reduced motion: the same items as a plain row that scrolls by hand, no crawl
+function drawStaticTicker(F) {
+  const tk = $('ticker2');
+  setH(tk, `${head}<div class="tview tview-static" tabindex="0" role="region" aria-label="Big plays ticker">${F.length ? `<div class="ttrack">${F.map(x => `<div class="${tickerCls(x)}" data-k="${esc(x.k)}" ${RB} data-pid="${x.id}">${tickerInner(x)}</div>`).join('')}</div>` : '<div class="tempty">No point updates in your matchup yet. New scoring plays will show here.</div>'}</div>`);
 }
 export function renderTicker() {
   const tk = $('ticker2'); if (!tk || !S) return;
   if (!TK.wired) wireTicker(tk);
   const F = tickerPlays(S.feed || []);
+  if (reduced()) { TK.q = []; TK.pending = []; TK.off = 0; TK.cur = 0; TK.tr = null; TK.list = F; TK.byK = new Map(F.map(x => [x.k, x])); drawStaticTicker(F); return; }
   const first = !TK.primed; TK.primed = true;
   for (const x of F) if (!TK.seen.has(x.k)) {
     TK.seen.add(x.k);
-    if (!first) { TK.newIds.add(x.k); TK.pending.push(x.k); setTimeout(() => { TK.newIds.delete(x.k); drawTicker(); }, 60000); }
+    if (!first) { TK.newIds.add(x.k); TK.pending.push(x.k); setTimeout(() => { TK.newIds.delete(x.k); if (reduced()) drawStaticTicker(TK.list); else drawTicker(); }, 60000); }
   }
   TK.list = F; TK.byK = new Map(F.map(x => [x.k, x]));
   if (!F.length) { TK.q = []; TK.pending = []; TK.off = 0; TK.cur = 0; drawTicker(); return; }

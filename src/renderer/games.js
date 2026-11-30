@@ -1,7 +1,7 @@
 /* Sidebar game cards, the small SVG field, field position (spot), Kalshi live-data helpers and the Around the NFL list. */
 
-import { setH, $, esc, f1, BALL, half, sgn, ORD } from './core.js';
-import { S } from './state.js';
+import { setH, $, esc, f1, BALL, half, sgn, ORD, RB } from './core.js';
+import { S, viewingOther } from './state.js';
 import { gcField } from './gamecast.js';
 import { DRAG, gameOrder } from './layout.js';
 import { GC } from './gcengine.js';
@@ -143,37 +143,65 @@ export function kl(g) {
 }
 // The game with Kalshi's score, clock and down-and-distance when its feed is fresh; otherwise ESPN's own values and no Kalshi live data.
 export function mg(g0) { const K = kl(g0); return K && g0.state === 'in' ? { ...g0, detail: g0.half ? g0.detail : K.detail, away: { ...g0.away, score: K.away }, home: { ...g0.home, score: K.home }, sit: { ...g0.sit, dd: K.dd || g0.sit.dd, last: K.last || g0.sit.last } } : g0.klive ? { ...g0, klive: null } : g0; }
-function gameCard(g0) {
-  const d = S, K = kl(g0);
-  const g = mg(g0);
-  const bg = d.byGame && d.byGame[g.id];
-  const live = g.state === 'in', sp = live ? spot(g) : null;
-  const ballA = sp && sp.possAway ? '<span class="poss">●</span>' : '', ballH = sp && sp.possHome ? '<span class="poss">●</span>' : '';
-  const k = g.kalshi, pm = g.pm;
-  const ew = g.espnHomeWP;
-  const net = bg ? bg.net : 0, sumRem = a => a.reduce((t, p) => t + Math.max(0, p.rem || 0), 0);
-  const myRem = bg ? sumRem(bg.me) : 0, opRem = bg ? sumRem(bg.op) : 0;
-  const chips = bg ? [...bg.me.map(p => `<span class="pc">${esc(p.n)} <b>${f1(p.act)}</b>${p.rem > .2 ? ` <span class="mut">→${f1(p.live)}</span>` : ''}</span>`), ...bg.op.map(p => `<span class="pc op">${esc(p.n)} <b>${f1(p.act)}</b>${p.rem > .2 ? ` <span class="mut">→${f1(p.live)}</span>` : ''}</span>`)].join('') : '';
-  return `<div class="gc ${live ? 'live' : ''} clk2" data-gid="${g.id}">
-    <div class="row">
-      <div class="t"><img src="${esc(g.away.logo)}" alt=""><div><div class="ab">${esc(g.away.ab)}${ballA}</div><div class="rec">${esc(g.away.rec)}</div></div><div class="sc" style="margin-left:auto">${g.state === 'pre' ? '' : g.away.score}</div></div>
-      <div class="clk" data-clk="${K ? 'kalshi' : 'espn'}">${live ? `<span class="g">${esc(g.detail)}</span>${K ? '<i class="ktag" title="Score and clock from Kalshi\'s live feed, updated within the last 20 seconds">KALSHI LIVE</i>' : ''}` : g.state === 'post' ? 'Final' : esc(new Date(g.date).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))}<div class="mut">${esc(g.tv || '')}</div></div>
-      <div class="t r"><img src="${esc(g.home.logo)}" alt=""><div><div class="ab">${ballH}${esc(g.home.ab)}</div><div class="rec">${esc(g.home.rec)}</div></div><div class="sc" style="margin-right:auto">${g.state === 'pre' ? '' : g.home.score}</div></div>
-    </div>
-    ${live && (g.sit.dd || g.sit.red || K) ? `<div class="dd"><span><b>${esc(g.sit.dd)}</b>${K && K.review ? ' <span class="rz">UNDER REVIEW</span>' : ''}</span><span>${g.sit.red ? '<span class="rz">RED ZONE</span> ' : ''}${K ? `<span class="tos" title="Timeouts left: ${esc(g.away.ab)} ${K.toA ?? '?'}, ${esc(g.home.ab)} ${K.toH ?? '?'}">${toDots(g.away.ab, K.toA)} ${toDots(g.home.ab, K.toH)}</span>` : ''}</span></div>` : '<div style="height:8px"></div>'}
-    ${live ? gcField(g.id, g, null, true) : field(g)}
-    <div class="mk">
+// my players in one game, as chips: mine solid, the opponent's dashed (shape, not only colour)
+function playerChips(bg) {
+  if (!bg) return '';
+  const chip = (p, op) => `<span class="pc${op ? ' op' : ''}" title="${op ? 'Opponent: ' : ''}${esc(p.n)}">${esc(p.n)} <b>${f1(p.act)}</b>${p.rem > .2 ? ` <span class="mut">→${f1(p.live)}</span>` : ''}</span>`;
+  const h = [...bg.me.map(p => chip(p, false)), ...bg.op.map(p => chip(p, true))].join('');
+  return h ? `<div class="chips">${h}</div>` : '';
+}
+// the Kalshi / Polymarket / ESPN win-chance rows and the implied lines
+function marketRows(g, live) {
+  const k = g.kalshi, pm = g.pm, ew = g.espnHomeWP;
+  return `<div class="mk">
       <span></span><span class="mut sm">${esc(g.away.ab)}</span><span class="mut sm">${esc(g.home.ab)}</span>
       <span class="src" title="Kalshi fair price (midpoint of bid and ask); the arrow is the change vs yesterday's close">KALSHI</span>${oddsCell(fairOf(k && k.away).p, kpx(k && k.away))}${oddsCell(fairOf(k && k.home).p, kpx(k && k.home))}
       <span class="src" title="Polymarket fair price">POLY</span>${oddsCell(pmSide(pm, 'away').p, `<span>${chanceH(pmSide(pm, 'away'))}</span>`)}${oddsCell(pmSide(pm, 'home').p, `<span>${chanceH(pmSide(pm, 'home'))}</span>`)}
       ${ew != null ? `<span class="src">ESPN</span>${oddsCell(1 - ew, `<b>${Math.round((1 - ew) * 100)}%</b>`)}${oddsCell(ew, `<b>${Math.round(ew * 100)}%</b>`)}` : ''}
       ${klineRows(k && k.lines, live)}
+    </div>`;
+}
+// A live game. dense = the compact multi-game card: score, clock, down and distance, the small field and my players.
+function gameCard(g0, dense) {
+  const d = S, K = kl(g0);
+  const g = mg(g0);
+  const bg = d.byGame && d.byGame[g.id];
+  const live = g.state === 'in', sp = live ? spot(g) : null;
+  const ballA = sp && sp.possAway ? '<span class="poss" title="Has the ball">●</span>' : '', ballH = sp && sp.possHome ? '<span class="poss" title="Has the ball">●</span>' : '';
+  const net = bg ? bg.net : 0, sumRem = a => a.reduce((t, p) => t + Math.max(0, p.rem || 0), 0);
+  const myRem = bg ? sumRem(bg.me) : 0, opRem = bg ? sumRem(bg.op) : 0;
+  const other = viewingOther(d), A = other ? esc(d.me.name) : 'you', B = other ? esc(d.op.name) : 'opp';
+  return `<div class="gc ${live ? 'live' : ''}${dense ? ' dense' : ''} clk2" ${RB} data-gid="${g.id}" aria-label="${esc(`${g.away.ab} ${g.away.score}, ${g.home.ab} ${g.home.score}, ${g.detail}. Open this game`)}">
+    <div class="row">
+      <div class="t"><img src="${esc(g.away.logo)}" alt=""><div><div class="ab">${esc(g.away.ab)}${ballA}</div><div class="rec">${esc(g.away.rec)}</div></div><div class="sc" style="margin-left:auto">${g.state === 'pre' ? '' : g.away.score}</div></div>
+      <div class="clk" data-clk="${K ? 'kalshi' : 'espn'}">${live ? `<span class="tlive">${esc(g.detail)}</span>${K ? '<i class="ktag" title="Score and clock from Kalshi\'s live feed, updated within the last 20 seconds">KALSHI LIVE</i>' : ''}` : g.state === 'post' ? 'Final' : esc(new Date(g.date).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))}<div class="mut">${esc(g.tv || '')}</div></div>
+      <div class="t r"><img src="${esc(g.home.logo)}" alt=""><div><div class="ab">${ballH}${esc(g.home.ab)}</div><div class="rec">${esc(g.home.rec)}</div></div><div class="sc" style="margin-right:auto">${g.state === 'pre' ? '' : g.home.score}</div></div>
     </div>
-    ${live && g.sit.last ? `<div class="lp" title="${esc(g.sit.last)}">Last play: ${esc(g.sit.last)}</div>` : ''}
-    ${chips ? `<div class="chips">${chips}</div>` : ''}
-    ${bg && g.state !== 'post' && Math.abs(net) > .2 ? `<div class="sm" style="margin-top:6px" title="Projected fantasy points your players and your opponent's players still have left to score in this game. The difference is how much this game should move your matchup from here.">Still to score here: you <b>${f1(myRem)}</b> · opp <b>${f1(opRem)}</b> · <b class="${net > 0 ? 'g' : 'p'}">+${f1(Math.abs(net))} for ${net > 0 ? 'you' : 'them'}</b></div>` : ''}
+    ${live && (g.sit.dd || g.sit.red || K) ? `<div class="dd"><span><b>${esc(g.sit.dd)}</b>${K && K.review ? ' <span class="rz">UNDER REVIEW</span>' : ''}</span><span>${g.sit.red ? '<span class="rz">RED ZONE</span> ' : ''}${K && !dense ? `<span class="tos" title="Timeouts left: ${esc(g.away.ab)} ${K.toA ?? '?'}, ${esc(g.home.ab)} ${K.toH ?? '?'}">${toDots(g.away.ab, K.toA)} ${toDots(g.home.ab, K.toH)}</span>` : ''}</span></div>` : '<div class="gap8"></div>'}
+    ${live ? gcField(g.id, g, null, true) : field(g)}
+    ${dense ? '' : marketRows(g, live)}
+    ${!dense && live && g.sit.last ? `<div class="lp" title="${esc(g.sit.last)}">Last play: ${esc(g.sit.last)}</div>` : ''}
+    ${playerChips(bg)}
+    ${!dense && bg && g.state !== 'post' && Math.abs(net) > .2 ? `<div class="sm still" title="Projected fantasy points ${other ? `${esc(d.me.name)}'s players and ${esc(d.op.name)}'s players` : `your players and your opponent's players`} still have left to score in this game. The difference is how much this game should move the matchup from here.">Still to score here: ${A} <b>${f1(myRem)}</b> · ${B} <b>${f1(opRem)}</b> · <b class="${net > 0 ? 'up' : 'dn'}">+${f1(Math.abs(net))} for ${net > 0 ? A : B}</b></div>` : ''}
   </div>`;
 }
+// A game that has not started: teams, kickoff, the market rows and my players in it.
+function upcomingCard(g) {
+  const bg = S.byGame && S.byGame[g.id], t = x => `<span class="t"><img src="${esc(x.logo)}" alt=""><b class="ab">${esc(x.ab)}</b><span class="rec">${esc(x.rec)}</span></span>`;
+  const when = new Date(g.date).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+  return `<div class="gc gc-up clk2" ${RB} data-gid="${g.id}" aria-label="${esc(`${g.away.ab} at ${g.home.ab}, ${when}. Open this game`)}">
+    <div class="gcu">${t(g.away)}<span class="mut">at</span>${t(g.home)}<span class="gcu-k">${esc(when)}${g.tv ? ` · ${esc(g.tv)}` : ''}</span></div>
+    ${marketRows(g, false)}${playerChips(bg)}
+  </div>`;
+}
+// A finished game: one line with the score and my players' points
+function finalRow(g) {
+  const bg = S.byGame && S.byGame[g.id], aw = g.away.score > g.home.score, hw = g.home.score > g.away.score;
+  const pl = bg ? [...bg.me.map(p => [p, false]), ...bg.op.map(p => [p, true])].map(([p, o]) => `<span class="pc${o ? ' op' : ''}" title="${o ? 'Opponent: ' : ''}${esc(p.n)}">${esc(p.n)} <b>${f1(p.act)}</b></span>`).join('') : '';
+  return `<div class="gfr clk2" ${RB} data-gid="${g.id}" aria-label="${esc(`Final: ${g.away.ab} ${g.away.score}, ${g.home.ab} ${g.home.score}. Open this game`)}"><span class="gfr-s${aw ? ' w' : ''}"><img src="${esc(g.away.logo)}" alt="">${esc(g.away.ab)} <b>${g.away.score}</b></span><span class="gfr-s${hw ? ' w' : ''}"><img src="${esc(g.home.logo)}" alt="">${esc(g.home.ab)} <b>${g.home.score}</b></span><span class="gfr-p">${pl}</span></div>`;
+}
+let finUser = null, multiPref = false;
+try { multiPref = localStorage.getItem('fl.multi') === '1'; } catch {}
 export function renderGames() {
   const d = S, all = d.games || [];
   const so = g => ({ in: 0, pre: 1, post: 2 }[g.state] ?? 3) * 1e13 + new Date(g.date).getTime();
@@ -182,17 +210,28 @@ export function renderGames() {
   // live first, then upcoming, then final; a dragged order only applies inside each group
   const grp = g => ({ in: 0, pre: 1, post: 2 }[g.state] ?? 3);
   const go = gameOrder(); mine.sort((a, b) => { if (grp(a) !== grp(b)) return grp(a) - grp(b); const ia = go.indexOf(String(a.id)), ib = go.indexOf(String(b.id)); if (ia >= 0 || ib >= 0) return (ia < 0 ? 1e9 : ia) - (ib < 0 ? 1e9 : ib); return so(a) - so(b); });
-  $('gcount').textContent = mine.length ? `${mine.filter(g => g.state === 'in').length} live · ${mine.length} total` : '';
-  if (!DRAG.on) setH($('games'), mine.length ? mine.map(g => `<div class="gwrap" data-wg="${g.id}">${gameCard(g).replace('<div class="gc ', '<div class="gc ')}</div>`).join('') : `<div class="card empty">No games to show yet.</div>`);
+  const live = mine.filter(g => g.state === 'in'), up = mine.filter(g => g.state === 'pre'), fin = mine.filter(g => g.state === 'post'), rest0 = mine.filter(g => grp(g) > 2);
+  const multi = multiPref && live.length >= 3;
+  document.body.classList.toggle('multi', multi);
+  setH($('gcount'), mine.length ? `${live.length} live · ${up.length} upcoming · ${fin.length} final${live.length >= 3 ? ` <button class="seg" id="gMulti" aria-pressed="${multi}" title="Smaller live cards so all of them fit on the screen">Compact</button>` : ''}` : '');
+  const finOpen = finUser ?? (live.length + up.length + rest0.length === 0);
+  const card = g => `<div class="gwrap" data-wg="${g.id}">${g.state === 'in' ? gameCard(g, multi) : g.state === 'pre' ? upcomingCard(g) : gameCard(g, false)}</div>`;
+  if (!DRAG.on) setH($('games'), mine.length ? [...live, ...up, ...rest0].map(card).join('') + (fin.length ? `<div class="gfin"><button class="gfin-h" id="gFin" aria-expanded="${finOpen}">Final (${fin.length}) <span aria-hidden="true">${finOpen ? '▾' : '▸'}</span></button>${finOpen ? fin.map(finalRow).join('') : ''}</div>` : '') : `<div class="card empty">No games to show yet.</div>`);
   const rest = all.filter(g => !mine.includes(g)).sort((a, b) => so(a) - so(b));
   setH($('ticker'), rest.map(g => {
     const k = g.kalshi;
     const kp = s => { const q = fairOf(s).p; return q == null ? '–' : `${Math.round(q * 100)}%`; };
-    return `<div class="tk clk2" data-gid="${g.id}"><div class="tt"><span><img src="${esc(g.away.logo)}" alt="">${esc(g.away.ab)}</span><span><img src="${esc(g.home.logo)}" alt="">${esc(g.home.ab)}</span></div>
+    return `<div class="tk clk2" ${RB} data-gid="${g.id}"><div class="tt"><span><img src="${esc(g.away.logo)}" alt="">${esc(g.away.ab)}</span><span><img src="${esc(g.home.logo)}" alt="">${esc(g.home.ab)}</span></div>
       <div class="kp"><b>${g.state === 'pre' ? '' : g.away.score}</b><b>${g.state === 'pre' ? '' : g.home.score}</b></div>
       <div class="kp"><span>${kp(k && k.away)}</span><span>${kp(k && k.home)}</span></div>
-      <div class="mut sm" style="grid-column:1/-1">${esc(g.state === 'in' ? (g.detail + (g.sit.dd ? ' · ' + g.sit.dd : '')) : g.state === 'post' ? g.detail : new Date(g.date).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }))}</div></div>`;
-  }).join('') || '<div class="mut" style="padding:8px 0">—</div>');
+      <div class="mut sm tk-d">${esc(g.state === 'in' ? (g.detail + (g.sit.dd ? ' · ' + g.sit.dd : '')) : g.state === 'post' ? g.detail : new Date(g.date).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }))}</div></div>`;
+  }).join('') || '<div class="mut sm pad8">—</div>');
+}
+export function initGames() {
+  document.addEventListener('click', e => {
+    if (e.target.closest('#gFin')) { const o = $('gFin').getAttribute('aria-expanded') === 'true'; finUser = !o; renderGames(); return; }
+    if (e.target.closest('#gMulti')) { multiPref = !multiPref; try { localStorage.setItem('fl.multi', multiPref ? '1' : '0'); } catch {} renderGames(); }
+  });
 }
 
 /* ---------- per-play tooltips on the field ---------- */

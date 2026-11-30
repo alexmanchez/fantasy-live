@@ -19,8 +19,15 @@ const _tc = {};
 export const C = k => { const t = document.documentElement.dataset.theme || 'dark', m = _tc[t] || (_tc[t] = {}); return m[k] || (m[k] = getComputedStyle(document.documentElement).getPropertyValue('--' + k).trim()); };
 export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const f1 = n => (Math.round((n || 0) * 10) / 10).toFixed(1);
+/* one decimal with thousands separators: season totals (points for and against) */
+export const fmt1 = n => n != null && isFinite(n) ? Number(n).toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : '–';
+export const fmt0 = n => n != null && isFinite(n) ? Math.round(n).toLocaleString('en-US') : '–';
+/* attributes for a clickable element that is not a <button>: reachable by Tab and operated by Enter or Space (a11y.js) */
+export const RB = 'role="button" tabindex="0"';
+/* aria-pressed for a segmented-control button */
+export const PR = on => ` aria-pressed="${on ? 'true' : 'false'}"`;
 export const pc = p => Math.round((p || 0) * 100);
-export const arrow = d => d > 0 ? `<span class="chg g">▲${Math.abs(d)}</span>` : d < 0 ? `<span class="chg p">▼${Math.abs(d)}</span>` : `<span class="chg mut">–</span>`;
+export const arrow = d => d > 0 ? `<span class="chg up">▲${Math.abs(d)}</span>` : d < 0 ? `<span class="chg dn">▼${Math.abs(d)}</span>` : `<span class="chg mut">–</span>`;
 
 export const BALL = (x, y, s = 1) => `<g transform="translate(${x},${y}) scale(${s})"><ellipse cx="0" cy="5.5" rx="7" ry="1.6" fill="rgba(0,0,0,.35)"/><ellipse rx="7.2" ry="4.4" fill="#8b4a1c" stroke="#4a2408" stroke-width=".8"/><path d="M-4.6 -2.2 A7 4 0 0 1 -4.6 2.2 M4.6 -2.2 A7 4 0 0 0 4.6 2.2" stroke="#f2e6d8" stroke-width=".6" fill="none"/><line x1="-2.6" x2="2.6" y1="0" y2="0" stroke="#fff" stroke-width=".8"/><path d="M-1.6 -1.1v2.2M0 -1.1v2.2M1.6 -1.1v2.2" stroke="#fff" stroke-width=".6"/></g>`;
 export const TILE = `<svg width="30" height="30" viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="9" ry="5.6" transform="rotate(-35 12 12)" fill="#8b4a1c" stroke="#4a2408"/><path d="M8.6 14.6l6.8-5.2M10.4 11.8l1.2 1.4M11.7 10.8l1.2 1.4M13 9.8l1.2 1.4" stroke="#fff" stroke-width="1.1" stroke-linecap="round"/></svg>`;

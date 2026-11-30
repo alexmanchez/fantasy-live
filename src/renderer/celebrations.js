@@ -4,6 +4,7 @@ import { setH, esc, f1 } from './core.js';
 import { S } from './state.js';
 import { gameOfAb } from './matchup.js';
 import { bios } from './players.js';
+import { reduced } from './motion.js';
 
 /* ---------- celebrations ---------- */
 /* mode (localStorage fl.celeb): 'all' = my players and the opponent's, 'mine' = only my players, 'off' = none */
@@ -42,8 +43,20 @@ export function checkCelebrations() {
   if (!cur && celebQ.length) start();
 }
 const start = () => celebrate(celebQ.shift()).catch(() => { cur = null; });
+// reduced motion: a short toast in the corner instead of the full-screen animation
+function toast(x) {
+  const el = document.createElement('div');
+  el.className = 'celeb-toast ' + (x.opp ? 'bad' : 'good'); el.setAttribute('role', 'status');
+  setH(el, `<b>${esc(x.kind)}</b> <span>${esc(x.n)} ${x.d >= 0 ? '+' : ''}${f1(x.d)} pts</span><div class="sm">${esc(x.team)} <b>${f1(x.tot ?? 0)}</b> – <b>${f1(x.oppTot ?? 0)}</b> ${esc(x.oppName || '')}</div>`);
+  document.body.appendChild(el);
+  let closed = false, timer = null;
+  const done = () => { if (closed) return; closed = true; clearTimeout(timer); el.remove(); cur = null; if (celebQ.length) start(); };
+  cur = { close: done };
+  el.onclick = done; timer = setTimeout(done, 4000);
+}
 export async function celebrate(x) {
   cur = { close() {} };
+  if (reduced()) return toast(x);
   const g = S && gameOfAb ? gameOfAb(x.ab) : null;
   const team = g ? (g.home.ab === x.ab ? g.home : g.away) : null;
   x.col = (team && team.color) || '#c8102e'; x.alt = (team && team.alt) || '#ffffff';

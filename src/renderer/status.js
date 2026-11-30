@@ -38,8 +38,8 @@ export function renderStatus() {
   const rows = SRC.map(([k, lbl, long]) => { const s = src[k], st = stateOf(s); return { k, lbl, long, s, st, d: detail(s, st) }; });
   const worst = rows.some(r => r.st === 'bad') ? 'bad' : rows.some(r => r.st === 'warn') ? 'warn' : 'ok';
   const word = { ok: 'Up to date', warn: 'Slow', bad: 'Not responding' };
-  setH(el, `<button class="srcs ${worst}" id="srcBtn" aria-expanded="${open}" aria-controls="srcPop" aria-label="Data sources: ${worst === 'ok' ? 'all up to date' : worst === 'warn' ? 'some are slow' : 'some are not responding'}. Click for details.">${rows.map(r => `<span class="sd ${r.st}" title="${esc(r.d)}"><i></i>${r.lbl}</span>`).join('')}</button>`
-    + (open ? `<div class="srcpop" id="srcPop" role="dialog" aria-label="Data sources"><div class="srcpop-h">Data sources</div>${rows.map(r => `<div class="srcrow"><span class="sd ${r.st}"><i></i></span><div><b>${esc(r.long)}</b><div class="sm ${r.st === 'bad' ? 'p' : 'mut'}">${word[r.st]}. ${esc(r.d)}</div></div></div>`).join('')}</div>` : ''));
+  setH(el, `<button class="srcs ${worst}" id="srcBtn" aria-expanded="${open}" aria-controls="srcPop" aria-label="Data sources: ${worst === 'ok' ? 'all up to date' : worst === 'warn' ? 'some are slow' : 'some are not responding'}. Click for details.">${rows.map(r => `<span class="sd ${r.st}" title="${esc(r.lbl)}: ${esc(r.d)}"><i></i><span class="sdl">${r.lbl}</span></span>`).join('')}</button>`
+    + (open ? `<div class="srcpop" id="srcPop" role="dialog" aria-label="Data sources"><div class="srcpop-h">Data sources</div>${rows.map(r => `<div class="srcrow"><span class="sd ${r.st}"><i></i></span><div><b>${esc(r.long)}</b><div class="sm ${r.st === 'bad' ? 'dn' : 'mut'}">${word[r.st]}. ${esc(r.d)}</div></div></div>`).join('')}</div>` : ''));
 }
 
 export function initStatus() {

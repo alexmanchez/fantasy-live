@@ -1,10 +1,10 @@
-/* Fantasy Live renderer entry: wires the snapshot feed, the top bar and the document-level listeners, then starts the feature modules in the original script order. */
+/* Fantasy Live renderer entry: wires the snapshot feed, the top bar and the document-level listeners, then starts the feature modules. */
 
 import './gcengine.js';
-import { setH, $, logOnce } from './core.js';
+import { $, logOnce } from './core.js';
 import { S, setS, setSelPlayer, setView, setSelGame } from './state.js';
 import { render, focusTeam, initMatchup } from './matchup.js';
-import { initFieldTip } from './games.js';
+import { initFieldTip, initGames } from './games.js';
 import { initGamecast } from './gamecast.js';
 import { recordLive, renderMarket, openMarket } from './markets.js';
 import { checkCelebrations } from './celebrations.js';
@@ -14,8 +14,16 @@ import { initOnboarding, refreshLive } from './onboarding.js';
 import { initMktView } from './mktview.js';
 import { renderStatus, initStatus, noteArrival } from './status.js';
 import { refreshAgeLabels } from './feed.js';
+import { closeDialog } from './dialog.js';
+import { initA11y } from './a11y.js';
+import { initMotion } from './motion.js';
 
-document.addEventListener('error', e => { if (e.target && e.target.tagName === 'IMG') e.target.style.visibility = 'hidden'; }, true);
+// a team logo that fails to load becomes its initials; any other broken image is hidden
+document.addEventListener('error', e => {
+  const im = e.target; if (!im || im.tagName !== 'IMG') return;
+  if (im.dataset.ini) { const sp = document.createElement('span'); sp.className = im.dataset.cls || 'ini'; sp.setAttribute('aria-hidden', 'true'); sp.textContent = im.dataset.ini; im.replaceWith(sp); return; }
+  im.style.visibility = 'hidden';
+}, true);
 
 /* A snapshot is only re-rendered when something a widget shows has changed: the counters and timestamps that change on every
    tick (seq, buildMs, t, per-source lastOk) are not part of the key. Time-dependent labels refresh from the 1 s timer below. */
@@ -36,6 +44,7 @@ window.fl.onData(d => {
   const k = keyOf(d);
   if (k !== lastKey) paint(k);
 });
+initMotion();
 $('bLogin').onclick = () => window.fl.login();
 $('bFs').onclick = () => window.fl.fullscreen();
 initTheme();
@@ -43,15 +52,18 @@ $('bSet').onclick = () => openSettings();
 $('nMatch').onclick = () => setView('match');
 $('nPlayers').onclick = () => { setSelPlayer(null); setView('players'); };
 $('nSeason').onclick = () => setView('season');
-if ($('nMarket')) $('nMarket').onclick = () => setView('market');
+$('nMarket').onclick = () => setView('market');
 document.addEventListener('click', e => {
   const mu = e.target.closest('[data-mu]'); if (mu) { focusTeam(Number(mu.dataset.mu)); return; }
   const tk = e.target.closest('[data-tk]'); if (tk) { e.stopPropagation(); openMarket(tk.dataset.tk, tk.dataset.lbl || ''); return; }
-  const mk = e.target.closest('[data-mkp]'); if (mk) { e.stopPropagation(); if (window.mktView) window.mktView.select(Number(mk.dataset.mkp)); $('modal').classList.add('hid'); setH($('modal'), ''); setView('market'); return; }
-  const t = e.target.closest('[data-pid]'); if (t) { setSelPlayer(Number(t.dataset.pid)); $('modal').classList.add('hid'); setH($('modal'), ''); setView('players'); return; }
+  const mk = e.target.closest('[data-mkp]'); if (mk) { e.stopPropagation(); if (window.mktView) window.mktView.select(Number(mk.dataset.mkp)); closeDialog(false); setView('market'); return; }
+  const t = e.target.closest('[data-pid]'); if (t) { setSelPlayer(Number(t.dataset.pid)); closeDialog(false); setView('players'); return; }
   const g = e.target.closest('[data-gid]'); if (g && !e.target.closest('#market') && !e.target.closest('.gcast')) { setSelGame(g.dataset.gid); setView('match'); renderMarket(); setTimeout(() => $('market').scrollIntoView({ behavior: 'smooth', block: 'start' }), 30); }
 }, true);
-window.addEventListener('resize', () => S && renderMarket());
+window.addEventListener('resize', () => { S && renderMarket(); setHeaderH(); });
+// the sticky section nav sits under the header: tell the stylesheet how tall the header is
+const setHeaderH = () => document.documentElement.style.setProperty('--hh', document.querySelector('.top').offsetHeight + 'px');
+setHeaderH();
 // Once a second, without a render: source status and "No data for N seconds", relative-time labels, and the onboarding/stale messages that count seconds.
 // Once a minute a full render also runs, for labels that depend on the clock (kickoff phases, "WARMING UP" and so on).
 setInterval(() => {
@@ -59,8 +71,10 @@ setInterval(() => {
   if (S && Date.now() - lastRender > 60000) paint(lastKey);
 }, 1000);
 
+initA11y();
 initOnboarding();
 initFieldTip();
+initGames();
 initGamecast();
 initLayout();
 initMktView();

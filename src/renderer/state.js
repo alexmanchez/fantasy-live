@@ -11,7 +11,16 @@ export function setS(v) { S = v; }
 export let view = 'match', selPlayer = null;
 export function setSelPlayer(v) { selPlayer = v; }
 
-export function setView(v) { view = v; $('vMatch').classList.toggle('hid', v !== 'match'); $('vPlayers').classList.toggle('hid', v !== 'players'); $('vSeason').classList.toggle('hid', v !== 'season'); const vm = $('vMarket'), nm = $('nMarket'); if (vm) vm.classList.toggle('hid', v !== 'market'); if (nm) nm.classList.toggle('on', v === 'market'); if (v === 'market' && S && window.mktView) window.mktView.render(); $('nMatch').classList.toggle('on', v === 'match'); $('nPlayers').classList.toggle('on', v === 'players'); $('nSeason').classList.toggle('on', v === 'season'); if (v === 'players' && S) renderPlayers(); if (v === 'season' && S) renderSeason(); window.scrollTo(0, 0); if (v === 'match' && S) renderMarket(); }
+const TABS = [['match', 'nMatch', 'vMatch'], ['players', 'nPlayers', 'vPlayers'], ['market', 'nMarket', 'vMarket'], ['season', 'nSeason', 'vSeason']];
+export function setView(v) {
+  view = v;
+  for (const [k, n, b] of TABS) { const nb = $(n), vb = $(b); if (vb) vb.classList.toggle('hid', v !== k); if (nb) { nb.classList.toggle('on', v === k); nb.setAttribute('aria-selected', v === k ? 'true' : 'false'); } }
+  if (v === 'market' && S && window.mktView) window.mktView.render();
+  if (v === 'players' && S) renderPlayers();
+  if (v === 'season' && S) renderSeason();
+  window.scrollTo(0, 0);
+  if (v === 'match' && S) renderMarket();
+}
 
 export let selGame = null;
 export function setSelGame(v) { selGame = v; }

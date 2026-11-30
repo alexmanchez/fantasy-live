@@ -11,7 +11,8 @@ let U = 4; // logical units per arcade pixel (set from the canvas size so pixels
 const opt = { skin: 'cast', players: true };
 try { const v = JSON.parse(localStorage.getItem('fl.gc')); if (v && typeof v === 'object' && !Array.isArray(v)) { if (typeof v.players === 'boolean') opt.players = v.players; if (v.skin === 'retro') opt.skin = 'retro'; } else if (v != null) localStorage.removeItem('fl.gc'); } catch (e) {}
 if (opt.skin !== 'retro') opt.skin = 'cast';
-const reduce = !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
+// reduced motion (the system setting or the switch in Settings): every play is drawn in its final state, nothing animates
+const reduced = () => document.documentElement.dataset.motion === 'reduce';
 const states = {};
 const low = document.createElement('canvas'), lctx = low.getContext('2d');
 
@@ -434,14 +435,14 @@ function item(m, p, i, fast) { const dir = m.drive.away ? 1 : -1, a = prep(p, m,
 // explicit requests from the drive list: animate one play, or the whole drive
 function show(id, from, to, fast) {
   const st = states[id], D = st && st.m && st.m.drive; if (!D) return;
-  try { st.queue = D.plays.slice(from, to).map((p, j) => item(st.m, p, from + j, fast)); st.cur = null; st.dirty = true; } catch (e) { st.queue = []; }
+  try { st.queue = reduced() ? [] : D.plays.slice(from, to).map((p, j) => item(st.m, p, from + j, fast)); st.cur = null; st.dirty = true; } catch (e) { st.queue = []; }
 }
 function set(id, m) {
   const st = states[id] || (states[id] = { queue: [], cur: null, t: 0, hits: [] });
   const D = m.drive, plays = (D && D.plays) || [], dir = D ? (D.away ? 1 : -1) : 0;
   const dk = D ? D.id + '|' + (m.viewing ? 'v' : 'l') : 'none';
   const mk = (p, i, fast) => item(m, p, i, fast);
-  const push = list => list.forEach(x => { if (x.a.k !== 'none' && !reduce) st.queue.push(x); });
+  const push = list => list.forEach(x => { if (x.a.k !== 'none' && !reduced()) st.queue.push(x); });
   try {
     if (st.dk !== dk) {
       const first = st.dk === undefined; st.queue = []; st.cur = null;
@@ -480,7 +481,7 @@ function frame(now) {
     if (!st.cur && !st.dirty) continue;
     st.dirty = false;
     U = st.U;
-    try { draw(cv, st, clock); } catch (e) { st.cur = null; st.queue = []; if (!warned) { warned = true; console.error('GameCast draw failed', e); } }
+    try { draw(cv, st, reduced() ? 0 : clock); } catch (e) { st.cur = null; st.queue = []; if (!warned) { warned = true; console.error('GameCast draw failed', e); } }
   }
   sizeKey = sk;
 }

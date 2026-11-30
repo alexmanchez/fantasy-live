@@ -40,9 +40,11 @@ function saveLayout() {
   const L = {}; for (const c of document.querySelectorAll('.wcol')) L[c.id] = [...c.querySelectorAll(':scope > .wdg')].map(w => w.id);
   lsSet('fl.layout', L); applyLayout();
 }
-function afterEl(container, y, sel) {
+// the element the dragged one should go before; in a grid with several columns (compact multi-game cards) the pointer's x counts too
+function afterEl(container, y, sel, x) {
   const els = [...container.querySelectorAll(sel)].filter(e => e !== DRAG.el && e !== DRAG.ph);
-  for (const e of els) { const r = e.getBoundingClientRect(); if (y < r.top + r.height / 2) return e; }
+  const cols = x != null && getComputedStyle(container).gridTemplateColumns.split(' ').length > 1;
+  for (const e of els) { const r = e.getBoundingClientRect(); if (cols ? (y < r.top || (y < r.bottom && x < r.left + r.width / 2)) : y < r.top + r.height / 2) return e; }
   return null;
 }
 function flip(container, sel, mutate) {
@@ -123,7 +125,7 @@ export function initLayout() {
     DRAG.ghost.style.left = (e.clientX - DRAG.dx) + 'px'; DRAG.ghost.style.top = (e.clientY - DRAG.dy) + 'px';
     const ph = DRAG.ph;
     if (DRAG.kind === 'game') {
-      const c = $('games'); const a = afterEl(c, e.clientY, ':scope > .gwrap, :scope > .dph');
+      const c = $('games'); const a = afterEl(c, e.clientY, ':scope > .gwrap, :scope > .dph', e.clientX);
       if ((a && ph.nextSibling !== a) || (!a && c.lastElementChild !== ph)) flip(c, ':scope > .gwrap', () => { if (a) c.insertBefore(ph, a); else c.appendChild(ph); });
     } else {
       const col = document.elementsFromPoint(e.clientX, e.clientY).map(x => x.closest && x.closest('.wcol')).find(Boolean) || ph.parentElement;

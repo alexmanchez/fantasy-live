@@ -43,14 +43,14 @@ const TABS = [
 // signed out there is no league to show: the tabs only have to render without errors
 const CLICK_ALL = [{ click: '#nPlayers' }, { click: '#nMarket' }, { click: '#nSeason' }, { click: '#nMatch' }, { exists: '#hero' }];
 
-test('live: matchup hero, lineups and sidebar game cards render', () => {
+test('live: matchup hero, lineups and sidebar game cards or final rows render', () => {
   const res = run([
     { send: 'snapshot-live.json' },
     { exists: '#hero' },
     { text: { sel: '#hero h1', includes: [ME, OP] } },
     { text: { sel: '#hero .big', re: '\\d+\\.\\d' } },
     { count: { sel: '#h2h table.h2h tbody tr', min: 1 } },
-    { count: { sel: '#games .gc', min: 1 } }
+    { count: { sel: '#games .gc, #games .gfr', min: 1 } }
   ]);
   expectClean(res);
 });
@@ -185,7 +185,7 @@ test('u2: one throwing widget logs once and the others keep rendering', () => {
     { send: 'u2-badwidget.json' },
     { text: { sel: '#hero h1', includes: [ME, OP] } },
     { count: { sel: '#h2h table.h2h tbody tr', min: 1 } },
-    { count: { sel: '#games .gc', min: 1 } },
+    { count: { sel: '#games .gc, #games .gfr', min: 1 } },
     { send: 'u2-badwidget.json' },
     { wait: 1200 }
   ]);
@@ -202,6 +202,57 @@ test('u2: feed marks corrections, shows play text only when matched, and the sou
     { count: { sel: '#ticker2 .tci', min: 1 } },
     { count: { sel: '#srcStatus .sd', min: 4 } },
     { absent: '.celeb' }
+  ]);
+  expectClean(res);
+});
+
+test('d: four live games offer the compact density, the strip shows status chips and the section nav is there', () => {
+  const res = run([
+    { send: 'd-four-live.json' },
+    { count: { sel: '#games .gc.live', min: 4 } },
+    { count: { sel: '#strip button.mc', min: 2 } },
+    { exists: '#strip button.mc.mine .mc-st' },
+    { count: { sel: '#secnav [data-sec]', min: 3 } },
+    { text: { sel: '#hero', includes: ['Win chance'] } },
+    { click: '#gMulti' },
+    { exists: 'body.multi' },
+    { count: { sel: '#games .gc.live.dense', min: 4 } }
+  ]);
+  expectClean(res);
+});
+
+test('d: tabs are a tablist, the Market tab is called Projections, and the page has a heading', () => {
+  const res = run([
+    { send: 'snapshot-live.json' },
+    { exists: '[role="tablist"] #nMarket[role="tab"][aria-selected="false"]' },
+    { text: { sel: '#nMarket', includes: ['Projections'] } },
+    { click: '#nMarket' },
+    { exists: '#nMarket[aria-selected="true"]' },
+    { text: { sel: '#vMarket', includes: ['Projections'] } }
+  ]);
+  expectClean(res);
+});
+
+test('d: Settings is a labelled modal dialog with the celebration and reduce-motion controls, and Reduce motion takes effect', () => {
+  const res = run([
+    { send: 'snapshot-live.json' },
+    { click: '#bSet' },
+    { exists: '#modal .dlg[role="dialog"][aria-modal="true"][aria-labelledby="sTitle"]' },
+    { exists: 'select#sCeleb' },
+    { click: '#sMotion' },
+    { click: '#sSave' },
+    { exists: 'html[data-motion="reduce"]' },
+    { absent: '#modal .dlg' }
+  ]);
+  expectClean(res);
+});
+
+test('d: all games final collapses into one-line rows with a Final group', () => {
+  const res = run([
+    { send: 'snapshot-final.json' },
+    { exists: '#games .gfin-h' },
+    { count: { sel: '#games .gfr', min: 1 } },
+    { absent: '#games .gc' }
   ]);
   expectClean(res);
 });
