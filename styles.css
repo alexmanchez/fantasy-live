@@ -404,6 +404,9 @@ body{padding-bottom:44px}
 /* rolling ticker */
 /* Big Plays team colors: swap these to re-theme the crawl (picks up the palette's --me/--opp when present) */
 #ticker2{--tk-mine:var(--me2,var(--green2)); --tk-mine-bg:var(--me-bg,rgba(24,224,149,.10)); --tk-opp:var(--opp,var(--pink)); --tk-opp-bg:var(--opp-bg,rgba(255,77,121,.10))}
+#ticker2 .tci.mine{background:var(--tk-mine-bg);box-shadow:inset 3px 0 0 var(--tk-mine)}
+#ticker2 .tci.opp{background:var(--tk-opp-bg);box-shadow:inset 3px 0 0 var(--tk-opp)}
+#ticker2 .tci:hover{filter:brightness(1.2)}
 .tbar{padding:0;gap:0;height:58px;align-items:stretch}
 .tbar .tkh{flex:none;display:flex;flex-direction:column;justify-content:center;padding:0 18px;background:linear-gradient(180deg,#141821,#0c0f14);border-right:2px solid var(--gold);font:800 15px/1 'Barlow Condensed',sans-serif;letter-spacing:.06em;color:#fff;z-index:2}
 .tbar .tkh span{font-size:9.5px;letter-spacing:.18em;color:var(--gold);margin-bottom:3px}
@@ -413,13 +416,10 @@ body{padding-bottom:44px}
 .tempty{display:flex;align-items:center;height:100%;padding:0 22px;color:var(--mut);font-size:12.5px}
 .tci{flex:none;display:flex;align-items:center;gap:10px;padding:0 18px;border-right:1px solid var(--line2);cursor:pointer;max-width:560px}
 .tci:hover{background:#151920}
-.tci.mine:hover,.tci.opp:hover{filter:brightness(1.2)}
 .tci img{width:36px;height:36px;border-radius:50%;object-fit:cover;background:var(--card2)}
 .tcb{min-width:0}
 .tcl1{display:flex;align-items:baseline;gap:6px;white-space:nowrap;font-size:12.5px}
 .tci .tn{color:var(--tx)}
-.tci.mine{background:var(--tk-mine-bg);box-shadow:inset 3px 0 0 var(--tk-mine)}
-.tci.opp{background:var(--tk-opp-bg);box-shadow:inset 3px 0 0 var(--tk-opp)}
 .tci.mine .tn{color:var(--tk-mine)} .tci.opp .tn{color:var(--tk-opp)}
 .tteam{color:var(--mut);font-size:11.5px}
 .tci .tt{font-weight:700;font-size:11.5px}
