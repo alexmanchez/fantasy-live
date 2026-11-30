@@ -173,7 +173,7 @@ test('result reports coverage, quality and honest percentile names', () => {
 });
 
 test('mostly wide quotes make the projection thin', () => {
-  const wide = [['40+', 0.1, 0.6], ['60+', 0.05, 0.5], ['80+', 0.02, 0.4], ['100+', 0.01, 0.3]].map(([line, bid, ask]) => ({ line, bid, ask, status: 'active' }));
+  const wide = [['40+', 0.55, 0.8], ['60+', 0.4, 0.65], ['80+', 0.25, 0.5], ['100+', 0.1, 0.35]].map(([line, bid, ask]) => ({ line, bid, ask, status: 'active' }));
   assert.strictEqual(MP.project([{ ser: 'KXNFLRECYDS', ladder: wide }], { w: W, frac: 1 }).quality, 'thin');
 });
 
@@ -198,4 +198,51 @@ test('scoring: per-slot pointsOverrides are applied to the right players', () =>
   const te = MP.project(lad, { w, slot: 6, pos: 'TE', frac: 1 }), wrp = MP.project(lad, { w, slot: 4, pos: 'WR', frac: 1 });
   assert.ok(Math.abs(te.mean - wrp.mean * 1.5) < 0.2, `${te.mean} vs ${wrp.mean}`);
   assert.ok(JSON.stringify(w).includes('"_o"'));   // part of the memo key, so a rules change recomputes
+});
+
+// ---------- Round 2 engine rules ----------
+const Q = (line, p, extra = {}) => ({ line, bid: Math.max(0, p - 0.01), ask: Math.min(1, p + 0.01), status: 'active', ...extra });
+const PM = (line, p) => Q(line, p, { venue: 'Polymarket' });
+const full = (items, opt = {}) => MP.projectFull(items, { w: W, frac: 1, ...opt });
+
+test('SH2-04/AN2-01: two venues at one strike are one strike, their prices averaged', () => {
+  const two = full([{ ser: 'KXNFLRECYDS', ladder: [Q('60+', 0.5), PM('60+', 0.52)] }]);
+  assert.strictEqual(two.r, null, 'one strike (two venues) cannot fit a distribution');
+  assert.deepStrictEqual(two.skip.map(s => [s.label, s.reason]), [['Rec yds', 'only one price point']]);
+  const ok = full([{ ser: 'KXNFLRECYDS', ladder: [Q('40+', 0.8), Q('60+', 0.5), PM('60+', 0.52), Q('80+', 0.25)] }]);
+  assert.strictEqual(ok.r.coverage[0].n, 3, 'three distinct strikes');
+});
+
+test('SH2-04: a count stat with one tight "1+" rung identifies a Poisson mean (n 1, thin); a wide one or a "2+" alone does not', () => {
+  const one = full([{ ser: 'KXNFLTD', ladder: [Q('1+', 0.4)] }]);
+  assert.ok(one.r); assert.strictEqual(one.r.quality, 'thin'); assert.strictEqual(one.r.coverage[0].n, 1); assert.strictEqual(one.r.coverage[0].src, 'market');
+  const kp = full([{ ser: 'KXNFLTD', ladder: [Q('1+', 0.4), PM('1+', 0.42)] }]);
+  assert.strictEqual(kp.r.coverage[0].n, 1, 'Kalshi + Polymarket at 1+ is still one strike');
+  assert.strictEqual(full([{ ser: 'KXNFLTD', ladder: [{ line: '1+', bid: 0.3, ask: 0.55, status: 'active' }] }]).r, null, 'a wide quote is not tight');
+  assert.strictEqual(full([{ ser: 'KXNFLTD', ladder: [Q('2+', 0.2)] }]).r, null);
+  assert.strictEqual(full([{ ser: 'KXNFLRECYDS', ladder: [Q('60+', 0.5)] }]).r, null, 'yards need two strikes');
+  assert.strictEqual(full([{ ser: 'KXNFLTD', ladder: [Q('1+', 0.93)] }]).r, null, 'a 1+ near-certainty gives a Poisson mean that over-promises');
+});
+
+test('AN2-02: a ladder that does not bracket the bulk is thin and the left tail is not a straight line to zero', () => {
+  const norm = (mu, sd, ts) => ts.map(t => { const z = (t - 0.5 - mu) / sd; return Q(t + '+', +(1 - 0.5 * (1 + Math.sign(z) * (1 - Math.exp(-0.717 * Math.abs(z) - 0.416 * z * z)))).toFixed(3)); });
+  const w = MP.weightsFrom(null);
+  const qb = full([{ ser: 'KXNFLPASSYDS', ladder: norm(260, 65, [250, 275, 300]) }], { w }).r;
+  assert.strictEqual(qb.quality, 'thin');
+  assert.ok(qb.p10 > 6 && qb.p10 < 8, 'P10 near the true 7.0 points (was 2.2): ' + qb.p10);
+  assert.ok(qb.mean > 10 && qb.mean < 11, 'mean near the true 10.4: ' + qb.mean);
+  const wide = full([{ ser: 'KXNFLPASSYDS', ladder: norm(260, 65, [150, 200, 250, 300, 350]) }], { w }).r;
+  assert.strictEqual(wide.quality, 'good', 'a ladder that spans the bulk stays good');
+  const deep = full([{ ser: 'KXNFLRECYDS', ladder: [Q('100+', 0.12), Q('120+', 0.06), Q('140+', 0.03)] }]).r;
+  assert.strictEqual(deep.quality, 'thin', 'a ladder entirely in the upper tail');
+});
+
+test('SH2-06: mktSkip says why a priced stat was not used, even with no projection at all', () => {
+  const lone = full([{ ser: 'KXNFLRECYDS', ladder: [Q('60+', 0.5)] }]);
+  assert.strictEqual(lone.r, null); assert.deepStrictEqual(lone.skip, [{ label: 'Rec yds', line: '60+', p: 0.5, reason: 'only one price point' }]);
+  const wide = full([{ ser: 'KXNFLRECYDS', ladder: [{ line: '60+', bid: 0.1, ask: 0.8, status: 'active' }, { line: '80+', bid: 0.05, ask: 0.7, status: 'active' }] }]);
+  assert.strictEqual(wide.r, null); assert.strictEqual(wide.skip[0].reason, 'quote too wide'); assert.strictEqual(wide.skip[0].p, null);
+  const mixed = full([{ ser: 'KXNFLRECYDS', ladder: [Q('40+', 0.8), Q('60+', 0.5), Q('80+', 0.25)] }, { ser: 'KXNFLREC', ladder: [Q('5+', 0.5)] }]);
+  assert.ok(mixed.r && mixed.skip.length === 1 && mixed.skip[0].label === 'Catches', 'present next to a fitted stat');
+  assert.deepStrictEqual(full([{ ser: 'KXNFLRECYDS', ladder: [Q('40+', 0.8), Q('60+', 0.5), Q('80+', 0.25)] }]).skip, []);
 });

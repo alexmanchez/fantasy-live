@@ -1,16 +1,19 @@
 // Request scheduler behind getJSON: per-host queues with a concurrency cap, exponential backoff after
 // HTTP 429/503 (honouring Retry-After), de-duplication of identical in-flight GETs and a request timeout.
+// One slot per host is reserved for prio >= 1 requests (prio 0 may use cap - 1), and a 429/503 on a prio-0 request
+// only pauses prio-0 traffic to that host (until0), while one on a prio >= 1 request pauses the whole host (until).
 // Pure Node (global fetch), no Electron, so it can be unit-tested with a stubbed fetch.
 const opts = { baseBackoffMs: 2000, maxBackoffMs: 60000, maxRetryAfterMs: 300000, timeoutMs: 12000 };
 const CAPS = [[/kalshi\.com$/, 2], [/polymarket\.com$/, 2], [/espn(cdn)?\.com$/, 4]];
 const capFor = host => (CAPS.find(c => c[0].test(host)) || [null, 4])[1];
 const hosts = new Map(), inflight = new Map();
 
-const hostOf = h => { let s = hosts.get(h); if (!s) hosts.set(h, s = { active: 0, queue: [], until: 0, backoff: 0, lastOk: null, lastErrAt: 0, lastErr: null }); return s; };
-const cooling = s => Date.now() < s.until;
-function coolErr(host, s) {
+const hostOf = h => { let s = hosts.get(h); if (!s) hosts.set(h, s = { active: 0, queue: [], until: 0, until0: 0, active0: 0, backoff: 0, lastOk: null, lastErrAt: 0, lastErr: null }); return s; };
+const coolUntil = (s, prio) => (prio >= 1 ? s.until : Math.max(s.until, s.until0));
+const cooling = (s, prio) => Date.now() < coolUntil(s, prio);
+function coolErr(host, s, prio) {
   const e = new Error(`${host} is rate limiting requests`);
-  e.status = 429; e.backoff = true; e.retryInMs = Math.max(0, s.until - Date.now());
+  e.status = 429; e.backoff = true; e.retryInMs = Math.max(0, coolUntil(s, prio) - Date.now());
   return e;
 }
 function retryAfterMs(r) {
@@ -47,25 +50,30 @@ async function exec(host, s, j) {
     if (e.status === 429 || e.status === 503) {
       s.backoff = s.backoff ? Math.min(s.backoff * 2, opts.maxBackoffMs) : opts.baseBackoffMs;
       const wait = e.retryAfterMs != null ? Math.min(e.retryAfterMs, opts.maxRetryAfterMs) : s.backoff;
-      s.until = Date.now() + wait;
+      if (j.prio >= 1) s.until = Date.now() + wait; else s.until0 = Date.now() + wait;
       e.backoff = true; e.retryInMs = wait;
-      for (const q of s.queue.splice(0)) q.reject(coolErr(host, s));
+      const keep = [];
+      for (const q of s.queue.splice(0)) { if (j.prio >= 1 || q.prio < 1) q.reject(coolErr(host, s, q.prio)); else keep.push(q); }
+      s.queue.push(...keep);
     }
     throw e;
   }
 }
 function pump(host, s) {
-  while (s.active < capFor(host) && s.queue.length) {
-    const j = s.queue.shift();
-    if (cooling(s)) { j.reject(coolErr(host, s)); continue; }
-    s.active++;
-    exec(host, s, j).then(j.resolve, j.reject).finally(() => { s.active--; pump(host, s); });
+  const cap = capFor(host);
+  while (s.queue.length) {
+    const j = s.queue[0], low = j.prio < 1;
+    if (s.active >= cap || (low && s.active0 >= cap - 1)) return;
+    s.queue.shift();
+    if (cooling(s, j.prio)) { j.reject(coolErr(host, s, j.prio)); continue; }
+    s.active++; if (low) s.active0++;
+    exec(host, s, j).then(j.resolve, j.reject).finally(() => { s.active--; if (low) s.active0--; pump(host, s); });
   }
 }
 function schedule(url, headers, ms, prio) {
   const host = new URL(url).host, s = hostOf(host);
   return new Promise((resolve, reject) => {
-    if (cooling(s)) return reject(coolErr(host, s));
+    if (cooling(s, prio)) return reject(coolErr(host, s, prio));
     let i = s.queue.length;
     while (i > 0 && s.queue[i - 1].prio < prio) i--;
     s.queue.splice(i, 0, { url, headers, ms, prio, resolve, reject });
@@ -85,7 +93,7 @@ function getJSON(url, headers = {}, ms = opts.timeoutMs, prio = 0) {
 
 function hostState() {
   const now = Date.now(), o = {};
-  for (const [h, s] of hosts) o[h] = { active: s.active, queued: s.queue.length, backoff: now < s.until, cooldownMs: Math.max(0, s.until - now), lastOk: s.lastOk, lastErrAt: s.lastErrAt || null, lastErr: s.lastErr };
+  for (const [h, s] of hosts) o[h] = { active: s.active, queued: s.queue.length, backoff: now < Math.max(s.until, s.until0), cooldownMs: Math.max(0, Math.max(s.until, s.until0) - now), cooldown0Ms: Math.max(0, s.until0 - now), lastOk: s.lastOk, lastErrAt: s.lastErrAt || null, lastErr: s.lastErr };
   return o;
 }
 const reset = () => { hosts.clear(); inflight.clear(); };

@@ -127,7 +127,7 @@ test('feed: nothing on the first load, unmatched change is a correction, flip-fl
   fresh(league());
   let s = await load();
   assert.strictEqual(s.feed.length, 0);
-  mode.fantasy = league({ pts: [0, 7, 6, 7, 8] }); s = await load();
+  mode.fantasy = league({ pts: [0, 6, 6, 7, 8] }); s = await load();
   assert.strictEqual(s.feed.length, 1);
   assert.strictEqual(s.feed[0].corr, true); assert.strictEqual(s.feed[0].play, ''); assert.ok(!s.feed[0].td);
   mode.fantasy = league({ pts: [0, 5, 6, 7, 8] }); s = await load();

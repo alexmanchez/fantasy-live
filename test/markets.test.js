@@ -8,13 +8,29 @@ const near = (a, b, e = 1e-9) => assert.ok(Math.abs(a - b) <= e, `${a} vs ${b}`)
 // ---------- the one pricing rule ----------
 test('fair: two-sided book is the mid; wide only flags', () => {
   assert.deepStrictEqual(M.fair({ bid: 0.48, ask: 0.5, last: 0.9 }), { p: 0.49, src: 'mid', wide: false });
-  const w = M.fair({ bid: 0.05, ask: 0.6, last: 0.21 });
-  near(w.p, 0.325); assert.strictEqual(w.src, 'mid'); assert.strictEqual(w.wide, true);
+  const w = M.fair({ bid: 0.2, ask: 0.5, last: 0.21 });   // 30c wide: still a mid, flagged
+  near(w.p, 0.35); assert.strictEqual(w.src, 'mid'); assert.strictEqual(w.wide, true);
+  assert.strictEqual(M.fair({ bid: 0.45, ask: 0.55 }).wide, false);       // exactly 10c is not wide (float noise)
+  assert.strictEqual(M.fair({ bid: 0.18, ask: 0.28 }).wide, false);
+});
+
+test('SH2-01/02: a book wider than 30c is not a price; a 10c/90c or wider book is empty', () => {
+  assert.deepStrictEqual(M.fair({ bid: 0.03, ask: 0.99, last: 0.02 }), { p: 0.02, src: 'last', wide: false });   // 3c/99c is an empty book: the trade, never a 51% mid
+  assert.deepStrictEqual(M.fair({ bid: 0.3, ask: 0.8, last: 0.1 }), { p: 0.3, src: 'bid', wide: false });       // 50c wide, last below the bid
+  assert.deepStrictEqual(M.fair({ bid: 0.05, ask: 0.6, last: 0.21 }), { p: 0.21, src: 'last', wide: false });   // 55c wide: last, inside the quote
+  assert.strictEqual(M.fair({ bid: 0.05, ask: 0.6 }).p, null);
+  assert.strictEqual(M.fair({ bid: 0.02, ask: 0.99 }).p, null);
+  assert.strictEqual(M.fair({ bid: 0.05, ask: 0.95 }).p, null);
+  assert.strictEqual(M.fair({ bid: 0.1, ask: 0.9 }).p, null);              // the empty-book boundary
+  assert.strictEqual(M.fair({ bid: 0.05, ask: 0.95, last: 0.4 }).p, 0.4);   // empty book, a trade: the trade as 'last'
+  assert.strictEqual(M.fair({ bid: 0.05, ask: 0.95, last: 0.4 }).src, 'last');
+  assert.strictEqual(M.fair({ bid: 0.11, ask: 0.9 }).p, null);              // bid 11c is not empty, but 79c wide is no price
 });
 
 test('fair: one-sided book uses the last trade clamped into the quote', () => {
-  assert.deepStrictEqual(M.fair({ bid: 0, ask: 0.11, last: 0.21 }), { p: 0.11, src: 'last', wide: false });   // SH-08: last above the ask
-  assert.deepStrictEqual(M.fair({ bid: 0.4, ask: null, last: 0.3 }), { p: 0.4, src: 'last', wide: false });
+  assert.deepStrictEqual(M.fair({ bid: 0, ask: 0.11, last: 0.21 }), { p: 0.11, src: 'ask', wide: false });   // SH-08 / SH2-03: last above the ask is the ask
+  assert.deepStrictEqual(M.fair({ bid: 0.4, ask: null, last: 0.3 }), { p: 0.4, src: 'bid', wide: false });
+  assert.deepStrictEqual(M.fair({ bid: 0.2, ask: null, last: 0.1 }), { p: 0.2, src: 'bid', wide: false });
   assert.deepStrictEqual(M.fair({ bid: 0, ask: 0.3, last: 0.25 }), { p: 0.25, src: 'last', wide: false });
 });
 
@@ -23,6 +39,7 @@ test('fair: a bare ask or an empty book is never a price (no ask/2, no 50%)', ()
   assert.strictEqual(M.fair({ bid: 0, ask: 1 }).p, null);
   assert.strictEqual(M.fair({ bid: 0, ask: 0.99 }).p, null);
   assert.strictEqual(M.fair({ bid: 0.01, ask: 0.99 }).p, null);            // 1c/99c placeholder quote
+  assert.strictEqual(M.fair({ bid: 0.08, ask: 0.93 }).p, null);
   assert.strictEqual(M.fair({}).p, null);
   assert.strictEqual(M.fair({ bid: 'x', ask: NaN, last: 'y' }).p, null);
   assert.strictEqual(M.fair({ bid: 0, ask: 1, last: 0.21 }).p, 0.21);       // empty book but a trade exists: the trade, labelled last
@@ -33,7 +50,7 @@ test('fair: never outside [bid, ask] when both exist', () => {
   for (let i = 0; i < 5000; i++) {
     const a = Math.round(r() * 100) / 100, b = Math.round(r() * 100) / 100, bid = Math.min(a, b), ask = Math.max(a, b), last = r() < 0.3 ? null : Math.round(r() * 100) / 100;
     const f = M.fair({ bid, ask, last });
-    if (f.p != null && bid > 0 && ask < 1) assert.ok(f.p >= bid - 1e-12 && f.p <= ask + 1e-12, JSON.stringify({ bid, ask, last, f }));
+    if (f.p != null && bid > 0 && ask < 1 && !(bid <= 0.1 && ask >= 0.9)) assert.ok(f.p >= bid - 1e-12 && f.p <= ask + 1e-12, JSON.stringify({ bid, ask, last, f }));
   }
 });
 
@@ -94,7 +111,7 @@ test('lines: live implied final is never below the current score', () => {
 });
 
 test('kmid is the shared rule: stale last never beats a two-sided mid; a bare ask is no price', () => {
-  assert.strictEqual(M.kmid({ yes_bid_dollars: '0.05', yes_ask_dollars: '0.60', last_price_dollars: '0.21' }), 0.325);
+  assert.strictEqual(M.kmid({ yes_bid_dollars: '0.20', yes_ask_dollars: '0.50', last_price_dollars: '0.21' }), 0.35);
   assert.strictEqual(M.kmid({ yes_bid_dollars: '0.00', yes_ask_dollars: '0.11' }), null);
 });
 
@@ -237,4 +254,35 @@ test('candle: bid/ask mid close beats the trade close; no-trade candles are kept
   assert.strictEqual(M.candle({ end_period_ts: 'x', price: { close_dollars: '0.5' } }), null);
   const lastOnly = M.candle({ end_period_ts: 103, price: { close_dollars: '0.61' } });
   assert.strictEqual(lastOnly[1], 0.61); assert.strictEqual(lastOnly[6], 'last');
+});
+
+test('SH2-10: in a final game a rung the box score did not reach is a miss (src box) before Kalshi settles', () => {
+  const mk = [row('Star QB', 'KC', 'KXNFLPASSYDS', '50+', 49.5, { last: 0.31, bid: 0.3, ask: 0.32 }), row('Star QB', 'KC', 'KXNFLPASSYDS', '30+', 29.5, { last: 0.6, bid: 0.58, ask: 0.62 })];
+  const fin = M.pickProps(mk, { full: 'Star QB', pos: 'QB', g: { ab: 'KC', state: 'FINAL' }, box: { passYds: 49 } })[0];
+  const r50 = fin.ladder.find(r => r.line === '50+'), r30 = fin.ladder.find(r => r.line === '30+');
+  assert.strictEqual(r50.miss, true); assert.strictEqual(r50.p, 0); assert.strictEqual(r50.src, 'box'); assert.strictEqual(r50.hit, false);
+  assert.strictEqual(r30.hit, true); assert.strictEqual(r30.src, 'box'); assert.strictEqual(fin.main, null, 'nothing left to be the main rung');
+  const live = M.pickProps(mk, { full: 'Star QB', pos: 'QB', g: { ab: 'KC', state: 'LIVE' }, box: { passYds: 49 } })[0];
+  assert.ok(!live.ladder.find(r => r.line === '50+').miss, 'a live game can still reach it');
+  const nobox = M.pickProps(mk, { full: 'Star QB', pos: 'QB', g: { ab: 'KC', state: 'FINAL' } })[0];
+  assert.ok(!nobox.ladder[0].miss, 'no box score, no verdict');
+  const none = M.pickProps([row('A Back', 'KC', 'KXNFLREC', '3+', 2.5, { last: 0.5, bid: 0.48, ask: 0.52 })], { full: 'A Back', pos: 'WR', g: { ab: 'KC', state: 'FINAL' }, box: { recYds: 0 } })[0];
+  assert.strictEqual(none.ladder[0].miss, true, 'a stat the box does not list is 0');
+});
+
+test('SH2-01: the main rung of an item is a tight mid, never a wide or one-sided one when a tight rung exists', () => {
+  const mk = [row('A Back', 'DAL', 'KXNFLRECYDS', '40+', 39.5, { last: 0.5, bid: 0.3, ask: 0.55 }),     // wide mid .425, closest to 50%
+    row('A Back', 'DAL', 'KXNFLRECYDS', '60+', 59.5, { last: 0.2, bid: 0.18, ask: 0.22 }),
+    row('A Back', 'DAL', 'KXNFLRECYDS', '80+', 79.5, { last: 0.1, bid: 0, ask: 0.12 })];
+  const it = M.pickProps(mk, P('A Back', 'DAL'))[0];
+  assert.strictEqual(it.main.line, '60+');
+  assert.deepStrictEqual(it.ladder.map(r => [r.src, r.wide]), [['mid', true], ['mid', false], ['last', false]]);
+  const onlyWide = M.pickProps(mk.slice(0, 1), P('A Back', 'DAL'))[0];
+  assert.strictEqual(onlyWide.main.line, '40+', 'with no tight rung the wide one is still shown');
+});
+
+test('props: rungs and items carry the time of the read (asOf)', () => {
+  const it = M.pickProps([row('A Back', 'DAL', 'KXNFLRECYDS', '40+', 39.5, { last: 0.5, asOf: 123 })], P('A Back', 'DAL'))[0];
+  assert.strictEqual(it.ladder[0].asOf, 123); assert.strictEqual(it.asOf, 123);
+  assert.strictEqual(M.pickProps([row('A Back', 'DAL', 'KXNFLRECYDS', '40+', 39.5, { last: 0.5 })], P('A Back', 'DAL'))[0].asOf, null);
 });

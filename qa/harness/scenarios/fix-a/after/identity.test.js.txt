@@ -1,0 +1,49 @@
+--- 1. SWID only (cfg.teamId 0)
+A in league 100                                                    myId=1 needTeam=false auth=ok bye=false meName=Team 1 focus=1
+--- 2. teamId left over from previous league, league changed with only {leagueId} (welcome-panel Save)
+league 100, cfg.teamId=3 picked earlier                            myId=3 needTeam=false auth=ok bye=false meName=Team 3 focus=3
+after cfg:set {leagueId:200}                                       myId=5 needTeam=false auth=ok bye=false meName=Team 5 focus=5
+   expected myId=5 (A owns 5 in league 200) or null. cfg.teamId now undefined
+--- 3. signed-in account owns nothing in the new league
+B in league 300 (owns none), leftover teamId 3                     myId=null needTeam=true auth=ok bye=false meName=- focus=null
+--- 4. account switch on the same machine (A -> B), cfg.teamId picked by A
+A, teamId=1                                                        myId=1 needTeam=false auth=ok bye=false meName=Team 1 focus=1
+B signs in (first snapshot, cache just reset)                      myId=undefined needTeam=false auth=ok bye=false meName=- focus=undefined
+B signs in (second snapshot)                                       myId=1 needTeam=false auth=ok bye=false meName=Team 1 focus=1
+--- 5. configured team that does not exist
+teamId=9 (not in league), SWID owner A                             myId=1 needTeam=false auth=ok bye=false meName=Team 1 focus=1
+teamId=9, SWID owns nothing                                        myId=null needTeam=true auth=ok bye=false meName=- focus=null
+--- 6. co-owner / two teams owned by same account
+A owns teams 1 and 3                                               myId=1 needTeam=false auth=ok bye=false meName=Team 1 focus=1
+B co-owns team 3 only                                              myId=3 needTeam=false auth=ok bye=false meName=Team 3 focus=3
+SWID url-encoded lowercase                                         myId=1 needTeam=false auth=ok bye=false meName=Team 1 focus=1
+--- 7. cfg:set validation (what comes back)
+{"teamId":77}            -> {"leagueId":100,"season":0,"teamId":0}
+{"teamId":"abc"}         -> {"leagueId":100,"season":0,"teamId":0}
+{"teamId":1.5}           -> {"leagueId":100,"season":0,"teamId":0}
+{"leagueId":100000000000000000000} -> {"leagueId":100000000000000000000,"season":0,"teamId":0}
+{"leagueId":"12abc"}     -> {"leagueId":100000000000000000000,"season":0,"teamId":0}
+{"season":2017}          -> {"leagueId":100000000000000000000,"season":0,"teamId":0}
+{"season":2099}          -> {"leagueId":100000000000000000000,"season":0,"teamId":0}
+{"season":"2025"}        -> {"leagueId":100000000000000000000,"season":2025,"teamId":0}
+--- 8. season auto-detect by date
+2026-12-31 -> season 2026
+2027-01-01 -> season 2026
+2027-01-20 -> season 2026
+2027-02-14 -> season 2026
+2027-05-31 -> season 2026
+2027-06-01 -> season 2027
+2027-08-15 -> season 2027
+2027-09-09 -> season 2027
+--- 9. 404 for the new season (ESPN not yet rolled over)
+auth leagueNotFound errors ["League 100 was not found for season 2026"] seasonYear 2026 sources.espn.err ESPN could not find this league or season (404)
+--- 10. 403 in one league, change to a good one
+league100 403 -> notMember ["This ESPN account is not a member of league 100"]
+after leagueId=200 -> ok myId 5
+--- 11. bye team: viewing another matchup, then Back (focus = myId)
+team 5 on bye (cfg.teamId=5)                                       myId=5 needTeam=false auth=ok bye=true meName=- focus=5
+focus team 3 (viewing other)                                       myId=5 needTeam=false auth=ok bye=true meName=Team 3 focus=3
+Back: focus = my bye team                                          myId=5 needTeam=false auth=ok bye=true meName=- focus=5
+   snap.bye true me present false league games 2
+--- 12. focus a team id that does not exist / a team with no game
+focus 99                                                           myId=5 needTeam=false auth=ok bye=true meName=- focus=5

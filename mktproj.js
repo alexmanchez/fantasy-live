@@ -10,11 +10,13 @@
 // actual points so far plus ESPN's projection scaled by the share of the game left.
 //
 // Every rung is priced by the shared rule in mktprice.js (mid of a two-sided book, else the last trade clamped into the
-// quote, never a bare ask/2). A stat is only fitted from the market when at least MIN_RUNGS informative rungs identify
-// it; otherwise it stays with ESPN and the result says so (coverage). Expectations are capped by BOUNDS.
+// quote, never a bare ask/2). A stat is only fitted from the market when at least MIN_RUNGS DISTINCT informative strikes identify
+// it (two venues quoting one strike are one strike, their prices averaged by tightness); otherwise it stays with ESPN and the
+// result says so (coverage, mktSkip). The one exception is a count stat (TD, catches) with a single tight "1+" rung: that fixes a
+// Poisson mean, is marked n 1 and the projection 'thin'. Expectations are capped by BOUNDS.
 //
 // Pure module: no Electron, no network. Used by main.js; tested by test/mktproj.test.js.
-const { fair } = require('./mktprice');
+const { fair, WIDE_MAX } = require('./mktprice');
 
 // stat key -> Kalshi series, ESPN stat ids, kind
 const STATS = {
@@ -46,8 +48,12 @@ const BOUNDS = {
 };
 const MIN_RUNGS = 2;                     // informative rungs needed before a ladder may set a stat's mean
 const INFO_LO = 0.01, INFO_HI = 0.99;    // a rung priced outside this says nothing about the shape
+const SINGLE_MAX = 0.85;                 // one "1+" rung above this would imply a Poisson mean of 1.9+ TDs from a single price: not trusted
 const WIDE_WEIGHT = 0.4;                 // a quote wider than 10c counts this much against a tight quote at the same strike
 const GOOD_RUNGS = { cont: 3, count: 2 }; // informative rungs per fitted stat for quality 'good'
+const LEFT_TAIL = 0.15;                  // mass below the lowest rung beyond which the lower tail is a normal fit, not a line to zero
+const ONE_SIDED = 0.15;                  // a ladder entirely in one tail (lowest rung under 15% likely, or highest over 85%) does not bracket the bulk
+const MIN_SPAN = 0.5;                    // yards: the rungs must also cover this much probability (lowest minus highest survival), else 'thin'
 
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 
@@ -93,7 +99,7 @@ function rung(m, kind, ser) {
     // Shared rule: mid of a two-sided book even when wide (the last trade can be badly stale in-game),
     // else the last trade clamped into the quote; a bare ask or an empty book gives no price at all.
     const f = fair(m);
-    if (f.p != null) { p = f.p; src = f.src === 'mid' ? (f.wide ? 'mid (wide)' : 'mid') : 'last'; }
+    if (f.p != null) { p = f.p; src = f.src === 'mid' ? (f.wide ? 'mid (wide)' : 'mid') : 'last'; }   // 'ask'/'bid' (clamped quote) count as last
   }
   if (p == null || !isFinite(p)) return null;
   return { t, p: clamp(p, 0, 1), src };
@@ -118,30 +124,41 @@ function monotone(rs) {
 
 // Reads one stat's ladder: rungs sorted by threshold, duplicates averaged (wide quotes down-weighted), monotone,
 // consistent with the stat so far. A rung that has hit (settled yes / box score) means the stat is at least its
-// strike, so cur is raised to it whatever ESPN's (lagging) count says. nInf = quotes that can identify the stat.
+// strike, so cur is raised to it whatever ESPN's (lagging) count says. nInf = distinct strikes that can identify the stat
+// (an average of one or more venues, priced between INFO_LO and INFO_HI); `single` = the one-tight-"1+"-rung count exception;
+// dropWide = rungs with no price because their two-sided book is wider than WIDE_MAX.
 function scan(ladder, kind, ser, cur0) {
-  const raw = [];
-  for (const m of ladder || []) { const r = rung(m, kind, ser); if (r) raw.push(r); }
+  const raw = []; let dropWide = 0;
+  for (const m of ladder || []) {
+    const r = rung(m, kind, ser);
+    if (r) raw.push(r);
+    else if (m && Number(m.bid) > 0 && Number(m.ask) > 0 && Number(m.ask) - Number(m.bid) > WIDE_MAX + 1e-9) dropWide++;
+  }
   let hitT = 0;
   for (const r of raw) if (r.p === 1 && (r.src === 'settled' || r.src === 'hit') && r.t > hitT) hitT = r.t;
   const cur = Math.max(cur0 || 0, hitT);
   const by = new Map();
-  let nInf = 0, nWide = 0;
   for (const r of raw) {
-    const wide = r.src === 'mid (wide)', wt = wide ? WIDE_WEIGHT : 1;
-    const e = by.get(r.t) || { t: r.t, s: 0, w: 0 };
-    e.s += r.p * wt; e.w += wt; by.set(r.t, e);
-    if (r.t > cur && r.src !== 'settled' && r.src !== 'hit' && r.p >= INFO_LO && r.p <= INFO_HI) { nInf++; if (wide) nWide++; }
+    const wide = r.src === 'mid (wide)', wt = wide ? WIDE_WEIGHT : 1, live = r.src !== 'settled' && r.src !== 'hit';
+    const e = by.get(r.t) || { t: r.t, s: 0, w: 0, live: 0, wide: 0, tight: 0 };
+    e.s += r.p * wt; e.w += wt; if (live) { e.live++; if (wide) e.wide++; if (r.src === 'mid') e.tight++; }
+    by.set(r.t, e);
   }
+  const inf = [...by.values()].filter(e => e.t > cur && e.live > 0 && e.s / e.w >= INFO_LO && e.s / e.w <= INFO_HI);
+  const nInf = inf.length, nWide = inf.filter(e => e.wide === e.live).length;
+  const single = kind === 'count' && nInf === 1 && inf[0].t === 1 && inf[0].tight > 0 && inf[0].s / inf[0].w <= SINGLE_MAX;
   let rs = [...by.values()].map(e => ({ t: e.t, p: e.s / e.w, w: e.w })).sort((x, y) => x.t - y.t);
   rs = rs.map(r => (r.t <= cur ? { t: r.t, p: 1, w: r.w } : r));
   rs = monotone(rs).filter(r => r.t > cur);   // rungs already reached carry no information beyond cur
-  return { rs, cur, hitT, nInf, nWide };
+  return { rs, cur, hitT, nInf, nWide, single, dropWide, nRaw: raw.length };
 }
 const ladderFor = (ladder, kind, ser, cur) => scan(ladder, kind, ser, cur).rs;
 
 // ---------- continuous stats (yards) ----------
+const probit = p => { let lo = -8, hi = 8; for (let i = 0; i < 50; i++) { const m = (lo + hi) / 2; if (Phi(m) < p) lo = m; else hi = m; } return (lo + hi) / 2; };
 // Piecewise-linear CDF through the rungs, starting at max(cur, 0); exponential tail above, capped at `cap`.
+// When the lowest rung leaves more than LEFT_TAIL of the mass below it, the part below is not a straight line to zero: it follows a
+// normal through the two lowest rungs (the same two-rung fit the exponential tail uses at the top), truncated at max(cur, 0).
 function contDist(rs, cur, cap = Infinity) {
   const lo = Math.max(0, cur || 0);
   const pts = [{ x: lo, F: 0 }];
@@ -158,8 +175,14 @@ function contDist(rs, cur, cap = Infinity) {
   // Tail scale from the decay between the top two rungs; otherwise ~35% of the top rung.
   let lam = (pts.length > 2 && Sb > Sa && Sa > 0) ? (a.x - b.x) / Math.log(Sb / Sa) : 0.35 * a.x;
   lam = clamp(lam, Math.max(4, 0.08 * a.x), Math.max(8, 0.6 * a.x));
+  let gl = null;
+  if (pts.length >= 3 && pts[1].F > LEFT_TAIL && pts[1].F < 0.999 && pts[2].F > pts[1].F) {
+    const z1 = probit(pts[1].F), z2 = probit(Math.min(pts[2].F, 0.999)), sg = (pts[2].x - pts[1].x) / (z2 - z1);
+    if (sg > 0 && isFinite(sg)) { const mu = pts[1].x - sg * z1, Fl = Phi((lo - mu) / sg); if (Fl < pts[1].F) gl = { mu, sg, Fl }; }
+  }
   const q = u => {
     let x = a.x;
+    if (gl && u < pts[1].F) return Math.min(Math.max(cap, lo), Math.max(lo, gl.mu + gl.sg * probit(gl.Fl + (u / pts[1].F) * (pts[1].F - gl.Fl))));
     if (u >= a.F) {
       if (Sa > 0) x = a.x + Math.min(6 * lam, lam * Math.log(Sa / Math.max(1e-9, 1 - u)));
     } else {
@@ -258,9 +281,12 @@ function ptsOf(o, ids, w) {
  *            quality: 'good'|'thin', det } or null when no stat could be fitted from the market.
  *            floor/ceil are the 10th/90th percentiles (same numbers as p10/p90), not bounds.
  */
-function project(items, opt) {
+function project(items, opt) { return build(items, opt).r; }
+// Plain-English reason a stat's ladder was not used, for mktSkip.
+const SKIP_WORDS = r => (/fewer than/.test(r) ? 'only one price point' : /implausible/.test(r) ? 'implausible' : /no fit/.test(r) ? 'implausible' : r);
+function build(items, opt) {
   const w = weightsFor(opt.w, opt.slot, opt.pos);
-  const dists = [], keys = [], raws = [], fitted = [], espn = [], seen = new Set();
+  const dists = [], keys = [], raws = [], fitted = [], espn = [], seen = new Set(), skip = [];
   for (const it of items || []) {
     const k = BY_SER[it.ser];
     if (!k || seen.has(k)) continue;
@@ -269,18 +295,27 @@ function project(items, opt) {
     const cur0 = S.ids.reduce((a, id) => a + ((opt.a && opt.a.st && opt.a.st[id]) || 0), 0);
     const sc = scan(it.ladder, S.kind, S.ser, cur0);
     const cov = { key: k, label: S.label, n: sc.nInf, nWide: sc.nWide };
-    const out = reason => { espn.push({ ...cov, src: 'espn', reason, cur: sc.cur, espnCur: cur0 }); };
-    if (sc.nInf < MIN_RUNGS) { out(sc.hitT > cur0 ? 'hit, nothing left to price' : 'fewer than ' + MIN_RUNGS + ' informative rungs'); continue; }
+    const out = reason => {
+      espn.push({ ...cov, src: 'espn', reason, cur: sc.cur, espnCur: cur0 });
+      const priced = (it.ladder || []).map(m => ({ m, r: rung(m, S.kind, S.ser) })).filter(x => x.r && x.r.t > sc.cur && x.r.src !== 'settled' && x.r.src !== 'hit');
+      if (sc.hitT > cur0 || (!priced.length && !sc.dropWide)) return;
+      skip.push({ label: S.label, line: priced.length ? priced.map(x => String(x.m.line || x.r.t + '+')).join(', ') : (it.ladder || []).map(m => String(m.line || '')).filter(Boolean).join(', '),
+        p: priced.length ? Math.round(priced.reduce((a, x) => a + x.r.p, 0) / priced.length * 1000) / 1000 : null,
+        reason: !priced.length ? 'quote too wide' : SKIP_WORDS(reason) });
+    };
+    if (sc.nInf < MIN_RUNGS && !sc.single) { out(sc.hitT > cur0 ? 'hit, nothing left to price' : 'fewer than ' + MIN_RUNGS + ' informative rungs'); continue; }
     const d = S.kind === 'cont' ? contDist(sc.rs, sc.cur, B.max) : countDist(sc.rs, sc.cur, B.max);
     if (!d) { out('no fit'); continue; }
     if (d.mean - sc.cur > B.maxMean) { out('implausible (expects ' + Math.round((d.mean - sc.cur) * 10) / 10 + ' more)'); continue; }
-    dists.push(d); keys.push(k); fitted.push({ ...cov, src: 'market', cur: sc.cur });
+    const lowS = sc.rs.length ? sc.rs[0].p : 1, highS = sc.rs.length ? sc.rs[sc.rs.length - 1].p : 0;
+    const open = lowS < ONE_SIDED || highS > 1 - ONE_SIDED || (S.kind === 'cont' && lowS - highS < MIN_SPAN);   // the bulk is left to the fitted tails
+    dists.push(d); keys.push(k); fitted.push({ ...cov, src: 'market', cur: sc.cur, open });
     // what we read off the ladder, for the breakdown view
     const fairMap = new Map(sc.rs.map(r => [r.t, r.p]));
     raws.push({ cur: sc.cur, n: sc.nInf, rungs: (it.ladder || []).map(m => ({ m, r: rung(m, S.kind, S.ser) })).filter(x => x.r).sort((a, b) => a.r.t - b.r.t)
       .map(({ m, r }) => ({ line: String(m.line || r.t + '+'), venue: m.venue || 'Kalshi', t: r.t, raw: Math.round(r.p * 1000) / 1000, src: r.src, fair: r.t <= sc.cur ? 1 : (fairMap.has(r.t) ? Math.round(fairMap.get(r.t) * 1000) / 1000 : null) })) });
   }
-  if (!keys.length) return null;
+  if (!keys.length) return { r: null, skip };
 
   // Points per unit for each stat (TD: average of rush/rec TD values).
   const unitOf = k => STATS[k].ids.reduce((a, id) => a + w[id], 0) / STATS[k].ids.length;
@@ -347,24 +382,26 @@ function project(items, opt) {
   };
   const coverage = [...fitted, ...espn].map(e => ({ key: e.key, label: e.label, src: e.src, n: e.n, nWide: e.nWide, ...(e.reason ? { reason: e.reason } : {}) }));
   const nInf = fitted.reduce((a, e) => a + e.n, 0), nWide = fitted.reduce((a, e) => a + e.nWide, 0);
-  const thin = fitted.some(e => e.n < GOOD_RUNGS[STATS[e.key].kind]) || nWide * 2 > nInf;
+  const thin = fitted.some(e => e.n < GOOD_RUNGS[STATS[e.key].kind] || e.open) || nWide * 2 > nInf;
   const floor = r1(q(out, 0.1)), ceil = r1(q(out, 0.9));
-  return { mean: r1(sum / N_SIMS), floor, ceil, p10: floor, p90: ceil, cov: keys.map(k => STATS[k].label), coverage, quality: thin ? 'thin' : 'good', det };
+  return { r: { mean: r1(sum / N_SIMS), floor, ceil, p10: floor, p90: ceil, cov: keys.map(k => STATS[k].label), coverage, quality: thin ? 'thin' : 'good', det }, skip };
 }
 
 // Memoized wrapper: identical inputs (same prices, stats, game fraction) reuse the last result.
 const memo = new Map();
-function projectCached(items, opt) {
+function projectCached(items, opt) { return projectFull(items, opt).r; }
+// { r: the projection or null, skip: mktSkip rows } for the same inputs
+function projectFull(items, opt) {
   const sig = JSON.stringify([
     (items || []).map(it => [it.ser, (it.ladder || []).map(m => [m.line, m.strike, m.status, m.result, m.hit, m.bid, m.ask, m.last, m.venue])]),
     opt.act, opt.proj, opt.frac == null ? 1 : Math.round(opt.frac * 50) / 50, opt.a, opt.pr, opt.w, opt.slot, opt.pos,
   ]);
   if (memo.has(sig)) return memo.get(sig);
-  const v = project(items, opt);
+  const v = build(items, opt);
   if (memo.size > 400) memo.delete(memo.keys().next().value);
   memo.set(sig, v);
   return v;
 }
 
 const STAT_IDS = [...new Set(KEYS.flatMap(k => STATS[k].ids))];
-module.exports = { project, projectCached, weightsFrom, weightsFor, STAT_IDS, BOUNDS, _t: { ladderFor, scan, contDist, countDist, monotone, rung } };
+module.exports = { project, projectCached, projectFull, weightsFrom, weightsFor, STAT_IDS, BOUNDS, _t: { ladderFor, scan, contDist, countDist, monotone, rung } };

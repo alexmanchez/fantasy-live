@@ -13,7 +13,7 @@ app.setPath('userData', path.join(app.getPath('appData'), 'fantasy-live'));
 if (process.platform === 'win32') app.setAppUserModelId('com.fantasylive.app');
 
 const PART = 'persist:espn';
-const DEF = { leagueId: 1330096, season: 0, teamId: 0, refresh: 1, espn_s2: '', swid: '', notify: true };   // season 0 = auto (current NFL season)
+const DEF = { leagueId: 1330096, season: 0, refresh: 1, espn_s2: '', swid: '', notify: true };   // season 0 = auto (current NFL season)
 let cfg = { ...DEF };
 let win = null, loginWin = null, timer = null, busy = false, again = false, prevSnap = null, seq = 0, epoch = 0;
 let proMap = null, proSp = null, stCache = null, lastH = null;
@@ -53,23 +53,60 @@ function cfgPatch(c) {
   if (typeof c.notify === 'boolean') o.notify = c.notify;
   return o;
 }
+// Who "my team" is. An explicit pick is cfg.pick = { leagueId, season, swid, teamId } and counts only while the league, the effective
+// season and the signed-in account (SWID, decoded and lower-cased) all still match and the team exists in the league. A bare cfg.teamId
+// from an older config.json is migrated into a pick once the league has loaded (see assembleFantasy), then removed.
+const normSwid = v => { let x = String(v || ''); try { x = decodeURIComponent(x); } catch {} return x.toLowerCase(); };
+// The pick remembers which account made it as a short hash, so the ESPN account id itself is never written to config.json.
+const acctKey = s => (s ? require('crypto').createHash('sha256').update(s).digest('hex').slice(0, 16) : '');
+const curSwidN = () => acctKey(normSwid(lastCk.swid || cfg.swid));
+function pickTeam(teams) {   // the picked team id, or 0 when there is no valid pick (teams: the loaded league's teams by id, or null while unknown)
+  const k = cfg.pick, sw = curSwidN();
+  if (!k || !sw || k.leagueId !== cfg.leagueId || k.season !== cfg.season || k.swid !== sw) return 0;
+  return !teams || teams[k.teamId] ? k.teamId : 0;
+}
 function applyCfg(p) {
   if ('season' in p) { seasonSetting = p.season; delete p.season; }
+  const tid = p.teamId; delete p.teamId;
   Object.assign(cfg, p); applySeason();
+  if (tid === 0) { delete cfg.pick; delete cfg.teamId; }
+  else if (tid > 0) { cfg.pick = { leagueId: cfg.leagueId, season: cfg.season, swid: curSwidN(), teamId: tid }; delete cfg.teamId; }
+}
+let cfgNotice = '';   // shown once in snap.errors
+function readCfgFile(f) {
+  const j = JSON.parse(fs.readFileSync(ud(f), 'utf8'));
+  if (!j || typeof j !== 'object' || Array.isArray(j)) throw new Error('not an object');
+  return j;
 }
 function loadCfg() {
   cfg = { ...DEF }; seasonSetting = 0;
-  try {
-    const j = JSON.parse(fs.readFileSync(ud('config.json'), 'utf8'));
-    applyCfg(cfgPatch(j));
+  let j = null, seen = false;
+  for (const f of ['config.json', 'config.json.bak']) {
+    try { j = readCfgFile(f); break; }
+    catch (e) { if (!(e && e.code === 'ENOENT')) seen = true; }
+  }
+  if (j) {
+    applyCfg(cfgPatch({ ...j, teamId: undefined }));
     for (const k of ['espn_s2', 'swid']) if (typeof j[k] === 'string') cfg[k] = j[k];   // legacy manual cookies, never sent to the renderer
-  } catch {}
+    const pk = j.pick;
+    if (pk && Number.isInteger(pk.leagueId) && Number.isInteger(pk.season) && Number.isInteger(pk.teamId) && pk.teamId > 0 && typeof pk.swid === 'string') cfg.pick = { leagueId: pk.leagueId, season: pk.season, swid: pk.swid, teamId: pk.teamId };
+    const legacy = Number(j.teamId); if (!cfg.pick && Number.isInteger(legacy) && legacy > 0) cfg.teamId = legacy;
+  } else if (seen) cfgNotice = 'Settings file was unreadable and has been reset';
   if (Number(cfg.refresh) >= 10) cfg.refresh = 1;
   applySeason();
 }
-const pubCfg = () => ({ leagueId: cfg.leagueId, season: seasonSetting, seasonEffective: cfg.season, teamId: cfg.teamId, refresh: cfg.refresh, notify: cfg.notify });
+const pubCfg = () => ({ leagueId: cfg.leagueId, season: seasonSetting, seasonEffective: cfg.season, teamId: pickTeam(stCache && stCache.v && stCache.v.teams && Object.fromEntries(stCache.v.teams.map(t => [t.id, 1]))), refresh: cfg.refresh, notify: cfg.notify });
 let cfgIO = Promise.resolve();
-function saveCfg() { const body = JSON.stringify({ ...cfg, season: seasonSetting }, null, 2); cfgIO = cfgIO.then(() => fsp.writeFile(ud('config.json'), body)).catch(() => {}); }
+// Atomic write: temp file, then rename over config.json; the previous good file is kept as config.json.bak first.
+function saveCfg() {
+  const body = JSON.stringify({ ...cfg, season: seasonSetting }, null, 2);
+  cfgIO = cfgIO.then(async () => {
+    const f = ud('config.json'), tmp = f + '.tmp';
+    await fsp.writeFile(tmp, body);
+    try { JSON.parse(await fsp.readFile(f, 'utf8')); await fsp.copyFile(f, f + '.bak'); } catch {}
+    await fsp.rename(tmp, f);
+  }).catch(() => {});
+}
 // The point feed is rebuilt from score changes, so persist it (and the last-seen points) per week:
 // a restart keeps the Big Plays ticker and point updates instead of starting empty, and points
 // scored while the app was closed still show up as one update on the next tick.
@@ -78,7 +115,7 @@ function feedRestore(week) {
   feed.length = 0; for (const k in lastAct) delete lastAct[k];
   try {
     const j = JSON.parse(fs.readFileSync(ud('feed.json'), 'utf8'));
-    if (j && j.week === week && j.league === cfg.leagueId && j.season === cfg.season) { feed.push(...(j.feed || []).slice(0, FEED_MAX)); Object.assign(lastAct, j.lastAct || {}); }
+    if (j && j.week === week && j.league === cfg.leagueId && j.season === cfg.season) { feed.push(...(Array.isArray(j.feed) ? j.feed : []).filter(x => x && typeof x === 'object').slice(0, FEED_MAX)); Object.assign(lastAct, j.lastAct && typeof j.lastAct === 'object' ? j.lastAct : {}); }
   } catch {}
   feedWeek = week;
 }
@@ -94,9 +131,12 @@ const num = v => (v == null || v === '' ? null : Number(v));
 
 const getJSON = net.getJSON;
 
+// Watchdog limits: a hung cookie read or loop run is given up after cookieMs / loopMs, and a snapshot build never holds `busy` past busyMs.
+const WD = { cookieMs: 15000, loopMs: 15000, busyMs: 30000 };
+const within = (p, ms, what) => { let t; return Promise.race([p, new Promise((_, rej) => { t = setTimeout(() => rej(new Error(what + ' timed out')), ms); })]).finally(() => clearTimeout(t)); };
 async function espnCookies() {
   try {
-    const all = await session.fromPartition(PART).cookies.get({});
+    const all = await within(session.fromPartition(PART).cookies.get({}), WD.cookieMs, 'cookie read');
     const pick = n => all.filter(c => c.name === n && /espn\.com$/.test(c.domain.replace(/^\./, ''))).map(c => c.value)[0];
     lastCk = { s2: pick('espn_s2') || cfg.espn_s2, swid: pick('SWID') || cfg.swid };
   } catch {}
@@ -135,7 +175,10 @@ async function loadKalshi() {
   const q = '/events?series_ticker=KXNFLGAME&status=open&with_nested_markets=true&limit=100';
   let d;
   try { d = await getJSON('https://api.elections.kalshi.com/trade-api/v2' + q, {}, 12000, 1); }
-  catch { d = await getJSON('https://external-api.kalshi.com/trade-api/v2' + q, {}, 12000, 1); }
+  catch (e) {
+    if (!(e && (e.net || e.timeout))) throw e;   // a 429/503 (or any HTTP answer) is Kalshi talking: the other host would only dodge the backoff
+    d = await getJSON('https://external-api.kalshi.com/trade-api/v2' + q, {}, 12000, 1);
+  }
   return d.events || [];
 }
 // Pure market logic (pricing rule, event matching, props, Polymarket parsing) lives in mktprice.js; see its MARKET CONTRACT.
@@ -175,45 +218,59 @@ function linesCached(g) {
 }
 
 // ---------- Polymarket ----------
+// pmCache entry: { t: when the value was read (kept when a refresh fails, so its age never lies), tried: last attempt, retryAt, v }
 async function pmFor(g) {
   const key = g.id;
-  const c = pmCache[key];
-  if (c && Date.now() - c.t < 45000) return c.v;
+  const c = pmCache[key], now = Date.now();
+  if (c && now - c.tried < 45000) return c.v;
   // The slug date is the Eastern game day, or the UTC day for late kickoffs; the Kalshi team code (JAC, WAS) is tried first.
   const et = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(g.date)), utc = new Date(g.date).toISOString().slice(0, 10);
   const days = [...new Set([et, utc])];
   const pairs = [...new Set([[MPR.kc(g.away.ab), MPR.kc(g.home.ab)], [g.away.ab, g.home.ab]].map(p => p.join('|')))].map(s => s.split('|'));
   const kl = g.kalshi && lineCache[g.kalshi.suffix] && lineCache[g.kalshi.suffix].v;
-  let v = null;
+  let v = null, failed = null;
   search: for (const [a, h] of pairs) for (const day of days) {
     try {
       const d = await getJSON(`https://gamma-api.polymarket.com/events?slug=nfl-${a.toLowerCase()}-${h.toLowerCase()}-${day}`, {}, 8000);
       const ev = Array.isArray(d) ? d[0] : null;
       if (!ev) continue;
       v = MPR.pmGame(ev, g, kl);   // null when the outcomes cannot be matched to the two teams: better no line than swapped sides
+      failed = null;
       break search;
-    } catch {}
+    } catch (e) { failed = e; if (e && e.backoff) break search; }
   }
-  pmCache[key] = { t: Date.now(), v };
+  if (failed) {   // a request failed and nothing was found: keep the previous value with its own time, retry after the cooldown
+    pmCache[key] = { t: c ? c.t : 0, tried: Date.now(), retryAt: Date.now() + ((failed && failed.retryInMs) || 0), v: c ? c.v : null };
+    return pmCache[key].v;
+  }
+  pmCache[key] = { t: Date.now(), tried: Date.now(), retryAt: 0, v };
   return v;
 }
 
 // ---------- Kalshi player props ----------
+// propCache entry: { t: oldest series time (what the age shown is based on), tried: last attempt, retryAt: no retry before this (cooldown),
+// series: { [ser]: { t, rows } } the last good rows of each series, v: all rows flat, each with asOf = its series time }.
+// A series is replaced only when its own request succeeded: a 429 or any failure never wipes or shrinks good data.
 const propCache = {};
 async function propsForGame(suffix, ttl = 60000) {
   const c = propCache[suffix];
-  if (c && Date.now() - c.t < ttl) return c.v;
-  const out = [];
+  if (c && Date.now() - (c.tried == null ? c.t : c.tried) < ttl) return c.v;
+  const series = { ...(c && c.series) };
+  let cool = 0;
   for (const [ser, label] of PROP_SERIES) {
     try {
       const d = await getJSON(`https://api.elections.kalshi.com/trade-api/v2/events/${ser}-${suffix}?with_nested_markets=true`, {}, 10000);
       const ms = (d.event && d.event.markets && d.event.markets.length) ? d.event.markets : (d.markets || []);
-      for (const m of ms) { const row = MPR.propRow(m, ser, label); if (row) out.push(row); }
-    } catch (e) { if (e.status === 429) break; }
+      const rows = [];
+      for (const m of ms) { const row = MPR.propRow(m, ser, label); if (row) rows.push(row); }
+      series[ser] = { t: Date.now(), rows };
+    } catch (e) { if (e && (e.status === 429 || e.status === 503 || e.backoff)) { cool = (e.retryInMs || 60000); break; } }
     await new Promise(r => setTimeout(r, 120));
   }
-  propCache[suffix] = { t: Date.now(), v: out };
-  return out;
+  const have = Object.values(series), now = Date.now();
+  const v = have.length || !c ? have.flatMap(x => x.rows.map(r => ({ ...r, asOf: x.t }))) : c.v;   // an entry without series (never fetched by this code) keeps its rows
+  propCache[suffix] = { t: have.length ? Math.min(...have.map(x => x.t)) : (c ? c.t : 0), tried: now, retryAt: cool ? now + cool : 0, series, v };
+  return v;
 }
 
 // ---------- Polymarket player props (anytime TD only) ----------
@@ -223,12 +280,16 @@ const pmPropCache = {}, pmPropBusy = {};
 async function pmPropsFor(slug) {
   const d = await getJSON(`https://gamma-api.polymarket.com/events?slug=${encodeURIComponent(slug + '-player-props')}`, {}, 8000);
   const out = MPR.pmTdFrom(Array.isArray(d) ? d[0] : null);
-  pmPropCache[slug] = { t: Date.now(), v: out };
+  pmPropCache[slug] = { t: Date.now(), tried: Date.now(), retryAt: 0, v: out };
   return out;
 }
+// A failed refresh keeps the previous quotes and their own time (t); `tried` and retryAt only pace the next attempt.
 function pmPropsCached(slug, live) {
-  const c = pmPropCache[slug];
-  if ((!c || Date.now() - c.t > (live ? 20000 : 90000)) && !pmPropBusy[slug]) { pmPropBusy[slug] = 1; pmPropsFor(slug).catch(() => {}).finally(() => { delete pmPropBusy[slug]; }); }
+  const c = pmPropCache[slug], now = Date.now();
+  if ((!c || now - (c.tried || c.t) > (live ? 20000 : 90000)) && now >= (c ? c.retryAt || 0 : 0) && !pmPropBusy[slug]) {
+    pmPropBusy[slug] = 1;
+    pmPropsFor(slug).catch(e => { const k = pmPropCache[slug]; pmPropCache[slug] = { t: k ? k.t : 0, tried: Date.now(), retryAt: Date.now() + ((e && e.retryInMs) || 0), v: k ? k.v : null }; }).finally(() => { delete pmPropBusy[slug]; });
+  }
   return c ? c.v : null;
 }
 
@@ -236,7 +297,7 @@ function pmPropsCached(slug, live) {
 const pmBusy = {};
 function pmCached(g) {
   const c = pmCache[g.id];
-  if ((!c || Date.now() - c.t > 45000) && !pmBusy[g.id]) { pmBusy[g.id] = 1; pmFor(g).catch(() => {}).finally(() => { delete pmBusy[g.id]; }); }
+  if ((!c || Date.now() - c.tried > 45000) && Date.now() >= (c ? c.retryAt || 0 : 0) && !pmBusy[g.id]) { pmBusy[g.id] = 1; pmFor(g).catch(() => {}).finally(() => { delete pmBusy[g.id]; }); }
   return c ? c.v : null;
 }
 let propQ = Promise.resolve();
@@ -245,7 +306,7 @@ const propQueued = {};
 // everything else every 60 s (6 Kalshi calls per game, queued serially to stay clear of 429s).
 function propsCached(suffix, live) {
   const c = propCache[suffix], ttl = live ? 15000 : 60000;
-  if ((!c || Date.now() - c.t > ttl) && !propQueued[suffix]) {
+  if ((!c || (Date.now() - (c.tried == null ? c.t : c.tried) > ttl && Date.now() >= (c.retryAt || 0))) && !propQueued[suffix]) {
     propQueued[suffix] = 1;
     propQ = propQ.then(() => propsForGame(suffix, ttl)).catch(() => {}).finally(() => { delete propQueued[suffix]; });
   }
@@ -376,7 +437,7 @@ async function gameLog(id) {
   const pe = (d.players || [])[0];
   if (!pe) return { rows: [] };
   const p = pe.player, proId = p.proTeamId, stats = p.stats || [];
-  const rows = SIM.logRows({ stats, season: cfg.season, proId, proMap, sp: proSp || (stCache && stCache.v.scoringPeriodId) });
+  const rows = SIM.logRows({ stats, season: cfg.season, proId, proMap, sp: proSp || (stCache && stCache.v.scoringPeriodId), pos: POS[p.defaultPositionId], scoringItems: stCache && stCache.v.settings && stCache.v.settings.scoringSettings && stCache.v.settings.scoringSettings.scoringItems });
   const seasonTot = stats.find(x => x.seasonId === Number(cfg.season) && x.scoringPeriodId === 0 && x.statSourceId === 0 && x.statSplitTypeId === 0);
   const v = { rows, pos: POS[p.defaultPositionId] || '', total: seasonTot ? seasonTot.appliedTotal : rows.reduce((s, r) => s + (r.fpts || 0), 0), avg: seasonTot ? seasonTot.appliedAverage : null, owned: p.ownership ? p.ownership.percentOwned : null };
   logCache[id] = { t: Date.now(), v };
@@ -437,10 +498,12 @@ async function marketHistory(g) {
 // Network half: runs in the background loops, never in the tick. Results land in stCache / proMap / scoreC.
 const espnHeaders = ck => ({ Cookie: `espn_s2=${ck.s2}; SWID=${ck.swid}`, 'x-fantasy-source': 'kona', 'x-fantasy-platform': 'kona-PROD' });
 const espnBase = () => `https://lm-api-reads.fantasy.espn.com/apis/v3/games/ffl/seasons/${cfg.season}`;
+const incomplete = () => Object.assign(new Error('ESPN returned incomplete data'), { incomplete: true });
 async function fetchFantasyMeta(ck) {
   const ep = epoch, H = espnHeaders(ck), G = espnBase(), B = `${G}/segments/0/leagues/${cfg.leagueId}`;
   const v = await getJSON(`${B}?view=mStatus&view=mSettings&view=mTeam`, H, 12000, 1);
   if (ep !== epoch) return;
+  if (!v || !Array.isArray(v.teams) || !v.teams.length) throw incomplete();   // a 200 with the wrong shape is a failure: the last good data stays
   lastH = H; stCache = { t: Date.now(), v };
   const sp = v.scoringPeriodId;
   if (!proMap || proSp !== sp) {
@@ -460,6 +523,8 @@ async function fetchFantasyScore(ck) {
   const sp = stCache.v.scoringPeriodId;
   const d = await getJSON(`${espnBase()}/segments/0/leagues/${cfg.leagueId}?scoringPeriodId=${sp}&view=mScoreboard&view=mMatchupScore`, espnHeaders(ck), 12000, 1);
   if (ep !== epoch) return;
+  const mp = (stCache.v.status && stCache.v.status.currentMatchupPeriod) || sp, inPeriod = x => (x && Array.isArray(x.schedule) ? x.schedule : []).some(m => m.matchupPeriodId === mp);
+  if (!d || !Array.isArray(d.schedule) || (!inPeriod(d) && scoreC && inPeriod(scoreC.d))) throw incomplete();
   scoreC = { t: Date.now(), sp, st: stCache.v, d };
 }
 // Sync half: turns the last good ESPN data plus the current NFL games into the league model. Runs every tick.
@@ -467,13 +532,18 @@ function assembleFantasy(raw, ck, nflByAb) {
   const { st, d, sp } = raw;
   const mp = (st.status && st.status.currentMatchupPeriod) || sp;
   if (!proMap) proMap = {};
-  let swid = ck.swid || ''; try { swid = decodeURIComponent(swid); } catch {}
-  swid = swid.toLowerCase();
+  const swid = normSwid(ck.swid);
   const teams = {};
   for (const t of st.teams) teams[t.id] = { id: t.id, name: (t.name || `${t.location || ''} ${t.nickname || ''}`).trim(), abbrev: t.abbrev, logo: t.logo || '', w: t.record.overall.wins, l: t.record.overall.losses, pf: t.record.overall.pointsFor, pa: t.record.overall.pointsAgainst, t: t.record.overall.ties || 0, streak: t.record.overall.streakType ? (t.record.overall.streakType === 'WIN' ? 'W' : t.record.overall.streakType === 'LOSS' ? 'L' : 'T') + t.record.overall.streakLength : '', owners: t.owners || [] };
-  // my team: the configured id if it exists in this league, else the team owned by the signed-in SWID, else none
+  // my team: a valid explicit pick (this league, season and account, team exists), else the team owned by the signed-in SWID, else none
   const byOwner = swid ? Object.keys(teams).find(id => teams[id].owners.some(o => String(o).toLowerCase() === swid)) : null;
-  const myId = teams[Number(cfg.teamId)] ? Number(cfg.teamId) : (byOwner != null ? Number(byOwner) : null);
+  if (cfg.teamId != null) {   // legacy bare teamId: keep it as a pick only when this account does not own a different team here
+    const lt = Number(cfg.teamId); delete cfg.teamId;
+    if (swid && teams[lt] && (byOwner == null || Number(byOwner) === lt) && !pickTeam(teams)) cfg.pick = { leagueId: cfg.leagueId, season: cfg.season, swid: curSwidN(), teamId: lt };
+    saveCfg();
+  }
+  const pk = pickTeam(teams);
+  const myId = pk || (byOwner != null ? Number(byOwner) : null);
   const now = Date.now();
 
   const gameOf = proId => {
@@ -542,6 +612,58 @@ function playMatches(p, text, g) {
   return last.length > 1 && has(last);
 }
 
+// ---------- point-change feed: the play behind a change ----------
+// Per game a ring of the last RING_MAX distinct play texts (Kalshi live, ESPN last play, the latest scoring plays of the drive list) with
+// the time each was first seen. A points change is matched to the newest text within PLAY_WINDOW that is about the player, so it still
+// finds its play after the next snap replaced the "last play".
+const RING_MAX = 12, PLAY_WINDOW = 180000;
+const playRing = {};
+function ringAdd(gid, text, t) {
+  text = String(text || '').trim(); if (!text) return;
+  const r = playRing[gid] || (playRing[gid] = []);
+  if (r.some(x => x.text === text)) return;
+  r.push({ text, t }); if (r.length > RING_MAX) r.shift();
+}
+function ringUpdate(g, now) {
+  const kl = g.klive;
+  ringAdd(g.id, kl && kl.last, kl && kl.lastTs && kl.lastTs <= now ? kl.lastTs : now);
+  ringAdd(g.id, g.sit && g.sit.last, now);
+  const sc = []; for (const dr of drivesCache[g.id] || []) for (const pl of dr.plays) if (pl.sc) sc.push(pl.t);
+  for (const t of sc.slice(-3)) ringAdd(g.id, t, now);
+}
+function matchPlay(p, g, now) {
+  const r = (g && playRing[g.id]) || [];
+  for (let i = r.length - 1; i >= 0; i--) if (now - r[i].t <= PLAY_WINDOW && playMatches(p, r[i].text, g)) return r[i].text;
+  return '';
+}
+// 'scorer' | 'passer' | null: who the player is on a touchdown play ("J.Allen pass short to K.Shakir for 12 yards, TOUCHDOWN. ...extra point...").
+// Only the text before TOUCHDOWN counts, so the kicker named in the extra-point sentence is never a scorer.
+function tdRole(p, text, g) {
+  const i = text.search(/touchdown/i); if (i < 0) return null;
+  if (p.pos === 'D/ST') return playMatches(p, text, g) ? 'scorer' : null;
+  const head = text.slice(0, i), m = /^(.*?)\bpass\b.*?\bto\s+(.+?)\s+for\b/i.exec(head);
+  if (m) return playMatches(p, m[2], g) ? 'scorer' : playMatches(p, m[1], g) ? 'passer' : null;
+  return playMatches(p, head, g) ? 'scorer' : null;
+}
+// One league point change -> a feed item (or an update of an earlier one). c: { tid, team, tot, oppName, oppTot, mine, opp }.
+function feedChange(p, d, g, c, now) {
+  const play = matchPlay(p, g, now);
+  const flip = feed.findIndex(x => x.id === p.id && now - x.t <= 60000 && x.d * d < 0);
+  if (flip >= 0) {   // an opposite-sign change within 60 s (stat correction flip-flop) folds into the earlier item
+    const it = feed[flip]; it.d += d; it.act = p.act; it.tot = c.tot; it.oppTot = c.oppTot; it.corr = true;
+    if (Math.abs(it.d) < 0.05) feed.splice(flip, 1);
+    return;
+  }
+  const key = play ? `${g.id}|${p.id}|${play}` : null;
+  const prior = key && feed.find(x => x.playKey === key && x.td && now - x.t <= PLAY_WINDOW);
+  if (prior) { prior.d += d; prior.act = p.act; prior.tot = c.tot; prior.oppTot = c.oppTot; return; }   // one flag per player per play
+  const isTd = !!play && /touchdown/i.test(play), role = isTd ? tdRole(p, play, g) : null;
+  const td = !!role && d >= 4 && p.pos !== 'K';
+  const corr = d < 0 || (!play && Math.abs(d) < 2);
+  feed.unshift({ t: now, id: p.id, n: p.n, pos: p.pos, ab: p.g.ab, head: p.head, d, act: p.act, tid: c.tid, team: c.team, tot: c.tot, oppName: c.oppName, oppTot: c.oppTot, mine: c.mine, opp: c.opp, play,
+    ...(td ? { td: true, scorer: role === 'scorer' } : {}), ...(isTd && p.pos === 'K' ? { kind: 'xp' } : {}), ...(corr ? { corr: true } : play ? {} : { unmatched: true }), ...(key ? { playKey: key } : {}) });
+}
+
 // ---------- history ----------
 // One series per (season, league, team, week). Points are appended to a .jsonl file asynchronously; when the
 // in-memory series passes HIST_MAX the older half is thinned and the file is rewritten on a debounce.
@@ -582,6 +704,7 @@ const failLogged = {};
 // Short plain-English reason for a failed request (never a URL).
 function plain(n, e) {
   const st = e && e.status, who = NAMES[n];
+  if (e && e.incomplete) return `${who} returned incomplete data`;
   if (e && e.net) return 'No internet connection';
   if (e && e.timeout) return `${who} timed out`;
   if (st === 429 || (e && e.backoff)) return `${who} is limiting requests (429)`;
@@ -617,7 +740,7 @@ function mkLoop(run, delay) {
     if (L.busy) { L.rerun = true; return L.p; }
     clearTimeout(L.timer); L.busy = true;
     L.p = (async () => {
-      try { await run(); } catch (e) { LOG('refresh error', e && e.message); }
+      try { await within(run(), WD.loopMs, 'refresh'); } catch (e) { LOG('refresh error', e && e.message); }
       L.busy = false;
       if (L.rerun) { L.rerun = false; return L.go(); }
       if (loopsOn) L.timer = setTimeout(L.go, delay());
@@ -628,11 +751,14 @@ function mkLoop(run, delay) {
 }
 const anyLive = () => !!(nflC && nflC.v.some(g => g.state === 'in'));
 const haveCookies = ck => !!(ck.s2 && ck.swid);
-const fantasyRun = fn => async () => {
+// The ESPN source is healthy only while none of its loops (league meta, scoreboard) is failing: a good scoreboard must not hide a bad league payload.
+const espnBad = {};
+const fantasyRun = (fn, key) => async () => {
   const ck = await espnCookies(); if (!haveCookies(ck)) return;
   const ep = epoch;
-  try { await fn(ck); if (ep === epoch) { fantasyErr = null; srcOk('espn'); } }
-  catch (e) { if (ep === epoch) { fantasyErr = { status: e.status || 0 }; srcFail('espn', e); } }
+  const settle = () => { const e = espnBad[Object.keys(espnBad)[0]]; if (e) { fantasyErr = { status: e.status || 0 }; srcFail('espn', e); } else { fantasyErr = null; srcOk('espn'); } };
+  try { await fn(ck); if (ep === epoch) { delete espnBad[key]; settle(); } }
+  catch (e) { if (ep === epoch) { espnBad[key] = e; settle(); } }
 };
 const LOOPS = {
   nfl: mkLoop(async () => {
@@ -641,8 +767,8 @@ const LOOPS = {
   kalshi: mkLoop(async () => {
     try { kalC = { t: Date.now(), v: await loadKalshi() }; srcOk('kalshi'); } catch (e) { srcFail('kalshi', e); }
   }, () => 4000),
-  meta: mkLoop(fantasyRun(fetchFantasyMeta), () => 60000),
-  score: mkLoop(fantasyRun(fetchFantasyScore), () => (anyLive() ? 2000 : 10000))
+  meta: mkLoop(fantasyRun(fetchFantasyMeta, 'meta'), () => 60000),
+  score: mkLoop(fantasyRun(fetchFantasyScore, 'score'), () => (anyLive() ? 2000 : 10000))
 };
 const kickAll = () => Promise.all([LOOPS.nfl.go(), LOOPS.kalshi.go(), LOOPS.meta.go(), LOOPS.score.go()]);
 const startLoops = () => { loopsOn = true; kickAll(); };
@@ -651,6 +777,7 @@ const startLoops = () => { loopsOn = true; kickAll(); };
 function resetLeagueData(why) {
   epoch++;
   stCache = null; proMap = null; proSp = null; seasonCache = null; scoreC = null; lastH = null; fantasyErr = null;
+  for (const k in espnBad) delete espnBad[k];
   feed.length = 0; feedWeek = null; feedPrimed = false; focusTid = null; prevSnap = null;
   for (const o of [lastAct, histMem, logCache, sxById]) for (const k in o) delete o[k];
   for (const k in histRw) { clearTimeout(histRw[k]); delete histRw[k]; }
@@ -671,21 +798,37 @@ function resetLeagueData(why) {
 //   stale      true when the league part is served from last good data because ESPN is failing; sources.espn.lastOk says how old.
 //              snap.league, standings, me/op, feed, season stay populated from that last good data.
 //   teams      [{ id, name, abbrev, logo }] whenever the league has loaded.
-//   myId       the configured team id if it exists in this league, else the team owned by the signed-in ESPN account, else null (never a default).
+//   myId       the valid pick (cfg.pick: this league, season and account, team exists), else the team owned by the signed-in ESPN account, else null (never a default).
 //   needTeam   true when the league loaded but myId is null. Then me/op/alerts/swings/props/byGame are only present for a matchup picked
 //              from the strip (focusId); league, standings, games, season and feed (mine/opp false) are still populated.
 //   bye        true when myId is set and that team has no opponent this matchup period (me/op are absent unless another matchup is focused).
 //   errors     short human strings worth a banner (auth problems, or a source that has been failing for 30 s or more).
 //   hist       win-probability points for the focused matchup, at most about 600 (older points thinned, recent dense).
+// Round 2 additions (nothing removed or renamed):
+//   cfg:get teamId   the valid explicit pick's team id or 0 (a pick counts only for the same league, season and signed-in account); cfg:set {teamId: N > 0}
+//              stores a pick for the current league/season/account, {teamId: 0} clears it ("detect from my login").
+//   feed[]     each item: play (matched play text within 3 min, or ''), playKey (when matched), and exactly one of: td:true + scorer:boolean (a touchdown
+//              of at least 4 points for the scorer or the passer of that play; scorer is false for the passer), kind:'xp' (a kicker on a touchdown play,
+//              never td), corr:true (a negative change, or under 2 points with no matched play), unmatched:true (2+ points with no matched play).
+//              A later change to the same player and play updates the flagged item's d / act / tot in place (its t is unchanged).
+//   player.mktSkip   [{ label, line, p, reason }] priced prop ladders the projection did not use ('only one price point' | 'quote too wide' | 'implausible');
+//              present on a roster player even when player.mkt is absent. See also the MARKET CONTRACT in mktprice.js.
+//   props rung.src   'mid' | 'last' | 'ask' | 'bid' | 'settled' | 'box'; rung.miss also for a final game whose box score did not reach the strike.
+//   season     adds assumptions (plain sentence on who is left out of the lineup), degraded ('playoff weeks beyond the NFL schedule' when set),
+//              rounds may differ in length (bracket.rounds[].name carries each round's weeks).
+//   gamelog rows for a K or D/ST add brk { head, items:[{ l, n, pts, text }] } when the weekly entry has appliedStats.
+//   errors     also 'Settings file was unreadable and has been reset' (once) and 'Fantasy Live had a problem reading the latest data' (a failed build repeats the last good snapshot with this appended).
 async function buildSnapshot() {
   const t0 = Date.now();
-  const snap = { seq: ++seq, t: t0, errors: [], needLogin: false, auth: 'ok', stale: false, needTeam: false, bye: false, leagueId: cfg.leagueId, seasonYear: cfg.season };
+  const snap = { seq: ++seq, t: t0, errors: cfgNotice ? [cfgNotice] : [], needLogin: false, auth: 'ok', stale: false, needTeam: false, bye: false, leagueId: cfg.leagueId, seasonYear: cfg.season };
+  cfgNotice = '';
   const nfl = (nflC ? nflC.v : []).map(g => ({ ...g })), kal = kalC ? kalC.v : [];
   const nLive = nfl.filter(g => g.state === 'in').length, kliveTtl = Math.max(2500, 500 * nLive);
   const nflByAb = {};
   for (const g of nfl) { nflByAb[g.home.ab] = g; nflByAb[g.away.ab] = g; g.kalshi = kalshiFor(g, kal); if (g.state === 'in' || (g.state === 'pre' && new Date(g.date) - Date.now() < 900000)) g.klive = kliveCached(g, kliveTtl); }
 
   for (const g of nfl) if (g.state === 'in') { const c = boxCache[g.id]; if ((!c || Date.now() - c.t > 8000) && !boxBusy[g.id]) { boxBusy[g.id] = 1; boxFor(g).catch(() => {}).finally(() => { delete boxBusy[g.id]; }); } if (driveCache[g.id]) g.drive = driveCache[g.id]; if (drivesCache[g.id]) g.drives = drivesCache[g.id].map(x => ({ id: x.id, ab: x.ab, logo: x.logo, away: x.away, desc: x.desc, result: x.result, isScore: x.isScore, q: x.q, startText: x.startText, endText: x.endText, n: x.plays.length })); }
+  for (const g of nfl) if (g.state !== 'pre') ringUpdate(g, t0);
   const ck = await espnCookies();
   if (curSwid && ck.swid && ck.swid !== curSwid) resetLeagueData('account changed');
   if (ck.swid) curSwid = ck.swid;
@@ -754,14 +897,7 @@ async function buildSnapshot() {
     for (const m of F.ms) for (const sd of [m.h, m.a]) if (sd) for (const p of sd.S) {
       const prev = lastAct[p.id];
       if (prev != null && feedPrimed && Math.abs(p.act - prev) >= 0.05) {
-        const g = nflByAb[p.g.ab], kl = g && g.klive, d = p.act - prev, now = Date.now();
-        const play = [kl && kl.last, g && g.sit.last].find(x => x && playMatches(p, x, g)) || '';
-        const oppTot = mOf[sd.id] ? mOf[sd.id][1].act : null;
-        const flip = feed.findIndex(x => x.id === p.id && now - x.t <= 60000 && x.d * d < 0);
-        if (flip >= 0) {   // an opposite-sign change within 60 s (stat correction flip-flop) folds into the earlier item
-          const it = feed[flip]; it.d += d; it.act = p.act; it.tot = sd.act; it.oppTot = oppTot; it.corr = true;
-          if (Math.abs(it.d) < 0.05) feed.splice(flip, 1);
-        } else feed.unshift({ t: now, id: p.id, n: p.n, pos: p.pos, ab: p.g.ab, head: p.head, d, act: p.act, tid: sd.id, team: T[sd.id].name, tot: sd.act, oppName: mOf[sd.id] ? T[mOf[sd.id][1].id].name : '', oppTot, mine: sd.id === F.myId, opp: sd.id === opId, play, ...(play && /touchdown/i.test(play) ? { td: true } : {}), ...(play ? {} : { corr: true }) });
+        feedChange(p, p.act - prev, nflByAb[p.g.ab], { tid: sd.id, team: T[sd.id].name, tot: sd.act, oppName: mOf[sd.id] ? T[mOf[sd.id][1].id].name : '', oppTot: mOf[sd.id] ? mOf[sd.id][1].act : null, mine: sd.id === F.myId, opp: sd.id === opId }, Date.now());
       }
       lastAct[p.id] = p.act;
     }
@@ -824,11 +960,12 @@ async function buildSnapshot() {
       const it = snap.propsById[p.id];
       if (!it || p.pos === 'K' || p.pos === 'D/ST' || p.out || !['PRE', 'LIVE'].includes(p.g.state)) continue;
       try {
-        const r = MP.projectCached(it, { w: scoreW, slot: p.slot, pos: p.pos, act: p.act, proj: p.proj, frac: p.g.frac, a: sxById[p.id] && sxById[p.id].a, pr: sxById[p.id] && sxById[p.id].pr });
+        const { r, skip } = MP.projectFull(it, { w: scoreW, slot: p.slot, pos: p.pos, act: p.act, proj: p.proj, frac: p.g.frac, a: sxById[p.id] && sxById[p.id].a, pr: sxById[p.id] && sxById[p.id].pr });
         const g = byAb[p.g.ab], pc = g && g.kalshi && propCache[g.kalshi.suffix], pmc = g && g.pm && g.pm.slug && pmPropCache[g.pm.slug];
-        // asOf: the oldest price time behind this projection (Polymarket's too when its TD rung is in the ladder)
-        const ts = [pc && pc.t, pmUsed.has(p.id) && pmc && pmc.t].filter(x => x);
+        // asOf: the oldest price time behind this projection (the series' own read times, Polymarket's too when its TD rung is in the ladder)
+        const ts = [...it.map(i => i.asOf), !it.some(i => i.asOf) && pc && pc.t, pmUsed.has(p.id) && pmc && pmc.t].filter(x => x);
         if (r) p.mkt = { ...r, asOf: ts.length ? Math.min(...ts) : null };
+        if (skip.length) p.mktSkip = skip;
       } catch (e) { LOG('mkt err', e && e.stack); }
     }
     for (const s of [snap.me, snap.op]) {
@@ -883,14 +1020,15 @@ async function tick(force) {
   busy = true;
   clearTimeout(timer);
   try {
-    const snap = await buildSnapshot();
+    const snap = await within(buildSnapshot(), WD.busyMs, 'snapshot build');
     notifyChanges(prevSnap, snap);
     prevSnap = snap;
     if (Date.now() - lastWrite > 30000) { lastWrite = Date.now(); const body = JSON.stringify(snap); lastIO = lastIO.then(() => fsp.writeFile(ud('last.json'), body)).catch(() => {}); }
     if (win && !win.isDestroyed()) win.webContents.send('data', snap);
   } catch (e) {
     LOG('tick error', e && e.stack);
-    if (win && !win.isDestroyed()) win.webContents.send('data', { seq: ++seq, t: Date.now(), errors: [String(e.message || e)], games: [] });
+    // never a blank snapshot: repeat the last good one with the error appended (nothing at all before the first good one)
+    if (prevSnap && win && !win.isDestroyed()) win.webContents.send('data', { ...prevSnap, seq: ++seq, t: Date.now(), errors: [...(prevSnap.errors || []), 'Fantasy Live had a problem reading the latest data'] });
   } finally {
     busy = false;
     if (again) { again = false; setImmediate(tick); }

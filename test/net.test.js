@@ -13,14 +13,47 @@ function setup(fetchImpl) {
   return calls;
 }
 
-test('concurrency cap per host (Kalshi 2, ESPN 4)', async () => {
+test('concurrency cap per host: prio 0 uses cap - 1 (Kalshi 1, ESPN 3), prio 1 reaches the cap (2, 4)', async () => {
   let active = 0, peak = 0;
   setup(async () => { active++; peak = Math.max(peak, active); await sleep(20); active--; return okRes({}); });
   await Promise.all(Array.from({ length: 8 }, (_, i) => net.getJSON(`https://api.elections.kalshi.com/x/${i}`)));
-  assert.strictEqual(peak, 2);
+  assert.strictEqual(peak, 1);
   peak = 0;
   await Promise.all(Array.from({ length: 10 }, (_, i) => net.getJSON(`https://site.api.espn.com/x/${i}`)));
+  assert.strictEqual(peak, 3);
+  peak = 0;
+  await Promise.all(Array.from({ length: 10 }, (_, i) => net.getJSON(`https://site.api.espn.com/y/${i}`, {}, 1000, 1)));
   assert.strictEqual(peak, 4);
+});
+
+test('BR2-02: four slow prio-0 requests leave the reserved slot to a prio-1 request', async () => {
+  const started = {};
+  setup(async url => { started[url.split('/').pop()] = Date.now(); await sleep(url.includes('/slow') ? 300 : 5); return okRes({}); });
+  const h = 'https://site.api.espn.com/';
+  const slow = [1, 2, 3, 4].map(i => net.getJSON(h + 'slow' + i));
+  await sleep(10);
+  const t = Date.now();
+  await net.getJSON(h + 'board', {}, 1000, 1);
+  assert.ok(Date.now() - t < 100, 'the prio-1 request did not wait for the slow ones');
+  await Promise.all(slow);
+});
+
+test('BR2-03: a 429 on a prio-0 request pauses only prio-0 traffic to that host', async () => {
+  const calls = setup(async url => (url.includes('/prop') ? errRes(429) : okRes({ ok: 1 })));
+  const h = 'https://api.elections.kalshi.com/';
+  await assert.rejects(net.getJSON(h + 'prop1'), e => e.status === 429);
+  await assert.rejects(net.getJSON(h + 'prop2'), e => e.backoff === true);
+  assert.deepStrictEqual(await net.getJSON(h + 'games', {}, 1000, 1), { ok: 1 });
+  assert.strictEqual(calls.length, 2, 'the second prop call never reached the network');
+  assert.strictEqual(net.hostState()['api.elections.kalshi.com'].backoff, true);
+});
+
+test('BR2-03: a 429 on a prio >= 1 request pauses the whole host', async () => {
+  setup(async url => (url.includes('/games') ? errRes(429) : okRes({ ok: 1 })));
+  const h = 'https://api.elections.kalshi.com/';
+  await assert.rejects(net.getJSON(h + 'games', {}, 1000, 1), e => e.status === 429);
+  await assert.rejects(net.getJSON(h + 'prop'), e => e.backoff === true);
+  await assert.rejects(net.getJSON(h + 'games2', {}, 1000, 1), e => e.backoff === true);
 });
 
 test('hosts do not block each other', async () => {
@@ -49,8 +82,8 @@ test('queued requests fail fast once the host enters cooldown', async () => {
   const calls = setup(async () => { await sleep(10); return errRes(503); });
   const rs = [1, 2, 3, 4].map(i => net.getJSON(`https://gamma-api.polymarket.com/${i}`).then(() => 'ok', e => e));
   const out = await Promise.all(rs);
-  assert.strictEqual(calls.length, 2);
-  assert.deepStrictEqual(out.map(e => e.status), [503, 503, 429, 429]);
+  assert.strictEqual(calls.length, 1);
+  assert.deepStrictEqual(out.map(e => e.status), [503, 429, 429, 429]);
   assert.ok(out[2].backoff && out[3].backoff);
 });
 
@@ -119,5 +152,5 @@ test('higher priority jumps the queue', async () => {
   setup(async url => { order.push(url.split('/').pop()); await sleep(15); return okRes({}); });
   const h = 'https://api.elections.kalshi.com/';
   await Promise.all([net.getJSON(h + 'a'), net.getJSON(h + 'b'), net.getJSON(h + 'low'), net.getJSON(h + 'high', {}, 1000, 1)]);
-  assert.deepStrictEqual(order, ['a', 'b', 'high', 'low']);
+  assert.deepStrictEqual(order, ['a', 'high', 'b', 'low']);
 });

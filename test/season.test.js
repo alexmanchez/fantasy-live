@@ -117,11 +117,51 @@ test('no NFL schedule: the simulation is skipped and flagged, not a coin flip', 
   assert.strictEqual(SIM.simulate({ d: league(), proMap: null, sims: 100 }).degraded, 'no NFL schedule');
 });
 
-test('players who are out, suspended or on IR are left out of future weeks', () => {
-  const base = sim(league()), hurt = sim(league({ injured: { 101: 'OUT', 102: 'INJURY_RESERVE' } }));
-  const m = Z => Z.weeks[7].find(f => f.h === 1 || f.a === 1);
-  const mean = (Z, id) => { const f = m(Z); return f.h === id ? f.hm : f.am; };
-  assert.ok(mean(hurt, 1) < mean(base, 1) - 5);
+test('CM2-06/AN2-05: OUT or doubtful leaves the lineup for the current week only; IR and suspension for every remaining week', () => {
+  const base = sim(league()), mean = (Z, wk, id) => { const f = Z.weeks[wk].find(x => x.h === id || x.a === id); return f.h === id ? f.hm : f.am; };
+  const out = sim(league({ injured: { 101: 'OUT' } })), dbt = sim(league({ injured: { 101: 'DOUBTFUL' } })), ir = sim(league({ injured: { 101: 'INJURY_RESERVE' } })), susp = sim(league({ injured: { 101: 'SUSPENSION' } }));
+  for (const Z of [out, dbt]) {
+    assert.ok(mean(Z, 6, 1) < mean(base, 6, 1) - 2, 'this week he is out');
+    assert.strictEqual(mean(Z, 7, 1), mean(base, 7, 1), 'next week he is back');
+  }
+  for (const Z of [ir, susp]) { assert.ok(mean(Z, 6, 1) < mean(base, 6, 1) - 2); assert.ok(mean(Z, 7, 1) < mean(base, 7, 1) - 2, 'IR and suspension stay out'); }
+  assert.ok(/out or doubtful/.test(base.assumptions));
+});
+
+test('CM2-03: after the regular season a missing playoffSeed seeds by record then points, never by team id', () => {
+  const d = league({ n: 4, nPO: 4, regN: 6, cur: 7 });
+  d.teams[3].record.overall.wins = 5; d.teams[3].record.overall.losses = 0; d.teams[1].playoffSeed = 0;
+  const Z = sim(d);
+  assert.strictEqual(Z.bracket.seeds[0], 4, 'the best record is seed 1');
+  assert.deepStrictEqual(Z.bracket.seeds.slice().sort(), [1, 2, 3, 4]);
+  const full = league({ n: 4, nPO: 4, regN: 6, cur: 7 });
+  assert.deepStrictEqual(sim(full).bracket.seeds, [1, 2, 3, 4], 'with every playoffSeed present ESPN seeds win');
+});
+
+test('CM2-08: playoff rounds take their weeks from matchupPeriods (rounds may differ in length)', () => {
+  const d = league({ nPO: 4, regN: 10, cur: 6, statusExtra: { finalScoringPeriod: 13 } });
+  d.settings.scheduleSettings.matchupPeriods = { 11: [11], 12: [12, 13] };
+  const Z = sim(d), one = sim(league({ nPO: 4, regN: 10, cur: 6, statusExtra: { finalScoringPeriod: 13 } }));
+  assert.ok(/Week 11$/.test(Z.bracket.rounds[0].name) && /Weeks 12-13$/.test(Z.bracket.rounds[1].name), Z.bracket.rounds.map(r => r.name).join(' / '));
+  assert.strictEqual(Z.lastWk, 13); assert.strictEqual(Z.degraded, undefined);
+  const g1 = Z.bracket.rounds[0].games[0], g1b = one.bracket.rounds[0].games[0];
+  assert.ok(Math.abs(g1.am - g1b.am) < 1e-6, 'a one-week round is one weekly mean');
+});
+
+test('CM2-08: a playoff week past the NFL schedule is flagged degraded, not simulated as zeros', () => {
+  const d = league({ nPO: 4, regN: 10, cur: 6 });
+  const Z = SIM.simulate({ d, proMap: proMap({ 12: true }), sims: 500 });
+  assert.strictEqual(Z.degraded, 'playoff weeks beyond the NFL schedule');
+  assert.ok(Z.bracket.rounds[1].games[0].am > 20, 'the means are not zero');
+});
+
+test('CM-20: game-log rows of a K or D/ST carry brk (with text items) when the weekly entry has appliedStats', () => {
+  const pm = proMap(), items = [{ statId: 99, points: 1 }, { statId: 95, points: 2 }];
+  const st = (wk, extra) => ({ seasonId: 2026, scoringPeriodId: wk, statSourceId: 0, statSplitTypeId: 1, appliedTotal: 8, stats: { 120: 10, 127: 300 }, ...extra });
+  const rows = SIM.logRows({ stats: [st(1, { appliedStats: { 99: 3, 95: 4 } }), st(2)], season: 2026, proId: 1, proMap: pm, sp: 5, pos: 'D/ST', scoringItems: items });
+  assert.ok(rows[0].brk && rows[0].brk.items.some(i => i.text === '3 Sacks') && rows[0].brk.items.every(i => typeof i.text === 'string'));
+  assert.ok(!('brk' in rows[1]), 'no appliedStats, no brk');
+  assert.ok(!('brk' in SIM.logRows({ stats: [st(1, { appliedStats: { 99: 3 } })], season: 2026, proId: 1, proMap: pm, sp: 5, pos: 'WR', scoringItems: items })[0]));
 });
 
 test('per-team SD comes from at least 6 weeks of scores, clamped to 15-35, else 24', () => {

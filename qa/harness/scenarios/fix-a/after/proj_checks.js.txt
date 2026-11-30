@@ -1,0 +1,37 @@
+--- 1. one distinct strike counted twice (Kalshi + Polymarket 1+)
+TD Kalshi 1+ only (.40)                                mean 3 p10-90 0-6 q=thin td:market:n1w0 exp=0.5
+TD Kalshi 1+ .40 + Poly 1+ .53                         mean 3.6 p10-90 0-12 q=thin td:market:n1w0 exp=0.61
+TD Kalshi 1+ .40 + Poly 1+ .20 (disagree)              mean 2.1 p10-90 0-6 q=thin td:market:n1w0 exp=0.36
+TD 1+ .40 + 2+ .02 (normal)                            mean 2.8 p10-90 0-6 q=good td:market:n2w0 exp=0.47
+TD 1+ .60 + 2+ .005 (below INFO_LO)                    mean 4.1 p10-90 0-12 q=thin td:market:n1w0 exp=0.68
+TD 1+ .60 + 2+ .01 (boundary)                          mean 4.1 p10-90 0-12 q=good td:market:n2w0 exp=0.68
+--- 2. liquid single rung, other stats
+RecYds one rung 50+ @ .50 tight                        null
+RecYds two rungs 50+ .50 / 100+ .10                    mean 5.7 p10-90 1.5-10 q=thin recYds:market:n2w0 exp=57
+RecYds 3 rungs all wide                                mean 5 p10-90 0.8-10.5 q=thin recYds:market:n2w2 exp=50
+RecYds 2 wide rungs                                    mean 5 p10-90 0.8-10.5 q=thin recYds:market:n2w2 exp=50
+--- 3. bounds
+RecYds ladder says 250 expected                        null
+RecYds 150+ .95 / 300+ .80                             null
+Catches 20+ .9 / 25+ .8                                null
+PassYds 300+ .5 / 400+ .45 / 500+ .4                   mean 13.8 p10-90 2.4-24 q=thin passYds:market:n3w0 exp=346
+--- 4. hit rung floor
+RecYds 50+ settled yes, 100+ .3, 150+ .1               mean 9.9 p10-90 6.2-15 q=thin recYds:market:n2w0 exp=99
+RecYds hit 50+ box, only 100+ left @.3                 null
+RecYds ESPN cur 80 but 50+ hit, 150+ .2 /200+ .05      mean 12.9 p10-90 8.9-18.3 q=thin recYds:market:n2w0 exp=129
+TD ladder hit 1+ settled, 2+ .1 / 3+ .02               mean 6.6 p10-90 6-12 q=thin td:market:n2w0 exp=1.11
+TD ladder hit 1+ settled, 2+ only (n=1 informative)    null
+--- 5. crossed / empty / weird
+crossed book rungs                                     mean 7.2 p10-90 1.2-15.5 q=thin recYds:market:n2w1 exp=72
+non-monotone 50+ .2, 80+ .6                            mean 5.8 p10-90 0.9-11.9 q=thin recYds:market:n2w0 exp=58
+all rungs placeholder 1/99                             null
+settled-no rung only + one live                        null
+--- 6. scoring
+full ppr (default)                       WR mean 9.4
+full ppr (default)                       TE mean 9.4
+no PPR (rec=0)                           WR mean 5.7
+no PPR (rec=0)                           TE mean 5.7
+half ppr                                 WR mean 7.5
+half ppr                                 TE mean 7.5
+TE premium 1.5 via override slot 6       WR mean 9.4
+TE premium 1.5 via override slot 6       TE mean 11.2

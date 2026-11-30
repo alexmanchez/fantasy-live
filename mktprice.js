@@ -4,14 +4,17 @@
 // Pure module: no Electron, no network. Required by main.js and mktproj.js; tested by test/markets.test.js.
 //
 //   fair({ bid, ask, last }) -> { p, src, wide }
-//     two-sided book (bid > 0 and ask < 1): p = mid, src 'mid'; wide = true when the spread is over 10c (mid is still used)
-//     one-sided or empty book: p = last trade clamped into the quoted side(s), src 'last'
+//     two-sided book: spread (ask - bid) up to 10c: p = mid, src 'mid'; over 10c up to 30c: still the mid, wide = true;
+//       over 30c: the book is not a price: the last trade clamped into the quote (src 'last'), else p null.
+//     a book with bid <= 10c and ask >= 90c is empty (a placeholder, not a view): treated like no quote at all.
+//     one-sided or empty book: p = last trade clamped into the quoted side(s). src is 'last' when the trade sits inside the quote,
+//       'ask' or 'bid' when the clamp moved it (the number is then the quote, not a trade).
 //     nothing usable (no last trade): p = null, src null. A bare ask is an upper bound and a bare bid a lower bound, never a price.
 //   Prices are fractions of $1 (0..1). Missing/NaN inputs are treated as absent.
 //
 // MARKET CONTRACT (fields added by the market-correctness package; nothing is removed or renamed):
-//   price objects (Kalshi game sides, prop rungs, Polymarket TD rungs): p (fair price 0..1 or null), src ('mid'|'last'; prop rungs
-//     also 'settled'|'box' once resolved), wide (mid of a book wider than 10c), chg (p minus baseline, or null), chgBase
+//   price objects (Kalshi game sides, prop rungs, Polymarket TD rungs): p (fair price 0..1 or null), src ('mid'|'last'|'ask'|'bid'; prop rungs
+//     also 'settled'|'box' once resolved; 'ask'/'bid' = the clamp boundary, a quote and not a trade), wide (mid of a book 10c to 30c wide), chg (p minus baseline, or null), chgBase
 //     ('prevClose' Kalshi, '1h' Polymarket), venue ('Kalshi'|'Polymarket'; Polymarket rungs have ticker null), volUnit ('contracts'|'usd').
 //     Existing last/bid/ask/prev/vol/... stay; `last` is now the real last trade (null when none), not a mid stand-in.
 //   game.kalshi.away/home: + volContracts (= vol), volUnit 'contracts'.
@@ -20,7 +23,14 @@
 //     spread/total rows are null unless open, two-sided (spread <= 10c) and traded; rows add p, bid, ask, vol, line, team.
 //   prop items: scoring ('sleeper-ppr' for KXNFLFFPTS); ladder rungs add p, src, wide, venue, chg, chgBase, vol, volUnit, scoring;
 //     hit/ladder.hit only for finalized-yes or (game started and box score >= strike); main.p/src/wide.
+//     rung.miss is also true (p 0, src 'box') when the game is FINAL and the box score did not reach the strike, before Kalshi settles.
+//     rung.asOf / item.asOf: ms timestamp of the last successful read of that prop series (null when unknown); a failed refresh keeps the old rows and their old asOf.
+//     item.main prefers a tight 'mid' rung (not wide) closest to 50%; a wide or non-mid rung is only chosen when no tight one exists.
 //   player.mkt (mktproj): + p10, p90, quality ('good'|'thin'), coverage [{key,label,src:'market'|'espn',n,nWide,reason}], asOf.
+//     coverage entries also carry strikes (distinct strikes that identify the stat); a count stat fitted from a single tight "1+" rung has n 1
+//     and makes quality 'thin'. A ladder that does not bracket the bulk of the distribution is 'thin' too (tails use the fitted family).
+//   player.mktSkip (snapshot player, present even without player.mkt): [{ label, line, p, reason }] one per priced rung set the engine did not use;
+//     reason is plain English ('only one price point', 'quote too wide', 'implausible').
 //   side.mkt (team total): mktN (starters fitted from the market), mktOf (starters still to play or playing), mktAsOf (oldest price time used).
 //   mhist candles: [ts, p, bid, ask, vol, lastTrade, src]; candles[0][7] = { kind: 'first', ts, p, window } is the baseline of the chart.
 
@@ -28,18 +38,22 @@ const WIDE = 0.10;
 const ok = x => x != null && x !== '' && isFinite(Number(x));
 const n = x => (ok(x) ? Number(x) : null);
 
+const WIDE_MAX = 0.30;   // a two-sided book wider than this is not a price
+const EMPTY_BID = 0.10, EMPTY_ASK = 0.90;
 function fair(m) {
   const bid = m ? n(m.bid) : null, ask = m ? n(m.ask) : null, last = m ? n(m.last) : null;
-  const hasBid = bid != null && bid > 0;
-  const hasAsk = ask != null && ask > 0 && ask < 0.99;   // an ask of 99c-$1 with nobody bidding is an empty book
-  const placeholder = hasBid && bid <= 0.02 && ask != null && ask >= 0.98;   // 1c / 99c is how an empty book is quoted, not a view
-  if (hasBid && !placeholder && ask != null && ask > 0 && ask < 1) {
-    const lo = Math.min(bid, ask), hi = Math.max(bid, ask);
-    return { p: (lo + hi) / 2, src: 'mid', wide: hi - lo > WIDE };
+  let hasBid = bid != null && bid > 0;
+  let hasAsk = ask != null && ask > 0 && ask < 0.99;   // an ask of 99c-$1 with nobody bidding is an empty book
+  const empty = hasBid && bid <= EMPTY_BID && ask != null && ask >= EMPTY_ASK;   // 1c / 99c is how an empty book is quoted, not a view
+  if (empty) { hasBid = false; hasAsk = false; }
+  if (hasBid && ask != null && ask > 0 && ask < 1) {
+    const lo = Math.min(bid, ask), hi = Math.max(bid, ask), spread = hi - lo;
+    if (spread <= WIDE_MAX + 1e-9) return { p: (lo + hi) / 2, src: 'mid', wide: spread > WIDE + 1e-9 };
+    hasAsk = true;   // too wide to be a price: fall through to the last trade, clamped into the quote
   }
   if (last != null && last > 0) {
-    const lo = hasBid ? bid : 0, hi = hasAsk ? ask : 1;
-    return { p: Math.min(Math.max(last, lo), Math.max(lo, hi)), src: 'last', wide: false };
+    const lo = hasBid ? bid : 0, hi = hasAsk ? ask : 1, p = Math.min(Math.max(last, lo), Math.max(lo, hi));
+    return { p, src: p !== last && hasAsk && last > hi ? 'ask' : p !== last && hasBid && last < lo ? 'bid' : 'last', wide: false };
   }
   return { p: null, src: null, wide: false };
 }
@@ -176,16 +190,18 @@ function pickProps(markets, p) {
     const ladder = ms.map(m => {
       const fin = isFinal(m), f = fair(m), t = strikeOf(m), bs = BOX_STAT[ser];
       const boxHit = !sleeper && started && !!box && !!bs && t != null && box[bs] != null && box[bs] >= t;
-      const hit = (fin && m.result === 'yes') || boxHit, miss = fin && m.result === 'no';
-      const r = fin && (m.result === 'yes' || m.result === 'no') ? { p: m.result === 'yes' ? 1 : 0, src: 'settled', wide: false } : boxHit ? { p: 1, src: 'box', wide: false } : f;
+      const boxMiss = !sleeper && !boxHit && p.g && p.g.state === 'FINAL' && !!box && !!bs && t != null && (box[bs] == null ? 0 : box[bs]) < t;   // final game, strike not reached
+      const hit = (fin && m.result === 'yes') || boxHit, miss = (fin && m.result === 'no') || (boxMiss && !(fin && m.result === 'yes'));
+      const r = fin && (m.result === 'yes' || m.result === 'no') ? { p: m.result === 'yes' ? 1 : 0, src: 'settled', wide: false } : boxHit ? { p: 1, src: 'box', wide: false } : boxMiss ? { p: 0, src: 'box', wide: false } : f;
       const chg = r.p != null && m.prev != null && m.prev > 0 ? Math.round((r.p - m.prev) * 1000) / 1000 : null;
       return { line: m.line, strike: m.strike, last: m.last, prev: m.prev, ask: m.ask, bid: m.bid, status: m.status, hit, miss, ticker: m.ticker,
-        venue: 'Kalshi', p: r.p, src: r.src, wide: r.wide, chg, chgBase: 'prevClose', vol: m.vol == null ? null : m.vol, volUnit: 'contracts', ...(sleeper ? { scoring: 'sleeper-ppr' } : {}) };
+        venue: 'Kalshi', p: r.p, src: r.src, wide: r.wide, chg, chgBase: 'prevClose', vol: m.vol == null ? null : m.vol, volUnit: 'contracts', asOf: m.asOf == null ? null : m.asOf, ...(sleeper ? { scoring: 'sleeper-ppr' } : {}) };
     });
-    const open = ladder.filter(r => r.status === 'active' && !r.hit && r.p != null);
-    const main = open.slice().sort((a, b) => Math.abs(a.p - 0.5) - Math.abs(b.p - 0.5))[0];
+    const open = ladder.filter(r => r.status === 'active' && !r.hit && !r.miss && r.p != null);
+    const tight = open.filter(r => r.src === 'mid' && !r.wide);
+    const main = (tight.length ? tight : open).slice().sort((a, b) => Math.abs(a.p - 0.5) - Math.abs(b.p - 0.5))[0];
     const hits = ladder.filter(r => r.hit);
-    items.push({ ser, label, ...(sleeper ? { scoring: 'sleeper-ppr' } : {}),
+    items.push({ ser, label, asOf: ladder.reduce((a, r) => (r.asOf != null && (a == null || r.asOf < a) ? r.asOf : a), null), ...(sleeper ? { scoring: 'sleeper-ppr' } : {}),
       main: main ? { line: main.line, last: main.last, prev: main.prev, ask: main.ask, ticker: main.ticker, p: main.p, src: main.src, wide: main.wide } : null,
       hit: hits.length ? hits[hits.length - 1].line : null, ladder });
   }
@@ -280,5 +296,5 @@ function candle(x) {
   return !isFinite(ts) || f.p == null || !isFinite(f.p) ? null : [ts, f.p, bid, ask, num(x.volume_fp), last, f.src];
 }
 
-module.exports = { fair, withFair, WIDE, kc, num, norm, tickerDay, etDay, kalshiFor, kalshiSide, kmid, ladderMedian, linesFromEvents, applyScore,
+module.exports = { fair, withFair, WIDE, WIDE_MAX, kc, num, norm, tickerDay, etDay, kalshiFor, kalshiSide, kmid, ladderMedian, linesFromEvents, applyScore,
   PROP_SERIES, propRow, pickProps, marketsOf, outcomeIdx, mapOutcomes, pmGame, pmPick, pmTdFrom, pmTdRung, candle };
