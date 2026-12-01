@@ -1,0 +1,32 @@
+start 15:24:19 main.log lines before: 0, renderer.log lines before: 0
+min 1: 4 procs 416892 KB, last.json 184316 bytes
+min 2: 5 procs 540292 KB, last.json 184366 bytes
+min 3: 4 procs 436320 KB, last.json 184360 bytes
+min 4: 4 procs 420328 KB, last.json 184362 bytes
+min 5: 4 procs 413548 KB, last.json 184364 bytes
+min 6: 4 procs 432188 KB, last.json 184364 bytes
+min 7: 4 procs 426848 KB, last.json 184363 bytes
+min 8: 4 procs 413176 KB, last.json 184365 bytes
+min 9: 4 procs 434232 KB, last.json 184413 bytes
+min 10: 4 procs 423320 KB, last.json 184415 bytes
+min 11: 4 procs 432188 KB, last.json 184423 bytes
+min 12: 4 procs 421956 KB, last.json 184403 bytes
+min 13: 4 procs 433996 KB, last.json 184401 bytes
+min 14: 4 procs 440464 KB, last.json 184434 bytes
+min 15: 4 procs 432604 KB, last.json 184427 bytes
+min 16: 4 procs 417840 KB, last.json 184485 bytes
+min 17: 4 procs 444244 KB, last.json 184484 bytes
+min 18: 4 procs 445148 KB, last.json 184485 bytes
+min 19: 4 procs 432204 KB, last.json 184486 bytes
+min 20: 4 procs 423644 KB, last.json 184484 bytes
+min 21: 4 procs 431924 KB, last.json 184485 bytes
+min 22: 4 procs 421452 KB, last.json 184482 bytes
+min 23: 4 procs 437344 KB, last.json 184535 bytes
+min 24: 4 procs 440304 KB, last.json 184534 bytes
+min 25: 4 procs 430752 KB, last.json 184535 bytes
+min 26: 4 procs 430968 KB, last.json 184538 bytes
+min 27: 4 procs 429112 KB, last.json 184538 bytes
+min 28: 4 procs 436044 KB, last.json 184539 bytes
+min 29: 4 procs 513444 KB, last.json 184537 bytes
+min 30: 4 procs 505496 KB, last.json 184587 bytes
+end 15:54:26 main.log lines: 0, renderer.log lines: 0

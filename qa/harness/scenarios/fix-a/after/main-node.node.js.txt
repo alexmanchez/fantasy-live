@@ -1,0 +1,8 @@
+1. text: J.Cook up the middle for 5 yards, TOUCHDOWN. T.Bass extra point is GOOD, Center-R.Ferguson, Holder-T.Doman.
+   playMatches RB Cook                    true  td flag would be true
+   playMatches K Bass (extra point +1)    true  td flag would be true
+   playMatches QB Allen (not in text)     false  td flag would be false
+2. props cache before: 3 rows (20 s old). After a 429 on the first series: rows = 3 , age 20001 ms (fresh). fetch calls: 1
+   second game during cooldown: rows = 3 (fresh again, no fetch made)
+   partial (2 series ok then 429): cache replaced, rows = 0
+3. tick storm (1 normal, 3 forced, 1 normal): builds = 3 , max concurrent builds = 1 over 1875 ms

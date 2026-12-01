@@ -1,0 +1,30 @@
+// R2 analyst tour: every tab, both themes, recomputed market fields. Records DOM facts about the new screens.
+const L = require('./lib2.js');
+module.exports = async ctx => {
+  await ctx.js("localStorage.setItem('fl.tour','1')"); await ctx.reload(); await ctx.sleep(800);
+  const s = L.live(ctx); await ctx.send(s); await ctx.sleep(2500);
+  ctx.log('theme', await ctx.js("document.documentElement.getAttribute('data-theme')"));
+  ctx.log('me mkt', (await ctx.js("document.querySelector('#hero').innerText")).replace(new RegExp("[ \n\t]+","g")," ").slice(0,900));
+  ctx.log('shot', await ctx.shot('01-matchup-dark', { full: true }));
+  ctx.log('page height', await ctx.js('document.documentElement.scrollHeight'), 'viewport', await ctx.js('innerHeight'));
+  ctx.log('secnav', (await ctx.js("document.querySelector('#secnav').innerText")).replace(new RegExp("[ \n\t]+","g")," | "));
+  ctx.log('strip', (await ctx.js("document.querySelector('#strip').innerText")).replace(new RegExp("[ \n\t]+","g")," ").slice(0,500) , await ctx.js("document.querySelector('#strip').getBoundingClientRect().height"));
+  ctx.log('swings', (await ctx.js("(document.querySelector('#swings')||{innerText:''}).innerText")).replace(new RegExp("[ \n\t]+","g")," ").slice(0,700));
+  ctx.log('insights', (await ctx.js("(document.querySelector('#insights')||{innerText:''}).innerText")).replace(new RegExp("[ \n\t]+","g")," ").slice(0,700));
+  ctx.log('shot', await ctx.shot('02-matchup-view', {}));
+  await ctx.click('#nMarket'); await ctx.sleep(900);
+  ctx.log('market text', (await ctx.text('#vMarket')).replace(/\s+/g, ' ').slice(0, 2500));
+  ctx.log('shot', await ctx.shot('03-projections-dark', { full: true }));
+  await ctx.click('#nSeason'); await ctx.sleep(700);
+  ctx.log('season text', (await ctx.text('#vSeason')).replace(/\s+/g, ' ').slice(0, 1800));
+  ctx.log('shot', await ctx.shot('04-season-dark', { full: true }));
+  await ctx.click('#thFlip'); await ctx.sleep(500);
+  ctx.log('theme', await ctx.js("document.documentElement.getAttribute('data-theme')"));
+  await ctx.click('#nMatch'); await ctx.sleep(800);
+  ctx.log('shot', await ctx.shot('05-matchup-light', { full: true }));
+  await ctx.click('#nMarket'); await ctx.sleep(800);
+  ctx.log('shot', await ctx.shot('06-projections-light', { full: true }));
+  await ctx.click('#nSeason'); await ctx.sleep(500);
+  ctx.log('shot', await ctx.shot('07-season-light', { full: true }));
+  ctx.log('errors', JSON.stringify(ctx.errors));
+};

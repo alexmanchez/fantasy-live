@@ -1,0 +1,258 @@
+// Smoke tests: the real renderer (index.html + src/renderer + preload.js) runs in a hidden Electron window fed with the
+// sanitised fixtures in test/fixtures. Each case is one Electron launch running harness-main.js with a plan.
+// Run: node --test test/smoke/*.test.js
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawnSync } = require('child_process');
+const electron = require('electron'); // from plain node this is the path of electron.exe
+
+const MAIN = path.join(__dirname, 'harness-main.js');
+const FIX = path.join(__dirname, '..', 'fixtures');
+const live = JSON.parse(fs.readFileSync(path.join(FIX, 'snapshot-live.json'), 'utf8'));
+const ME = live.me.name, OP = live.op.name;
+const FIRST_STANDING = live.standings[0].name;
+
+function run(steps) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fl-plan-'));
+  const plan = path.join(dir, 'plan.json');
+  fs.writeFileSync(plan, JSON.stringify({ steps }));
+  const env = { ...process.env };
+  delete env.ELECTRON_RUN_AS_NODE;
+  const r = spawnSync(electron, [MAIN, '--plan=' + plan], { encoding: 'utf8', env, timeout: 60000, windowsHide: true });
+  fs.rmSync(dir, { recursive: true, force: true });
+  const line = (r.stdout || '').split(/\r?\n/).reverse().find(l => l.startsWith('{'));
+  assert.ok(line, `no result from harness (status ${r.status}, signal ${r.signal})\n${r.stderr}`);
+  return JSON.parse(line);
+}
+
+function expectClean(res) {
+  assert.deepStrictEqual({ failures: res.failures, consoleErrors: res.consoleErrors }, { failures: [], consoleErrors: [] });
+  assert.ok(res.ok);
+}
+
+const TABS = [
+  { click: '#nMatch' }, { exists: '#hero' },
+  { click: '#nPlayers' }, { count: { sel: '.pcard', min: 1 } },
+  { click: '#nMarket' }, { text: { sel: '#vMarket', re: '\\S', notRe: 'error|failed|undefined|NaN' } },
+  { click: '#nSeason' }, { count: { sel: '#vSeason table.stbl tbody tr', min: 1 } }
+];
+// signed out there is no league to show: the tabs only have to render without errors
+const CLICK_ALL = [{ click: '#nPlayers' }, { click: '#nMarket' }, { click: '#nSeason' }, { click: '#nMatch' }, { exists: '#hero' }];
+
+test('live: matchup hero, lineups and sidebar game cards or final rows render', () => {
+  const res = run([
+    { send: 'snapshot-live.json' },
+    { exists: '#hero' },
+    { text: { sel: '#hero h1', includes: [ME, OP] } },
+    { text: { sel: '#hero .big', re: '\\d+\\.\\d' } },
+    { count: { sel: '#h2h table.h2h tbody tr', min: 1 } },
+    { count: { sel: '#games .gc, #games .gfr', min: 1 } }
+  ]);
+  expectClean(res);
+});
+
+test('live: players tab lists cards and a player page shows the game log', () => {
+  const res = run([
+    { send: 'snapshot-live.json' },
+    { click: '#nPlayers' },
+    { count: { sel: '.pcard', min: 1 } },
+    { click: '.pcard' },
+    { exists: '#glog table.glog' },
+    { text: { sel: '#glog', includes: ['WK'] } }
+  ]);
+  expectClean(res);
+});
+
+test('live: market tab renders without error text', () => {
+  const res = run([
+    { send: 'snapshot-live.json' },
+    { click: '#nMarket' },
+    { text: { sel: '#vMarket', re: '\\S', notRe: 'error|failed|undefined|NaN' } }
+  ]);
+  expectClean(res);
+});
+
+test('live: season tab renders the standings table', () => {
+  const res = run([
+    { send: 'snapshot-live.json' },
+    { click: '#nSeason' },
+    { count: { sel: '#vSeason table.stbl tbody tr', min: live.standings.length } },
+    { text: { sel: '#vSeason', includes: [FIRST_STANDING] } }
+  ]);
+  expectClean(res);
+});
+
+test('live: every tab renders in Daylight theme with zero console errors', () => {
+  const res = run([{ send: 'snapshot-live.json' }, { theme: 'light' }, ...TABS, { theme: 'dark' }]);
+  expectClean(res);
+});
+
+test('signed out: sign-in button is visible and nothing errors', () => {
+  const res = run([
+    { send: 'snapshot-signedout.json' },
+    { visible: '#bLogin' },
+    { text: { sel: '#hero', includes: ['Welcome to Fantasy Live'], re: '[Ss]ign in' } },
+    { absent: '#banner .bn' },
+    ...CLICK_ALL
+  ]);
+  expectClean(res);
+});
+
+test('all games final: hero shows FINAL and every tab renders', () => {
+  const res = run([
+    { send: 'snapshot-final.json' },
+    { text: { sel: '#hero .pill', includes: ['FINAL'] } },
+    ...TABS
+  ]);
+  expectClean(res);
+});
+
+test('settings dialog opens and closes', () => {
+  const res = run([
+    { send: 'snapshot-live.json' },
+    { click: '#bSet' },
+    { text: { sel: '#modal', includes: ['Settings', 'League ID', 'Show the tour again'] } },
+    { absent: '#sRef' },
+    { click: '#sCancel' },
+    { absent: '#sCancel' }
+  ]);
+  expectClean(res);
+});
+
+test('needTeam: shows the team picker, not anyone as mine, and tabs still render', () => {
+  const res = run([
+    { send: 'snapshot-needteam.json' },
+    { text: { sel: '#hero', includes: ['Which team is yours?', FIRST_STANDING] } },
+    { count: { sel: '#hero .onb-team', min: live.standings.length } },
+    { absent: '#youChip:not(:empty)' },
+    ...CLICK_ALL
+  ]);
+  expectClean(res);
+});
+
+test('notMember: banner explains it and offers Switch account and Change league', () => {
+  const res = run([
+    { send: 'snapshot-notmember.json' },
+    { text: { sel: '#banner', includes: ["isn't in league 111111", 'Switch account', 'Change league'] } },
+    { text: { sel: '#hero', includes: ['No matchup to show yet'] } },
+    ...CLICK_ALL
+  ]);
+  expectClean(res);
+});
+
+test('bye week: hero says the team has no matchup and the You chip names the team', () => {
+  const res = run([
+    { send: 'snapshot-bye.json' },
+    { text: { sel: '#hero', includes: ['has no matchup this week'] } },
+    { text: { sel: '#youChip', re: '^You: ' } },
+    { click: '#nPlayers' },
+    { text: { sel: '#vPlayers', includes: ['no matchup this week'], notRe: 'Sign in' } },
+    ...CLICK_ALL
+  ]);
+  expectClean(res);
+});
+
+test('error then healthy: the banner appears and then clears', () => {
+  const res = run([
+    { send: 'snapshot-error.json' },
+    { exists: '#banner .bn' },
+    { text: { sel: '#banner', includes: ['ESPN returned an error'] } },
+    { send: 'snapshot-live.json' },
+    { absent: '#banner .bn' }
+  ]);
+  expectClean(res);
+});
+
+test('u2: viewing another matchup shows the bar, team-name wording and a back button', () => {
+  const res = run([
+    { send: 'u2-viewing.json' },
+    { text: { sel: '#viewing', includes: ['Viewing', OP, 'Back to my matchup'] } },
+    { text: { sel: '#gTitle', includes: [ME + "'s games"] } },
+    { text: { sel: '#insights', includes: [ME], notRe: '\byou\b|\byour\b' } },
+    { send: 'snapshot-live.json' },
+    { absent: '#viewing .vbar' },
+    { text: { sel: '#gTitle', includes: ['Your games'] } }
+  ]);
+  expectClean(res);
+});
+
+test('u2: one throwing widget logs once and the others keep rendering', () => {
+  const res = run([
+    { send: 'u2-badwidget.json' },
+    { text: { sel: '#hero h1', includes: [ME, OP] } },
+    { count: { sel: '#h2h table.h2h tbody tr', min: 1 } },
+    { count: { sel: '#games .gc, #games .gfr', min: 1 } },
+    { send: 'u2-badwidget.json' },
+    { wait: 1200 }
+  ]);
+  assert.deepStrictEqual(res.failures, []);
+  assert.strictEqual(res.consoleErrors.length, 1, JSON.stringify(res.consoleErrors));
+  assert.match(res.consoleErrors[0], /insights/);
+});
+
+test('u2: feed marks corrections, shows play text only when matched, and the source status is in the header', () => {
+  const res = run([
+    { send: 'u2-feed.json' },
+    { text: { sel: '#feed', includes: ['Corr Player', 'stat correction', 'Long Player', 'A very long play'] } },
+    { count: { sel: '#feed .fp', min: 2 } },
+    { count: { sel: '#ticker2 .tci', min: 1 } },
+    { count: { sel: '#srcStatus .sd', min: 4 } },
+    { absent: '.celeb' }
+  ]);
+  expectClean(res);
+});
+
+test('d: four live games offer the compact density, the strip shows status chips and the section nav is there', () => {
+  const res = run([
+    { send: 'd-four-live.json' },
+    { count: { sel: '#games .gc.live', min: 4 } },
+    { count: { sel: '#strip button.mc', min: 2 } },
+    { exists: '#strip button.mc.mine .mc-st' },
+    { count: { sel: '#secnav [data-sec]', min: 3 } },
+    { text: { sel: '#hero', includes: ['Win chance'] } },
+    { click: '#gMulti' },
+    { exists: 'body.multi' },
+    { count: { sel: '#games .gc.live.dense', min: 4 } }
+  ]);
+  expectClean(res);
+});
+
+test('d: tabs are a tablist, the Market tab is called Projections, and the page has a heading', () => {
+  const res = run([
+    { send: 'snapshot-live.json' },
+    { exists: '[role="tablist"] #nMarket[role="tab"][aria-selected="false"]' },
+    { text: { sel: '#nMarket', includes: ['Projections'] } },
+    { click: '#nMarket' },
+    { exists: '#nMarket[aria-selected="true"]' },
+    { text: { sel: '#vMarket', includes: ['Projections'] } }
+  ]);
+  expectClean(res);
+});
+
+test('d: Settings is a labelled modal dialog with the celebration and reduce-motion controls, and Reduce motion takes effect', () => {
+  const res = run([
+    { send: 'snapshot-live.json' },
+    { click: '#bSet' },
+    { exists: '#modal .dlg[role="dialog"][aria-modal="true"][aria-labelledby="sTitle"]' },
+    { exists: 'select#sCeleb' },
+    { click: '#sMotion' },
+    { click: '#sSave' },
+    { exists: 'html[data-motion="reduce"]' },
+    { absent: '#modal .dlg' }
+  ]);
+  expectClean(res);
+});
+
+test('d: all games final collapses into one-line rows with a Final group', () => {
+  const res = run([
+    { send: 'snapshot-final.json' },
+    { exists: '#games .gfin-h' },
+    { count: { sel: '#games .gfr', min: 1 } },
+    { absent: '#games .gc' }
+  ]);
+  expectClean(res);
+});

@@ -1,0 +1,54 @@
+== game log, sp=5 (weeks 1-4 past)
+  {"wk":1,"opp":"T2","played":true,"fpts":12,"proj":null}
+  {"wk":2,"opp":"@T2","played":true,"fpts":0,"proj":null}
+  {"wk":3,"opp":"DNP","played":false,"fpts":null,"proj":null}
+  {"wk":4,"opp":"@T4","played":true,"fpts":8,"proj":null}
+  {"wk":5,"opp":"T2","played":false,"fpts":null,"proj":11}
+  {"wk":6,"opp":"@T2","played":false,"fpts":null,"proj":10}
+  {"wk":7,"opp":"BYE","played":false,"fpts":null,"proj":null}
+  {"wk":8,"opp":"@T2","played":false,"fpts":null,"proj":null}
+  {"wk":9,"opp":"T2","played":false,"fpts":null,"proj":null}
+  wk3 (past, no stats, team had a game): DNP  wk 7 (team1 bye): BYE  wk4 played for team 3 (traded): @T4  (expected team 3 schedule)
+  proMap empty: ["–","–","–"] (expect "–" not BYE)
+  sp undefined (stCache not loaded): ["T2","@T2","T2","@T2"]
+  week > 18 league ends at 17: rows = 18 (always 18 rows)
+  K row: has K stat fields? keys: wk,opp,played,fpts,proj,cmp,att,passYds,passTd,int,car,rushYds,rushTd,rec,recYds,recTd,tgt
+
+== breakdown
+D/ST 2 safeties, 3 sacks, 2 blocked kicks, PA 3 (tier 90 +4):
+   PA 1-6 +4 | 2 Blocked kicks +4 | 2 Safeties +4 | 3 Sacks +3 | YA 200-299 +1   [sum 16 vs total 16]
+D/ST PA 20 (tier 18-21 not mapped), league pays +1 for it, ESPN total includes it:
+   PA 20 +0 | YA 200-299 +2 | Other +1   [sum 3 vs total 3]
+D/ST unmapped id 105 (2pt ret) +2, 3 sacks:
+   PA 7-13 +3 | YA 350 +0 | 3 Sacks +3 | Other +2   [sum 8 vs total 8]
+D/ST 2 INT, 2 fumble rec, 1 INT TD, 2 safeties, 1 KR TD, 2 blk kick:
+   PA 0 +5 | YA 150 +0 | 2 INTs +4 | 2 Fum recs +4 | 2 Blocked kicks +4 | 2 Safeties +4 | KR TD +6 | INT TD +6   [sum 33 vs total 33]
+K 3 FG 40-49, 2 FG 0-39, 1 50+ (id 74):
+   FG 50+ +5 | 3 FG 40-49 +12 | 2 FG 0-39 +6 | 3 PAT +3   [sum 26 vs total 26]
+K one 50-59 and one 60+ (198,201), st[74]=2:
+   FG 50-59 +5 | FG 60+ +6   [sum 11 vs total 11]
+K with scoringItems unknown (items=[]), 3 FG 40-49 (st 77=3):
+   3 FG 40-49 +12   [sum 12 vs total 12]
+K per-yard scoring, 2 FG 8.4 pts, id 83 unmapped:
+   Other +8.4   [sum 8.4 vs total 8.4]
+K 2 missed FG, 2 missed PAT, 1 made PAT (negative items):
+   2 Missed FG -2 | PAT +1 | 2 Missed PAT -2   [sum -3 vs total -3]
+K override points per slot (pointsOverrides {17: 4} on id 77), 2 FGs:
+   2 FG 40-49 +8   [sum 8 vs total 8]
+plural labels:
+   98 2 -> PA 0|YA 0|2 Safeties
+   95 2 -> PA 0|YA 0|2 INTs
+   96 2 -> PA 0|YA 0|2 Fum recs
+   97 2 -> PA 0|YA 0|2 Blocked kicks
+   99 3 -> PA 0|YA 0|3 Sacks
+   77 3 -> 3 FG 40-49
+K with FG 0 attempts only, no applied stats => items: {"head":"FG 0/0 · PAT 0/0","items":[]}
+D/ST no appliedTotal field (older payload) => other remainder skipped: PA 20 +0 | YA 0 +0 | 3 Sacks +3 | Other +2   [sum 5 vs total undefined]
+non K/DST pos => null: null
+
+== market projections: weightsFrom
+  empty scoringItems => {"3":0.04,"4":4,"24":0.1,"25":6,"42":0.1,"43":6,"53":1}
+  half-ppr 6pt TD   => {"3":0.04,"4":6,"24":0.1,"25":6,"42":0.1,"43":6,"53":0.5}
+  per-position override (rec 0 base, 1 for RB/TE) => {"3":0,"4":0,"24":0,"25":0,"42":0.1,"43":6,"53":0,"_o":{"2":{"53":1},"4":{"53":1}}}
+  settings undefined => {"3":0.04,"4":4,"24":0.1,"25":6,"42":0.1,"43":6,"53":1}
+  exports: project,projectCached,weightsFrom,weightsFor,STAT_IDS,BOUNDS,_t

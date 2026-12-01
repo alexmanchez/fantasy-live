@@ -1,0 +1,41 @@
+/* Market, props and player-page styles added by the market-display fixes. Uses the theme variables from styles.css. */
+
+/* a chance: muted when it is only a last trade, with small tags for "last" and "wide" */
+.mkp{font-weight:700;font-variant-numeric:tabular-nums}
+.mkp.mlast{color:var(--mut);font-weight:600}
+.mtag{display:inline-block;font-style:normal;font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;line-height:1;padding:2px 4px;margin-left:4px;border-radius:4px;vertical-align:1px;background:var(--card2);color:var(--mut);border:1px solid var(--ctl);cursor:help}
+.mtag.mwide,.mtag.thin{background:var(--gold-bg);color:var(--gold);border-color:transparent}
+.chip.venue{font-size:12px;background:var(--card2);color:var(--mut);border:1px solid var(--ctl);text-transform:none;letter-spacing:0;font-weight:600}
+
+/* change arrows carry their baseline: tiny suffix where there is room */
+.chg .cb{font-style:normal;font-size:12px;font-weight:600;margin-left:2px;opacity:.7}
+.chg{white-space:nowrap}
+
+/* Yes / No asks: an empty book is a quiet dash, never a price */
+.yes.none,.no.none{background:transparent;color:var(--dim);font-weight:500}
+
+.prop .mkp{font-size:12px}
+.mk .px .mkp{font-size:13px}
+.mk .px .chg{margin-left:6px}
+
+/* implied lines on the game card */
+.mk .src.impl{line-height:1.15;white-space:normal}
+.mk .src.impl.stale{opacity:.6}
+.mk .mcap{font-size:12px;color:var(--dim);text-align:right}
+.age{font-size:12px;color:var(--dim);font-weight:500;margin-left:4px}
+
+/* Kalshi live tag next to the clock, only when its values are the ones on screen */
+.ktag{display:inline-block;font-style:normal;font-size:11px;font-weight:800;letter-spacing:.06em;margin-left:5px;padding:2px 4px;border-radius:4px;background:var(--live-bg);color:var(--live);vertical-align:1px}
+
+/* ladder table in the chart modal */
+.mlad .ladt{width:100%;border-collapse:collapse}
+.mlad .ladt th,.mlad .ladt td{padding:4px 8px;border-top:1px solid var(--line)}
+.mlad .ladt thead th{border-top:0;color:var(--mut);font-weight:500}
+.mlad .ladt tr.cur td{background:var(--hov)}
+
+/* Market tab */
+.mcov{margin:-4px 2px 0}
+.mband .mlab{line-height:14px}
+.lad.sleeper{border-style:dashed}
+.retry{margin-left:6px}
+.empty.gone{text-align:center;padding:36px 16px}

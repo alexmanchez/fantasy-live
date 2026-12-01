@@ -1,0 +1,12 @@
+QB truth mean 10.39 P10 7.05 P90 13.71
+QB ladder 150/200/250/300/350                                          mean 10.3 [P10 6.8, P90 13.8] q=good passYds:market5 E=passYds:257
+QB ladder 200/250/300/350                                              mean 10.4 [P10 7, P90 13.8] q=good passYds:market4 E=passYds:260
+QB ladder 225/250/275/300/325                                          mean 10.4 [P10 7, P90 13.8] q=good passYds:market5 E=passYds:260
+QB ladder 250/275/300                                                  mean 10.5 [P10 7, P90 14.3] q=thin passYds:market3 E=passYds:264
+hit floor: 40+,60+ hit, 80+@.35, 100+@.12; ESPN says 38y               mean 14.2 [P10 12.5, P90 16.5] q=thin recYds:market2 E=recYds:80
+same, ESPN caught up (62y)                                             mean 12.1 [P10 10.5, P90 14.3] q=thin recYds:market2 E=recYds:81
+hit floor but only ONE informative rung left (100+@.12)                null (ESPN fallback)
+late game: 60+@.97 not flagged hit, 80+@.30, 100+@.08                  mean 10.7 [P10 9.2, P90 12.8] q=good recYds:market3 E=recYds:77
+rec 8+@.7 10+@.55 12+@.38 14+@.22 (elite PPR WR)                       mean 10.4 [P10 5, P90 16] q=good rec:market4 E=rec:10.4
+same but late 25% left at 7 catches                                    mean 8.8 [P10 7, P90 11] q=good rec:market3 E=rec:8.8
+RB TD 1+@.75, 2+@.30, 3+@.06 (elite goal-line)                         mean 6.8 [P10 0, P90 18] q=good td:market3 E=td:1.14

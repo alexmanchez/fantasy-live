@@ -1,0 +1,44 @@
+--- 1. side matching
+normal                                               {"a":0.365,"h":0.635,"sp":"Spread: Buccaneers (-3.5) 0.485","tot":"44.5 0.46499999999999997"}
+home/away swapped in ESPN game (fake)                {"a":0.635,"h":0.365,"sp":"Spread: Buccaneers (-3.5) 0.485","tot":"44.5 0.46499999999999997"}
+team name mismatch ("Bucs", loc ok)                  {"a":0.365,"h":0.635,"sp":"Spread: Buccaneers (-3.5) 0.485","tot":"44.5 0.46499999999999997"}
+both names mismatch, abbreviations ok                null
+both mismatch, no abbr match                         null
+only home matches by name (away garbled)             {"a":0.365,"h":0.635,"sp":"Spread: Buccaneers (-3.5) 0.485","tot":"44.5 0.46499999999999997"}
+PM orders home first (and prices follow)             {"a":0.635,"h":0.365,"sp":"Spread: Buccaneers (-3.5) 0.485","tot":"44.5 0.46499999999999997"}
+outcomes Yes/No                                      null
+--- 2. null / odd rows
+moneyline no book (uses outcomePrices)               {"a":0.365,"h":0.635,"sp":"Spread: Buccaneers (-3.5) 0.485","tot":"44.5 0.46499999999999997"}
+moneyline empty book 0/1 last .5                     {"a":0.5,"h":0.5,"sp":"Spread: Buccaneers (-3.5) 0.485","tot":"44.5 0.46499999999999997"}
+moneyline placeholder 1/99, no last (px .5/.5)       {"a":0.5,"h":0.5,"sp":"Spread: Buccaneers (-3.5) 0.485","tot":"44.5 0.46499999999999997"}
+--- 3. live consistency check (6 points) vs Kalshi-implied
+live, kl margin 3.5 total 44.5                       {"a":0.365,"h":0.635,"sp":"Spread: Buccaneers (-3.5) 0.485","tot":"44.5 0.46499999999999997"}
+live, kl margin 20 (blowout) total 60                {"a":0.365,"h":0.635,"sp":"Spread: Buccaneers (-20.5) 0.1","tot":"58.5 0.135"}
+live, kl margin -12 (away leads big) total 31.5      {"a":0.365,"h":0.635,"sp":"Spread: Panthers (-6.5) 0.2","tot":"36.5 0.72"}
+live, no kl (lines not loaded yet)                   {"a":0.365,"h":0.635,"sp":"Spread: Buccaneers (-3.5) 0.485","tot":"44.5 0.46499999999999997"}
+live, kl with margin null                            {"a":0.365,"h":0.635,"sp":"Spread: Buccaneers (-3.5) 0.485","tot":"44.5 0.46499999999999997"}
+live, kl total null                                  {"a":0.365,"h":0.635,"sp":"Spread: Buccaneers (-3.5) 0.485","tot":"44.5 0.46499999999999997"}
+--- 4. dead markets: replace every spread/total row by a placeholder-quality row
+all spreads/totals dead                              {"a":0.365,"h":0.635,"sp":null,"tot":null}
+spreads with 3 USD volume (traded once)              {"a":0.365,"h":0.635,"sp":"Spread: Buccaneers (-3.5) 0.485","tot":"44.5 0.46499999999999997"}
+--- 5. Kalshi event matching
+rematch order DEC06 first    KXNFLGAME-26NOV29LVCLE
+ET day Nov 29 vs ticker NOV29 KXNFLGAME-26NOV29LVCLE
+only a rematch DEC06 open (game final) null
+ticker one day off (NOV30), within 2d KXNFLGAME-26NOV30LVCLE
+ticker 2 days off (DEC01)   KXNFLGAME-26DEC01LVCLE
+ticker 3 days off (DEC02)   null
+Thursday game vs Sunday rematch 3 days later KXNFLGAME-26NOV26GBLAR
+ESPN date missing / invalid  KXNFLGAME-26NOV29LVCLE
+JAX/WSH mapping             KXNFLGAME-26NOV29JACWAS
+year rollover Jan 2027 game vs DEC (ticker 27JAN03) KXNFLGAME-27JAN03LVCLE
+late kickoff UTC next day: 8:15pm ET Mon = 01:15Z Tue; ticker NOV30 KXNFLGAME-26NOV30CARTB
+London game (9:30am ET)  KXNFLGAME-26OCT04CARTB
+--- 6. implied lines
+exact-50 rung {"margin":3.5,"total":43.5,"away":20,"home":23.5,"kind":"median","asOf":1,"clamped":false}
+near pick-em  {"margin":1,"total":41.5,"away":20.5,"home":21.5,"kind":"median","asOf":1,"clamped":false}
+away favoured {"margin":-3.5,"total":42.5,"away":23,"home":19.5,"kind":"median","asOf":1,"clamped":false}
+clamp {"margin":3.5,"total":43.5,"away":24,"home":28,"kind":"median","asOf":1,"clamped":true} noclamp {"margin":3.5,"total":43.5,"away":20,"home":23.5,"kind":"median","asOf":1,"clamped":false}
+clamp when game final/pre -> {"margin":3.5,"total":43.5,"away":20,"home":23.5,"kind":"median","asOf":1,"clamp
+one-sided: only totals -> {"margin":null,"total":42.5,"away":null,"home":null,"kind":"median","asOf":1,"clamped":false}
+ladder crossing wide-book mids: wide spread rungs null

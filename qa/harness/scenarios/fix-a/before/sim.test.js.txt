@@ -1,0 +1,79 @@
+=== 1. playoff sizes 2..12 (12 teams, regN 14, cur 10): sums must be: po=nPO, bye=B-nPO (when nPO not power of 2), fin=2, title=1
+nPO cfg=1 used=1 bracket=no  sum po=0.000 bye=0.000 (exp 0) fin=0.000 title=0.000  rounds=-  byes=-
+nPO cfg=2 used=2 bracket=yes  sum po=2.000 bye=0.000 (exp 0) fin=2.000 title=1.000  rounds=Final · Week 15[1]  byes=0
+nPO cfg=3 used=3 bracket=yes  sum po=3.000 bye=1.000 (exp 1) fin=2.000 title=1.000  rounds=Semifinal · Week 15[1] / Final · Week 16[1]  byes=1
+nPO cfg=4 used=4 bracket=yes  sum po=4.000 bye=0.000 (exp 0) fin=2.000 title=1.000  rounds=Semifinal · Week 15[2] / Final · Week 16[1]  byes=0
+nPO cfg=5 used=5 bracket=yes  sum po=5.000 bye=3.000 (exp 3) fin=2.000 title=1.000  rounds=Quarterfinal · Week 15[1] / Semifinal · Week 16[2] / Final · Week 17[1]  byes=3
+nPO cfg=6 used=6 bracket=yes  sum po=6.000 bye=2.000 (exp 2) fin=2.000 title=1.000  rounds=Quarterfinal · Week 15[2] / Semifinal · Week 16[2] / Final · Week 17[1]  byes=2
+nPO cfg=7 used=7 bracket=yes  sum po=7.000 bye=1.000 (exp 1) fin=2.000 title=1.000  rounds=Quarterfinal · Week 15[3] / Semifinal · Week 16[2] / Final · Week 17[1]  byes=1
+nPO cfg=8 used=8 bracket=yes  sum po=8.000 bye=0.000 (exp 0) fin=2.000 title=1.000  rounds=Quarterfinal · Week 15[4] / Semifinal · Week 16[2] / Final · Week 17[1]  byes=0
+nPO cfg=9 used=9 bracket=yes  sum po=9.000 bye=7.000 (exp 7) fin=2.000 title=1.000  rounds=Round of 16 · Week 15[1] / Quarterfinal · Week 16[4] / Semifinal · Week 17[2] / Final · Week 18[1]  byes=7
+nPO cfg=10 used=10 bracket=yes  sum po=10.000 bye=6.000 (exp 6) fin=2.000 title=1.000  rounds=Round of 16 · Week 15[2] / Quarterfinal · Week 16[4] / Semifinal · Week 17[2] / Final · Week 18[1]  byes=6
+nPO cfg=11 used=11 bracket=yes  sum po=11.000 bye=5.000 (exp 5) fin=2.000 title=1.000  rounds=Round of 16 · Week 15[3] / Quarterfinal · Week 16[4] / Semifinal · Week 17[2] / Final · Week 18[1]  byes=5
+nPO cfg=12 used=12 bracket=yes  sum po=12.000 bye=4.000 (exp 4) fin=2.000 title=1.000  rounds=Round of 16 · Week 15[4] / Quarterfinal · Week 16[4] / Semifinal · Week 17[2] / Final · Week 18[1]  byes=4
+nPO=0 in settings (no playoffs):
+  nPO used 6 title sum 1.000
+nPO > teams (14 in a 12-team league):
+  nPO used 12 po sum 12.000 title sum 1.000
+small league n=6, nPO=6 / n=4 nPO=4:
+  n6 6 title 1.000 po 6.000
+  n4 4 title 1.000
+
+=== 2. odd team count (11 teams): byes each week
+  title sum 1.000 projW+projL per team (expect same total games): 13.000 14.000 13.000 unequal games? true
+
+=== 3. ties: team record with 1 tie counted; projT in output
+  t 1 projT 1.000 projW+projL+projT 14.000 regN 14
+
+=== 4. multi-week playoff rounds (roundLen 2): weeks, lastWk, poSd scale
+  roundLen 2 lastWk 18 rounds Quarterfinal · Weeks 15-16 | Semifinal · Weeks 17-18 | Final · Weeks 19-20
+  roundLen 1: lastWk 18 rounds Quarterfinal · Week 15 | Semifinal · Week 16 | Final · Week 17
+  no matchupPeriods map (fallback poBase = sp + regN+1-cur):
+   Quarterfinal · Week 15 | Semifinal · Week 16 | Final · Week 17
+
+=== 5. real playoff results after the regular season (cur 15, regN 14, 6-team): known winners fixed
+  phase playoffs seed1..6 order: 1,2,3,4,5,6,7,8,9,10,11,12  (3 beat 6, 5 beat 4)
+  champ  t1 0.199 t3 0.258 t6 0.000 t5 0.316 t4 0.000 sum 1.000
+  bracket rounds Quarterfinal · Week 15:done,done | Semifinal · Week 16:pred,pred | Final · Week 17:pred
+  projW fields for playoff phase 1.000 cur 15 weeks 0
+  playoffs where schedule is not yet loaded (round 1 not in d.schedule, cur 15):
+  sum title 1.000 seed ids 1,2,3,4,5,6,7,8,9,10,11,12
+  Seed: playoffSeed absent (0) after regular season => falls back to seed0 = id order?
+  top seeds by id order? 1,2,3,4,5,6  (expected seeding by record)
+
+=== 6. lineup slots
+  default           last-week means (team1/team2 of first matchup(s)): 106.1/113.5 113.3/109.9
+  0 K, 0 D/ST      : 92.1/97.8 98.4/94.1
+  superflex (7)    : 118.1/127.0 126.8/123.4
+  2 QB             : 118.1/127.0 126.8/123.4
+  unsupported IDP slot 10 (warn expected):
+   log: season: lineup slot id 10 is not supported and is ignored
+  slotPlan({}) / slotPlan(undefined) fall back to DEFAULT_SLOTS (a league with all slots 0 would never happen).
+  FLEX priority check: slots {2:1,4:1,23:2} pool RB 20,15,10 WR 18,9: 63 (optimal 20+18+15+10=63)
+  Greedy trap: slots {3:1 (RB/WR), 5:1 (WR/TE)} pool RB 10, TE 9, WR 8 ->  19 (optimal 19)
+
+=== 7. injured players: OUT/IR/suspended removed from every future week
+  team12 last-week mean: healthy 122.5  OUT 100.0  questionable 122.5 => a one-week OUT removes the QB1 from all remaining weeks
+
+=== 8. per-team SD and the seeded RNG
+  cur 10 (9 weeks of scores): sd 15 min 15 max 15 teams with own SD 12
+  cur 4 (3 weeks): sd 24 24 24 0
+  same inputs twice: identical? true
+  PF +0.4 (sub-rounding): identical? false
+  PF +1.4 (one point of PF, real effect ~0): max |delta| in po/title across teams = 0.0065 (MC noise at 10k sims is ~0.005)
+  live projection moves by 0.1 point: max |delta| po/title = 0.0139 (display rounds to whole %)
+
+=== 9. seedNote: tiebreak disclosure
+  playoffSeedingRule undefined                seedNote = null
+  playoffSeedingRule TOTAL_POINTS_SCORED      seedNote = null
+  playoffSeedingRule H2H_RECORD               seedNote = "h2h record"
+  playoffSeedingRule H2H_RECORD_THEN_POINTS   seedNote = null
+
+=== 10. hasSchedule false => degraded stub
+  degraded no NFL schedule sims 0 bracket null standings row has po? false
+
+=== 11. liveStandings W-L-T and playoff-week behaviour
+  tie game: B 5-4-1 | A 5-4-2 | C 5-5-1 | D 4-7-0
+  team 1 on bye (a null): B 5-4-0 | A 5-4-1 | C 5-5-1 | D 4-7-0
+  playoff week: off true rows 0
+  season===null (sim not yet run) during a playoff week => off? false (widget would show regular-season-style standings and add playoff results as W/L)

@@ -1,0 +1,21 @@
+module.exports = async ctx => {
+  const th = process.env.TH || 'dark'; const p = '1500-' + th + '-';
+  const s = ctx.base(); const send = async x => { x.t = Date.now(); await ctx.send(x); };
+  if (th === 'light') await ctx.click('#thFlip');
+  await send(s); await ctx.sleep(2500);
+  await ctx.click('#bSet'); await ctx.sleep(800); ctx.log('settings', await ctx.shot(p + '06-settings'));
+  ctx.log('dlg', await ctx.js(`document.querySelector('.dlg')&&document.querySelector('.dlg').innerText`));
+  await ctx.click('#sCancel'); await ctx.sleep(300);
+  await ctx.js(`openMatchup(S.league.find(m=>m.h.id!==S.myId&&m.a.id!==S.myId).h.id)`); await ctx.sleep(1200); ctx.log('mu', await ctx.shot(p + '08-othermatchup-modal'));
+  await ctx.click('#mClose'); await ctx.sleep(300);
+  await ctx.click('#bSet'); await ctx.sleep(500); await ctx.click('#sCel'); await ctx.sleep(1800); ctx.log('td', await ctx.shot(p + '09-td-celebration')); await ctx.sleep(1500); ctx.log('td2', await ctx.shot(p + '09b-td-celebration'));
+  ctx.log('td text', await ctx.js(`(document.getElementById('modal').innerText||'')+'|'+[...document.querySelectorAll('.cel,[class*=celeb]')].map(e=>e.className+':'+e.getAttribute('role')+':'+e.innerText.slice(0,80)).join(';')`));
+  await ctx.sleep(7000);
+  await send({ errors: [], needLogin: true, games: s.games.map(g => ({ ...g, mine: false })) }); await ctx.sleep(600); ctx.log('so', await ctx.shot(p + '10-signedout'));
+  await send({ ...s, errors: ['ESPN fantasy request failed: HTTP 429', 'Kalshi: timeout'] }); await ctx.sleep(600); ctx.log('er', await ctx.shot(p + '11-error'));
+  const f = JSON.parse(JSON.stringify(s)); f.games.forEach(g => { g.state = 'post'; g.detail = 'Final'; });
+  [f.me, f.op].forEach(t => t.S.forEach(x => { if (x.g) { x.g.state = 'FINAL'; x.g.clock = 'Final'; x.rem = 0; } }));
+  await send(f); await ctx.sleep(1500); ctx.log('fin', await ctx.shot(p + '12-allfinal'));
+  ctx.log('hero', await ctx.text('#hero'));
+  ctx.log('errors', JSON.stringify(ctx.errors.slice(0, 5)));
+};

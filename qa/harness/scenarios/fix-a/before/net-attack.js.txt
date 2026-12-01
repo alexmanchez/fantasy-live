@@ -1,0 +1,23 @@
+N1 scoreboard (prio1) waited behind 4 running prio0 summaries: 1505 ms (summary latency 1500)
+N2 prop err 429 2000
+N2 game list (prio 1) rejected without any request, backoff= true retryInMs= 1999 fetch calls= 1
+N3 Retry-After "7200" -> cooldownMs 300000 backoff true
+N3 Retry-After "0" -> cooldownMs 0 backoff false
+N3 Retry-After "-5" -> cooldownMs 0 backoff false
+N3 Retry-After "abc" -> cooldownMs 2000 backoff true
+N3 Retry-After "Wed, 21 Oct 2099 07:28:00 GMT" -> cooldownMs 300000 backoff true
+N3 Retry-After "1e12" -> cooldownMs 300000 backoff true
+N3b Retry-After: 0, six sequential calls reached the network 6 times (no cooldown at all)
+N4 503 loop, cooldown after 8 failures: 0 (max 120 expected)
+N5 same url, timeouts 600 and 100: [["A","x.example.com timed out",614],["B","x.example.com timed out",614]] fetch calls 1
+N5 retry after timeout took 110 ms, fetch calls 2
+N6 400 distinct requests, host answers in 300 ms, timeout 100 ms: active 2 queued 398
+N6 results: timed out 400 of 400  fetch calls reaching network 400
+N7 hung body -> x.example.com timed out 204 ms
+N8 x.example.com timed out
+N9 HTML 200 -> Unexpected token < status undefined net undefined
+N10 de-duped callers share one object (mutation visible to the other): true
+N11 completion order lo-first-caller,hi-second-caller,other-prio0
+N12 getJSON(bad url) throws synchronously (callers using .catch miss it): true
+N12 normal still fine
+unhandledRejections: 0 []

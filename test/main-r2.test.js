@@ -1,0 +1,409 @@
+'use strict';
+// Round 2 main-process fixes: team identity, feed matching, last-good market caches, Kalshi host fallback, ESPN shape checks,
+// watchdogs and config durability. Loads main.js under plain node with `electron` mocked and `fetch` stubbed (no network, no real cookies).
+const test = require('node:test');
+const assert = require('node:assert');
+const Module = require('module'), fs = require('fs'), os = require('os'), path = require('path');
+const net = require('../net');
+
+const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'fl-r2-'));
+let cookies = [], readyCb = null, cookieHang = false; const handlers = {}, sent = [];
+const noop = () => {};
+const electron = {
+  app: { whenReady: () => ({ then: cb => { readyCb = cb; } }), on: noop, quit: noop, getPath: () => userData, setPath: noop, setAppUserModelId: noop, requestSingleInstanceLock: () => true },
+  BrowserWindow: function () { this.webContents = { on: noop, setWindowOpenHandler: noop, send: noop }; this.setMenuBarVisibility = noop; this.loadFile = noop; this.isDestroyed = () => false; },
+  ipcMain: { handle: (n, f) => { handlers[n] = f; } },
+  session: { fromPartition: () => ({ cookies: { get: () => (cookieHang ? new Promise(() => {}) : Promise.resolve(cookies)), on: noop }, clearStorageData: async () => {} }) },
+  Notification: { isSupported: () => false }, shell: {}, Menu: { setApplicationMenu: noop }
+};
+const orig = Module.prototype.require;
+Module.prototype.require = function (n) { return n === 'electron' ? electron : orig.apply(this, arguments); };
+const file = path.join(__dirname, '..', 'main.js');
+const src = fs.readFileSync(file, 'utf8') + `
+module.exports = { buildSnapshot, kickAll, loadCfg, saveCfg, resetLeagueData, SRC, WD, mkLoop, tick, LOOPS, loadKalshi, propsForGame, propsCached, propCache, pmFor, pmCache, pmPropsCached, pmPropCache,
+  tickReal: () => realTick(), feed, feedChange, ringAdd, ringUpdate, matchPlay, tdRole, playRing, ud, pickTeam,
+  getCfg: () => ({ ...cfg }), state: () => ({ busy }), setWin: w => { win = w; }, hook: fn => { buildSnapshot = fn; }, unhook: () => { buildSnapshot = realBuild; },
+  focus: v => { focusTid = v; },
+  hardReset: () => { resetLeagueData('test'); nflC = null; kalC = null; for (const k in SRC) Object.assign(SRC[k], { ok: true, lastOk: null, err: null }); curSwid = null; feedPrimed = true; feedWeek = null; feed.length = 0; },
+  stop: () => { loopsOn = false; clearTimeout(timer); tick = async () => {}; for (const k in LOOPS) clearTimeout(LOOPS[k].timer); } };
+const realBuild = buildSnapshot, realTick = tick;`;
+const m = new Module(file); m.filename = file; m.paths = Module._nodeModulePaths(path.dirname(file)); m._compile(src, file);
+const M = m.exports;
+Module.prototype.require = orig;
+readyCb();
+M.stop();
+
+const ck = swid => [{ name: 'espn_s2', value: 'secret-s2', domain: '.espn.com' }, { name: 'SWID', value: swid, domain: '.espn.com' }];
+const ok = body => ({ ok: true, status: 200, headers: { get: () => null }, json: async () => body });
+const bad = (status, ra) => ({ ok: false, status, headers: { get: h => (h === 'retry-after' ? ra : null) }, json: async () => ({}) });
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const A = '{AAAA-1111}', B = '{BBBB-2222}';
+
+// A league with one pairing per two teams; owners[i] lists the SWIDs of team i+1.
+function league({ owners, pts = 5 }) {
+  const player = (tid, id) => ({ lineupSlotId: 0, playerPoolEntry: { appliedStatTotal: 0, player: { id, fullName: 'Pat P' + id, defaultPositionId: 3, proTeamId: 6, stats: [{ scoringPeriodId: 5, statSourceId: 0, appliedTotal: pts }] } } });
+  const side = tid => ({ teamId: tid, totalPointsLive: pts, rosterForCurrentScoringPeriod: { entries: [player(tid, 1000 + tid)] } });
+  const teams = owners.map((o, i) => ({ id: i + 1, name: 'Team ' + (i + 1), abbrev: 'T' + (i + 1), logo: '', owners: o, record: { overall: { wins: 1, losses: 1, pointsFor: 100, pointsAgainst: 90 } } }));
+  const schedule = []; for (let i = 1; i + 1 <= teams.length; i += 2) schedule.push({ matchupPeriodId: 5, home: side(i), away: side(i + 1) });
+  return { status: { scoringPeriodId: 5, status: { currentMatchupPeriod: 5 }, settings: { name: 'L', scheduleSettings: { playoffTeamCount: 4 }, scoringSettings: { scoringItems: [] } }, teams }, score: { schedule } };
+}
+const mode = { fantasy: null, kalshi: { events: [] }, nfl: { events: [] } };
+globalThis.fetch = async url => {
+  if (/site\.api\.espn\.com/.test(url)) return ok(mode.nfl);
+  if (/kalshi\.com/.test(url)) return typeof mode.kalshi === 'function' ? mode.kalshi(url) : ok(mode.kalshi);
+  if (/lm-api-reads/.test(url)) {
+    const f = mode.fantasy, lid = (/leagues\/(\d+)/.exec(url) || [])[1], L = f && (f[lid] || f.default || f);
+    if (typeof L === 'number') return bad(L);
+    if (!L) return bad(404);
+    if (/proTeamSchedules/.test(url)) return ok({ settings: { proTeams: [] } });
+    if (/scoringPeriodId=/.test(url)) return typeof L.score === 'function' ? L.score() : ok(L.score);
+    if (/view=mStatus&view=mSettings&view=mTeam/.test(url)) return typeof L.status === 'function' ? L.status() : ok(L.status);
+  }
+  return bad(404);
+};
+const fresh = (f, swid) => { net.reset(); M.hardReset(); mode.fantasy = f; mode.kalshi = { events: [] }; cookies = swid ? ck(swid) : []; cookieHang = false; };
+const load = async () => { await M.kickAll(); return M.buildSnapshot(); };
+// fresh() plus one snapshot so the app has seen this account's cookies (a pick is stored against the account signed in at that moment)
+const as = async (f, swid) => { fresh(f, swid); await M.buildSnapshot(); };
+const set = c => handlers['cfg:set']({}, c);
+const get = () => handlers['cfg:get']();
+const L100 = league({ owners: [[A], [B], ['{C}'], ['{D}']] });
+const L200 = league({ owners: [['{x}'], ['{y}'], ['{z}'], ['{w}'], [A], ['{v}']] });
+const L300 = league({ owners: [['{x}'], ['{y}'], ['{z}'], ['{w}']] });
+const F = { 100: L100, 200: L200, 300: L300, default: L100 };
+const stubFetch = globalThis.fetch, restoreFetch = () => { globalThis.fetch = stubFetch; };
+
+// ---------- CM2-01: team identity ----------
+test('identity: the signed-in account\'s team, and no default', async () => {
+  set({ leagueId: 100, teamId: 0 }); await as(F, A);
+  let s = await load(); assert.strictEqual(s.myId, 1); assert.strictEqual(s.needTeam, false);
+  fresh(F, '{NOBODY}'); s = await load(); assert.strictEqual(s.myId, null); assert.strictEqual(s.needTeam, true);
+  fresh(F, '%7Baaaa-1111%7D'); s = await load(); assert.strictEqual(s.myId, 1, 'url-encoded, lower-case SWID');
+});
+
+test('identity: an explicit pick is honoured only for the same league, season and account', async () => {
+  set({ leagueId: 100, teamId: 0 }); await as(F, A);
+  assert.strictEqual(set({ leagueId: 100, teamId: 3 }).teamId, 3, 'cfg:get returns the pick');
+  let s = await load(); assert.strictEqual(s.myId, 3, 'the pick beats the SWID owner');
+  assert.deepStrictEqual(M.getCfg().pick, { leagueId: 100, season: M.getCfg().season, swid: (s => require('crypto').createHash('sha256').update(s).digest('hex').slice(0, 16))('{aaaa-1111}'), teamId: 3 });
+  // CM2-01 case 2: the league changes with only {leagueId} (the welcome-panel Save): the old pick is never "yours"
+  assert.strictEqual(set({ leagueId: 200 }).teamId, 0);
+  s = await load(); assert.strictEqual(s.myId, 5, 'A owns team 5 in league 200');
+  // back to league 100: the pick is valid again
+  set({ leagueId: 100 }); s = await load(); assert.strictEqual(s.myId, 3);
+  // CM2-01 case 3: an account that owns nothing in the new league gets needTeam, not the leftover team
+  set({ leagueId: 300 }); s = await load(); assert.strictEqual(s.myId, null); assert.strictEqual(s.needTeam, true);
+  set({ leagueId: 100, teamId: 0 });
+});
+
+test('identity: another account signing in, or a signed-out app, never shows the old pick', async () => {
+  set({ leagueId: 100, teamId: 0 }); await as(F, A);
+  set({ teamId: 1 }); let s = await load(); assert.strictEqual(s.myId, 1);
+  cookies = ck(B); await load(); s = await load(); assert.strictEqual(s.myId, 2, 'B owns team 2: A\'s pick of team 1 is ignored');
+  assert.strictEqual(get().teamId, 0, 'cfg:get shows no pick for B');
+  cookies = []; s = await M.buildSnapshot(); assert.strictEqual(s.auth, 'signedOut'); assert.strictEqual(s.myId, undefined);
+  assert.strictEqual(get().teamId, 0);
+  cookies = ck(A); await load(); s = await load(); assert.strictEqual(s.myId, 1);
+  set({ teamId: 0 });
+});
+
+test('identity: a pick for a team that is not in the league is ignored; {teamId:0} clears it', async () => {
+  set({ leagueId: 100, teamId: 0 }); await as(F, A);
+  set({ teamId: 9 }); let s = await load(); assert.strictEqual(s.myId, 1, 'team 9 does not exist: fall back to the SWID owner');
+  await as(F, '{NOBODY}'); set({ teamId: 9 }); s = await load(); assert.strictEqual(s.myId, null);
+  set({ teamId: 2 }); s = await load(); assert.strictEqual(s.myId, 2);
+  assert.strictEqual(set({ teamId: 0 }).teamId, 0); assert.ok(!M.getCfg().pick);
+  s = await load(); assert.strictEqual(s.myId, null, 'detect from my login: this account owns nothing');
+});
+
+test('identity: a pick made for one season is not valid in another', async () => {
+  set({ leagueId: 100, teamId: 0, season: 0 }); await as(F, A);
+  set({ teamId: 3 }); let s = await load(); assert.strictEqual(s.myId, 3);
+  const eff = M.getCfg().season;
+  set({ season: eff - 1 }); s = await load(); assert.strictEqual(s.myId, 1, 'other season: SWID owner');
+  set({ season: 0 }); s = await load(); assert.strictEqual(s.myId, 3, 'back to the original season');
+  set({ teamId: 0 });
+});
+
+test('identity: cfg:set {leagueId, teamId} together picks in the new league', async () => {
+  set({ leagueId: 100, teamId: 0 }); await as(F, A);
+  set({ leagueId: 200, teamId: 2 }); const s = await load(); assert.strictEqual(s.myId, 2);
+  assert.strictEqual(M.getCfg().pick.leagueId, 200);
+  set({ leagueId: 100, teamId: 0 });
+});
+
+test('identity: a legacy bare teamId in config.json migrates once, only when this account owns no different team', async () => {
+  const cfgPath = path.join(userData, 'config.json');
+  // owns a different team: dropped
+  fs.writeFileSync(cfgPath, JSON.stringify({ leagueId: 100, season: 0, teamId: 3 })); M.loadCfg(); fresh(F, A);
+  assert.strictEqual(M.getCfg().teamId, 3);
+  let s = await load(); assert.strictEqual(s.myId, 1);
+  assert.ok(!('teamId' in M.getCfg()) && !M.getCfg().pick, 'removed without becoming a pick');
+  // owns nothing: the legacy id is dropped and the picker asks (a non-member must never inherit someone else's team)
+  fs.writeFileSync(cfgPath, JSON.stringify({ leagueId: 100, season: 0, teamId: 3 })); M.loadCfg(); fresh(F, '{NOBODY}');
+  s = await load(); assert.strictEqual(s.myId, null); assert.strictEqual(s.needTeam, true);
+  const k = M.getCfg(); assert.ok(!('teamId' in k) && !k.pick);
+  await sleep(100);
+  const saved = JSON.parse(fs.readFileSync(cfgPath, 'utf8')); assert.ok(!saved.pick && !('teamId' in saved));
+  // owns the same team: migrated
+  fs.writeFileSync(cfgPath, JSON.stringify({ leagueId: 100, season: 0, teamId: 1 })); M.loadCfg(); fresh(F, A);
+  s = await load(); assert.strictEqual(s.myId, 1); assert.strictEqual(M.getCfg().pick.teamId, 1);
+  // a migrated pick follows the same rules afterwards
+  set({ leagueId: 200 }); assert.strictEqual(get().teamId, 0);
+  set({ leagueId: 100, teamId: 0 });
+});
+
+test('identity: cfg:get teamId is the valid pick or 0, and never a cookie', async () => {
+  set({ leagueId: 100, teamId: 0 }); await as(F, A);
+  assert.strictEqual(get().teamId, 0);
+  set({ teamId: 4 }); await load(); assert.strictEqual(get().teamId, 4);
+  assert.ok(!JSON.stringify(get()).includes('secret'));
+  set({ teamId: 0 });
+});
+
+// ---------- SW2-03/04: touchdown flags and the play behind a change ----------
+const BUF = { id: 'g1', home: { ab: 'BUF', name: 'Bills', loc: 'Buffalo' }, away: { ab: 'MIA', name: 'Dolphins', loc: 'Miami' } };
+const mkp = (id, n, full, pos, act = 0) => ({ id, n, full, pos, act, head: '', g: { ab: 'BUF' } });
+const COOK = mkp(1, 'J. Cook', 'James Cook', 'RB'), BASS = mkp(2, 'T. Bass', 'Tyler Bass', 'K'), ALLEN = mkp(3, 'J. Allen', 'Josh Allen', 'QB'), SHAKIR = mkp(4, 'K. Shakir', 'Khalil Shakir', 'WR');
+const C = { tid: 1, team: 'Team 1', tot: 50, oppName: 'Team 2', oppTot: 40, mine: true, opp: false };
+const TD_RUN = 'J.Cook up the middle for 5 yards, TOUCHDOWN. T.Bass extra point is GOOD, Center-R.Ferguson, Holder-T.Doman.';
+const TD_PASS = 'J.Allen pass short right to K.Shakir for 12 yards, TOUCHDOWN. T.Bass extra point is GOOD, Center-R.Ferguson, Holder-T.Doman.';
+const clearFeed = () => { M.feed.length = 0; for (const k in M.playRing) delete M.playRing[k]; };
+
+test('feed: a touchdown credits the scorer only; the kicker is an extra point, the QB is flagged as passer', () => {
+  clearFeed(); const now = 1e12;
+  M.ringAdd('g1', TD_RUN, now);
+  M.feedChange(COOK, 6.5, BUF, C, now + 5000);
+  M.feedChange(BASS, 1, BUF, C, now + 5000);
+  const [bass, cook] = M.feed;
+  assert.ok(cook.td === true && cook.scorer === true && cook.play === TD_RUN && !cook.corr);
+  assert.ok(!bass.td && bass.kind === 'xp' && !bass.corr, 'kicker +1.00 on a TD play is an extra point, never td');
+  clearFeed(); M.ringAdd('g1', TD_PASS, now);
+  M.feedChange(ALLEN, 4.4, BUF, C, now + 1000); M.feedChange(SHAKIR, 7.2, BUF, C, now + 1000);
+  const [wr, qb] = M.feed;
+  assert.ok(wr.td && wr.scorer === true); assert.ok(qb.td && qb.scorer === false, 'the QB item stays, as the passer');
+});
+
+test('feed: a change under 4 points on a touchdown play is not a touchdown', () => {
+  clearFeed(); const now = 1e12;
+  M.ringAdd('g1', TD_RUN, now); M.feedChange(COOK, 0.5, BUF, C, now + 1000);
+  assert.ok(!M.feed[0].td && !M.feed[0].corr && M.feed[0].play === TD_RUN);
+});
+
+test('feed: the play is found from the ring after the last play moved on (3-minute window, newest first)', () => {
+  clearFeed(); const now = 1e12;
+  M.ringAdd('g1', TD_RUN, now); M.ringAdd('g1', 'J.Allen pass incomplete deep left to K.Shakir.', now + 20000); M.ringAdd('g1', 'Kickoff.', now + 40000);
+  M.feedChange(COOK, 6, BUF, C, now + 100000);
+  assert.ok(M.feed[0].td && M.feed[0].play === TD_RUN, 'matched two plays back');
+  clearFeed(); M.ringAdd('g1', TD_RUN, now);
+  M.feedChange(COOK, 6, BUF, C, now + 181000);
+  assert.ok(!M.feed[0].td && M.feed[0].play === '', 'older than 3 minutes: no play');
+  clearFeed(); M.ringAdd('g1', 'J.Cook rushed for 3 yards.', now); M.ringAdd('g1', 'J.Cook up the middle for 9 yards, TOUCHDOWN.', now + 60000);
+  M.feedChange(COOK, 6, BUF, C, now + 90000);
+  assert.strictEqual(M.feed[0].play, 'J.Cook up the middle for 9 yards, TOUCHDOWN.', 'the newest matching text wins');
+});
+
+test('feed: one touchdown flag per player per play: a later change updates the earlier item', () => {
+  clearFeed(); const now = 1e12;
+  M.ringAdd('g1', TD_RUN, now);
+  M.feedChange(COOK, 6, BUF, C, now + 1000);
+  M.feedChange(COOK, 0.5, BUF, { ...C, tot: 56.5 }, now + 30000);
+  assert.strictEqual(M.feed.length, 1);
+  assert.strictEqual(M.feed[0].d, 6.5); assert.strictEqual(M.feed[0].tot, 56.5); assert.strictEqual(M.feed[0].t, now + 1000, 'the item keeps its time (no second celebration)');
+  M.feedChange(SHAKIR, 6, BUF, C, now + 31000);
+  assert.strictEqual(M.feed.length, 2, 'another player on the same text is a different item');
+});
+
+test('feed: unmatched changes: 4+ points are "unmatched", not a stat correction; small or negative ones are corrections', () => {
+  clearFeed(); const now = 1e12;
+  M.feedChange(COOK, 8.5, BUF, C, now);
+  assert.ok(M.feed[0].unmatched === true && !M.feed[0].corr && M.feed[0].play === '' && !M.feed[0].td);
+  M.feedChange(SHAKIR, 1, BUF, C, now);
+  assert.ok(M.feed[0].corr === true && !M.feed[0].unmatched);
+  M.feedChange(ALLEN, -2, BUF, C, now);
+  assert.ok(M.feed[0].corr === true);
+  M.feedChange(BASS, 2, BUF, C, now);
+  assert.ok(M.feed[0].unmatched === true && !M.feed[0].corr, 'two points with no play is neither a touchdown nor a tiny correction');
+});
+
+test('feed: the ring keeps the last 12 distinct texts and fills from klive, the last play and scoring plays', () => {
+  clearFeed(); const now = 1e12;
+  for (let i = 0; i < 15; i++) M.ringAdd('g1', 'play ' + i, now + i);
+  M.ringAdd('g1', 'play 14', now + 99);
+  assert.strictEqual(M.playRing.g1.length, 12); assert.strictEqual(M.playRing.g1[0].text, 'play 3'); assert.strictEqual(M.playRing.g1[11].t, now + 14);
+  const g = { id: 'g2', klive: { last: 'Kalshi text for J.Cook', lastTs: now - 5000 }, sit: { last: 'ESPN text J.Cook' } };
+  M.ringUpdate(g, now);
+  assert.deepStrictEqual(M.playRing.g2.map(x => x.text), ['Kalshi text for J.Cook', 'ESPN text J.Cook']);
+  assert.strictEqual(M.playRing.g2[0].t, now - 5000, 'the Kalshi occurrence time is used when it has one');
+  M.ringUpdate({ ...g, sit: { last: 'ESPN text J.Cook' } }, now + 1000); assert.strictEqual(M.playRing.g2.length, 2, 'unchanged texts are not added again');
+});
+
+test('feed: tdRole reads the passer and scorer of a pass play and never the kicker of the extra point', () => {
+  assert.strictEqual(M.tdRole(COOK, TD_RUN, BUF), 'scorer'); assert.strictEqual(M.tdRole(BASS, TD_RUN, BUF), null);
+  assert.strictEqual(M.tdRole(ALLEN, TD_PASS, BUF), 'passer'); assert.strictEqual(M.tdRole(SHAKIR, TD_PASS, BUF), 'scorer'); assert.strictEqual(M.tdRole(COOK, TD_PASS, BUF), null);
+  assert.strictEqual(M.tdRole(COOK, 'J.Cook rushed for 3 yards.', BUF), null);
+});
+
+// ---------- SW2-02 / SH2-07 / SW2-05: last good market data survives failures ----------
+const kalRow = (ser, name, line, strike, last = '0.5') => ({ ticker: `${ser}-26NOV30MIABUF-BUFJCOOK4-${strike}`, yes_sub_title: `${name}: ${line}`, floor_strike: strike, last_price_dollars: last, yes_bid_dollars: '0.40', yes_ask_dollars: '0.45', status: 'active', volume_fp: '10' });
+const propFetch = fails => url => {
+  const ser = (/events\/(KXNFL[A-Z]+)-/.exec(url) || [])[1];
+  if (fails[ser]) return bad(fails[ser], '30');
+  return ok({ event: { markets: [kalRow(ser, 'James Cook', '60+', 59.5)] } });
+};
+
+test('props: a 429 never replaces good rows; a failed series keeps its own time, the others refresh', async () => {
+  net.reset(); delete M.propCache.S1;
+  mode.kalshi = propFetch({});
+  const v1 = await M.propsForGame('S1', 0);
+  const n = v1.length; assert.ok(n >= 6, 'six series answered: ' + n);
+  const t1 = M.propCache.S1.t; assert.ok(v1.every(r => r.asOf >= t1));
+  await sleep(30); net.reset();
+  mode.kalshi = propFetch({ KXNFLRECYDS: 429 });
+  const v2 = await M.propsForGame('S1', 0);
+  assert.strictEqual(v2.length, n, 'no row was lost');
+  const c = M.propCache.S1, td = v2.find(r => r.ser === 'KXNFLTD'), rec = v2.find(r => r.ser === 'KXNFLRECYDS'), pass = v2.find(r => r.ser === 'KXNFLPASSYDS');
+  assert.ok(td.asOf > t1, 'the series that answered refreshed');
+  assert.strictEqual(rec.asOf, v1.find(r => r.ser === 'KXNFLRECYDS').asOf, 'the failed series keeps its rows and its own time');
+  assert.strictEqual(pass.asOf, v1.find(r => r.ser === 'KXNFLPASSYDS').asOf, 'the series after the 429 were not asked: still the old ones');
+  assert.strictEqual(c.t, Math.min(...Object.values(c.series).map(x => x.t)), 't is the oldest series time');
+  assert.ok(c.retryAt > Date.now() + 1000, 'a retry is scheduled after the cooldown');
+});
+
+test('props: propsCached does not retry before the cooldown ends, then does', async () => {
+  net.reset(); mode.kalshi = propFetch({ KXNFLTD: 429 }); let calls = 0;
+  const base = mode.kalshi; mode.kalshi = url => { calls++; return base(url); };
+  delete M.propCache.S2; M.propCache.S2 = { t: Date.now() - 100000, tried: Date.now() - 100000, retryAt: Date.now() + 60000, series: {}, v: [{ x: 1 }] };
+  M.propsCached('S2', true); await sleep(60);
+  assert.strictEqual(calls, 0, 'cooldown: no request');
+  M.propCache.S2.retryAt = Date.now() - 1; M.propsCached('S2', true); await sleep(80);
+  assert.ok(calls >= 1, 'after the cooldown it asks again');
+  assert.strictEqual(M.propCache.S2.v.length, 1, 'and the failed refresh kept the old rows');
+});
+
+test('pmFor: a failure keeps the previous Polymarket value and its original time; no event is a real null', async () => {
+  const g = { id: 'pm1', date: '2026-11-30T18:00:00Z', away: { ab: 'MIA', name: 'Dolphins', loc: 'Miami' }, home: { ab: 'BUF', name: 'Bills', loc: 'Buffalo' }, state: 'pre' };
+  const prev = { away: 0.4, home: 0.6, slug: 'x' };
+  M.pmCache.pm1 = { t: 1234, tried: 0, retryAt: 0, v: prev };
+  net.reset(); globalThis.fetch = async () => bad(429, '30');
+  const v = await M.pmFor(g);
+  assert.strictEqual(v, prev); assert.strictEqual(M.pmCache.pm1.t, 1234, 'the value keeps its own time'); assert.ok(M.pmCache.pm1.tried > 0);
+  M.pmCache.pm2 = undefined; const g2 = { ...g, id: 'pm2' };
+  net.reset(); globalThis.fetch = async () => ok([]);
+  assert.strictEqual(await M.pmFor(g2), null); assert.ok(M.pmCache.pm2.t > 0, 'an empty answer is a successful "no market"');
+  restoreFetch();
+});
+
+test('pmPropsCached: a failed refresh keeps the quotes and their time and waits before the next try', async () => {
+  const q = { cook: { bid: 0.4, ask: 0.45, vol: 3 } };
+  M.pmPropCache['slug-a'] = { t: 777, tried: 0, retryAt: 0, v: q };
+  net.reset(); let calls = 0; globalThis.fetch = async () => { calls++; return bad(500); };
+  assert.strictEqual(M.pmPropsCached('slug-a', true), q);
+  await sleep(60);
+  assert.strictEqual(M.pmPropCache['slug-a'].v, q); assert.strictEqual(M.pmPropCache['slug-a'].t, 777);
+  restoreFetch();
+});
+
+// ---------- SW2-06: Kalshi host fallback ----------
+test('loadKalshi: the second host is only tried after a network error or timeout, never after a 429/503', async () => {
+  const hosts = [];
+  const run = fn => { net.reset(); hosts.length = 0; globalThis.fetch = async url => { hosts.push(new URL(url).host); return fn(url); }; return M.loadKalshi(); };
+  await assert.rejects(run(() => bad(429)), e => e.status === 429);
+  assert.deepStrictEqual(hosts, ['api.elections.kalshi.com']);
+  await assert.rejects(run(() => bad(503)), e => e.status === 503);
+  assert.deepStrictEqual(hosts, ['api.elections.kalshi.com']);
+  await assert.rejects(run(() => bad(500)), e => e.status === 500);
+  assert.deepStrictEqual(hosts, ['api.elections.kalshi.com']);
+  const ev = await run(url => { if (/api\.elections/.test(url)) throw new TypeError('fetch failed'); return ok({ events: [{ event_ticker: 'E' }] }); });
+  assert.deepStrictEqual(hosts, ['api.elections.kalshi.com', 'external-api.kalshi.com']); assert.strictEqual(ev[0].event_ticker, 'E');
+  restoreFetch();
+});
+
+// ---------- BR2-01: ESPN payload shapes ----------
+test('ESPN: a 200 with the wrong shape is a failure and the last good data stays', async () => {
+  set({ leagueId: 100, teamId: 0 }); fresh(F, A);
+  let s = await load(); assert.ok(s.me && s.league.length === 2 && s.teams.length === 4);
+  // mStatus view without teams
+  mode.fantasy = { default: { status: { messages: ['maintenance'] }, score: L100.score } };
+  await M.LOOPS.meta.go(); s = await M.buildSnapshot();
+  assert.strictEqual(s.sources.espn.ok, false); assert.strictEqual(s.sources.espn.err, 'ESPN returned incomplete data');
+  assert.ok(s.me && s.league.length === 2 && s.teams.length === 4, 'last good data stays'); assert.strictEqual(s.stale, true); assert.strictEqual(s.auth, 'ok');
+  await M.LOOPS.score.go(); s = await M.buildSnapshot(); assert.strictEqual(s.sources.espn.ok, false, 'a good scoreboard does not hide a bad league payload');
+  // an empty teams array too
+  mode.fantasy = { default: { status: { ...L100.status, teams: [] }, score: L100.score } };
+  await M.LOOPS.meta.go(); s = await M.buildSnapshot(); assert.strictEqual(s.sources.espn.err, 'ESPN returned incomplete data'); assert.strictEqual(s.teams.length, 4);
+  // scoreboard: {} or no matchups for the current period after a good load
+  mode.fantasy = { default: { status: L100.status, score: {} } };
+  await M.LOOPS.score.go(); s = await M.buildSnapshot(); assert.strictEqual(s.sources.espn.err, 'ESPN returned incomplete data'); assert.ok(s.me && s.league.length === 2);
+  mode.fantasy = { default: { status: L100.status, score: { schedule: [] } } };
+  await M.LOOPS.score.go(); s = await M.buildSnapshot(); assert.strictEqual(s.sources.espn.ok, false); assert.ok(s.me);
+  // a good answer recovers
+  mode.fantasy = F; await M.LOOPS.meta.go(); await M.LOOPS.score.go(); s = await M.buildSnapshot();
+  assert.strictEqual(s.sources.espn.ok, true); assert.strictEqual(s.stale, false);
+});
+
+test('ESPN: a first load with an empty schedule array is accepted (a league with no matchups yet)', async () => {
+  fresh({ default: { status: L100.status, score: { schedule: [] } } }, A);
+  const s = await load();
+  assert.strictEqual(s.sources.espn.ok, true); assert.strictEqual(s.teams.length, 4);
+});
+
+// ---------- BR2-05: watchdogs ----------
+test('watchdog: a hung cookie read returns the last known cookies after the limit', async () => {
+  const w = { ...M.WD }; M.WD.cookieMs = 60;
+  fresh(F, A); await M.buildSnapshot();
+  cookieHang = true; const t = Date.now();
+  const s = await M.buildSnapshot();
+  assert.ok(Date.now() - t < 1000, 'the snapshot was built'); assert.ok(s.seq > 0);
+  assert.strictEqual(s.auth, 'ok', 'the last known cookies were used');
+  cookieHang = false; Object.assign(M.WD, w);
+});
+
+test('watchdog: a loop run that never returns is given up and the loop is free again', async () => {
+  const w = { ...M.WD }; M.WD.loopMs = 50;
+  const L = M.mkLoop(() => new Promise(() => {}), () => 1000);
+  L.go(); assert.strictEqual(L.busy, true);
+  await sleep(150); assert.strictEqual(L.busy, false, 'busy cleared after the limit');
+  Object.assign(M.WD, w);
+});
+
+test('watchdog: busy never stays true past the limit; a failed build repeats the last good snapshot with an error, never a blank one', async () => {
+  const w = { ...M.WD }; M.WD.busyMs = 80; sent.length = 0;
+  M.setWin({ isDestroyed: () => false, webContents: { send: (c, d) => sent.push(d) } });
+  M.hook(() => new Promise(() => {}));
+  await M.tickReal(); assert.strictEqual(M.state().busy, false, 'released after the limit'); assert.strictEqual(sent.length, 0, 'nothing sent before the first good snapshot');
+  M.hook(async () => ({ seq: 41, t: Date.now(), errors: [], games: [{ id: 'g' }], me: { id: 1 } }));
+  await M.tickReal(); assert.strictEqual(sent.length, 1);
+  M.hook(() => { throw new Error('boom'); });
+  await M.tickReal();
+  const last = sent[sent.length - 1];
+  assert.strictEqual(sent.length, 2); assert.ok(last.games.length === 1 && last.me.id === 1, 'the previous data is still there');
+  assert.ok(last.errors.length === 1 && /problem/.test(last.errors[0])); assert.ok(last.seq > 41);
+  M.hook(() => new Promise(() => {})); await M.tickReal(); assert.strictEqual(M.state().busy, false); assert.strictEqual(sent.length, 3);
+  M.unhook(); Object.assign(M.WD, w); M.setWin(null);
+});
+
+// ---------- BR2-06: config durability ----------
+test('config: written atomically with a .bak of the last good file; a corrupt file loads the backup', async () => {
+  const f = path.join(userData, 'config.json');
+  fs.rmSync(f, { force: true }); fs.rmSync(f + '.bak', { force: true });
+  M.loadCfg(); set({ leagueId: 4242 }); await sleep(100);
+  set({ leagueId: 4243 }); await sleep(100);
+  assert.strictEqual(JSON.parse(fs.readFileSync(f, 'utf8')).leagueId, 4243); assert.strictEqual(JSON.parse(fs.readFileSync(f + '.bak', 'utf8')).leagueId, 4242, 'the previous good file');
+  assert.ok(!fs.existsSync(f + '.tmp'), 'no temp file left');
+  fs.writeFileSync(f, '{"leagueId": 9999, "season": 2025, "teamI');   // truncated
+  M.loadCfg(); assert.strictEqual(M.getCfg().leagueId, 4242, 'the backup was loaded');
+  fs.writeFileSync(f, ''); M.loadCfg(); assert.strictEqual(M.getCfg().leagueId, 4242);
+});
+
+test('config: when both files are unreadable the defaults load and one banner message is sent once', async () => {
+  const f = path.join(userData, 'config.json');
+  fs.writeFileSync(f, '{"leagueId": 77'); fs.writeFileSync(f + '.bak', 'null');
+  M.loadCfg(); assert.strictEqual(M.getCfg().leagueId, 1330096);
+  fresh(F, A); let s = await M.buildSnapshot();
+  assert.ok(s.errors.includes('Settings file was unreadable and has been reset'));
+  s = await M.buildSnapshot(); assert.ok(!s.errors.includes('Settings file was unreadable and has been reset'), 'only once');
+  fs.rmSync(f, { force: true }); fs.rmSync(f + '.bak', { force: true });
+  M.loadCfg(); s = await M.buildSnapshot(); assert.ok(!s.errors.some(e => /Settings file/.test(e)), 'a missing file is a first run, not a failure');
+  set({ leagueId: 100, teamId: 0 });
+});

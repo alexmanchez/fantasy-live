@@ -1,0 +1,10 @@
+D/ST panthers : CARDST:CAR Panthers D/ST:KXNFLTD
+MH Jr         : CARMHARRISON2:Marvin Harrison Jr.:KXNFLTD | CARMHARRISON2:Marvin Harrison Jr.:KXNFLRECYDS
+MH no suffix  : CARMHARRISON1:Marvin Harrison:KXNFLTD | CARMHARRISON1:Marvin Harrison:KXNFLRECYDS
+wrong team TB : (none)
+ESPN name "Marvin Harrison Jr" (no dot) CARMHARRISON2:Marvin Harrison Jr.:KXNFLTD | CARMHARRISON2:Marvin Harrison Jr.:KXNFLRECYDS
+LIVE box 60 >= 50+: [{"ser":"KXNFLTD","hit":null,"l":[["1+",0.31,"mid",false]]},{"ser":"KXNFLRECYDS","hit":"50+","l":[["50+",1,"box",true]]}]
+PRE with box>=strike (stale box from earlier game?): [["KXNFLTD",null],["KXNFLRECYDS",null]]
+FINAL box 49 vs 50+ still active (unsettled): [[["50+",0,"box",false,true,"active"]]]
+FINAL box 60 hit but Kalshi not yet settled: [[["50+",1,"box",true]]]
+finalized with result "scalar"/void: [["50+",1,"box",true,false],["70+",0,"box",false,true]]

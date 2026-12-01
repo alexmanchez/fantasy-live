@@ -1,0 +1,42 @@
+M0 good       auth=ok needLogin=false stale=false bye=false needTeam=false me=true league=2 standings=4 teams=4 errors=[] espn={"ok":true,"err":null}
+M1 mStatus 200 w/o teams after a good load: auth=ok needLogin=false stale=false bye=false needTeam=false me=false league=none standings=none teams=none errors=["ESPN data could not be read"] espn={"ok":true,"err":null}
+M2 mScoreboard 200 {} after a good load: auth=ok needLogin=false stale=false bye=true needTeam=false me=false league=0 standings=4 teams=4 errors=[] espn={"ok":true,"err":null}
+M2b first load, schedule []: auth=ok needLogin=false stale=false bye=true needTeam=false me=false league=0 standings=4 teams=4 errors=[] espn={"ok":true,"err":null}
+M3 HTML in score view: auth=ok needLogin=false stale=true bye=false needTeam=false me=true league=2 standings=4 teams=4 errors=[] espn={"ok":false,"err":"ESPN could not be reached"}
+M3b HTML everywhere on first load: auth=error needLogin=false stale=false bye=false needTeam=false me=false league=none standings=none teams=none errors=[] espn={"ok":false,"err":"ESPN could not be reached"}
+M4 cookies gone: auth=signedOut needLogin=true stale=false bye=false needTeam=false me=false league=none standings=none teams=none errors=[] espn={"ok":true,"err":null}
+M4b cookies back (same account), no new fetch yet: auth=ok needLogin=false stale=false bye=false needTeam=false me=true league=2 standings=4 teams=4 errors=[] espn={"ok":true,"err":null} seq 11
+M4c other account: auth=ok needLogin=false stale=false bye=false needTeam=false me=false league=none standings=none teams=none errors=[] espn={"ok":true,"err":null}
+M5 league changed during in-flight load, snapshot right after: auth=ok needLogin=false stale=false bye=false needTeam=false me=true league=2 standings=4 teams=4 errors=[] espn={"ok":true,"err":null} leagueName= NEW leagueId= 777
+M5b after reload: auth=ok needLogin=false stale=false bye=false needTeam=false me=true league=2 standings=4 teams=4 errors=[] espn={"ok":true,"err":null} leagueName= NEW
+M6 espnCookies() hangs: tick finished? true busy= true ; second tick(true) while busy returns: returned
+   after cookies recover, busy still true (stuck forever = no snapshot ever again)
+M7 truncated JSON                     {"leagueId":1330096,"season":2026,"teamId":0,"refresh":1,"espn_s2":"","swid":"","notify":true}
+M7 empty file                         {"leagueId":1330096,"season":2026,"teamId":0,"refresh":1,"espn_s2":"","swid":"","notify":true}
+M7 null                               {"leagueId":1330096,"season":2026,"teamId":0,"refresh":1,"espn_s2":"","swid":"","notify":true}
+M7 array                              {"leagueId":1330096,"season":2026,"teamId":0,"refresh":1,"espn_s2":"","swid":"","notify":true}
+M7 valid: league 4242 refresh 30      {"leagueId":4242,"season":2026,"teamId":3,"refresh":1,"espn_s2":"","swid":"","notify":false}
+M7 valid: refresh 9                   {"leagueId":4242,"season":2026,"teamId":0,"refresh":9,"espn_s2":"","swid":"","notify":true}
+M7 wrong types                        {"leagueId":1330096,"season":2024,"teamId":3,"refresh":1,"espn_s2":"","swid":"","notify":true}
+M7 huge numbers                       {"leagueId":1e+300,"season":2026,"teamId":0,"refresh":1,"espn_s2":"","swid":"","notify":true}
+M8 truncated                  ok | change: feed=1 errors=[] | seq 21
+M8 feed:[null]                ok | change: feed=1 errors=[] | seq 23
+M8 feed:"abc"                 ok | change: feed=1 errors=[] | seq 25
+M8 feed:{}                    ok | change: feed=1 errors=[] | seq 27
+M8 lastAct:"xyz"              ok | change: feed=1 errors=[] | seq 29
+M8 item w/o fields            ok | change: feed=1 errors=[] | seq 31
+M9 half-written last line     hist=0 errors=[]
+M9 null line                  hist=0 errors=[]
+M9 number line                hist=0 errors=[]
+M9 string line                hist=0 errors=[]
+M9 NaN-ish values             hist=0 errors=[]
+M10 after 3 h gap: feed items 1 newest t is 23:59:17 d= 9 sources.espn.lastOk age ms 0
+M11 good keys      alerts,auth,buildMs,byGame,bye,errors,feed,focusId,games,hist,league,leagueId,leagueName,me,myId,needLogin,needTeam,op,playoff,pmTdN,props,propsById,season,seasonYear,seq,sources,stale,standings,standingsOff,swings,t,teams,week,wp
+M11 signedOut keys auth,buildMs,bye,errors,games,leagueId,needLogin,needTeam,seasonYear,seq,sources,stale,t
+M11 needTeam keys  auth,buildMs,bye,errors,feed,focusId,games,league,leagueId,leagueName,myId,needLogin,needTeam,playoff,season,seasonYear,seq,sources,stale,standings,standingsOff,t,teams,week
+M11 error keys     auth,buildMs,bye,errors,games,leagueId,needLogin,needTeam,seasonYear,seq,sources,stale,t
+M11 tick-catch snapshot has only seq,t,errors,games (inferred from main.js:~844): no sources/auth
+M12 30 forced ticks: fetch calls 8 snapshots sent 4 seqs 44,45,46,47
+M6 espnCookies() hangs: tick finished? false busy= true ; second tick(true) while busy returns: returned
+   after cookies recover, busy still true (stuck forever = no snapshot ever again)
+unhandledRejections: 0 []

@@ -1,0 +1,28 @@
+'use strict';
+// Builds feed items with the real main.js feedChange for the SW2-03/04 cases and writes qa/round3/feed-cases.json (t as ms offsets from "now").
+const L = require('./lib'); const { M } = L; const fs = require('fs'), path = require('path');
+const BUF = { id: 'g1', home: { ab: 'BUF', name: 'Bills', loc: 'Buffalo' }, away: { ab: 'MIA', name: 'Dolphins', loc: 'Miami' } };
+const mk = (id, n, full, pos, ab = 'BUF') => ({ id, n, full, pos, act: 0, head: '', g: { ab } });
+const COOK = mk(1, 'J. Cook', 'James Cook', 'RB'), BASS = mk(2, 'T. Bass', 'Tyler Bass', 'K'), ALLEN = mk(3, 'J. Allen', 'Josh Allen', 'QB'), SHAK = mk(4, 'K. Shakir', 'Khalil Shakir', 'WR'), DST = mk(5, 'Dolphins D/ST', 'Dolphins D/ST', 'D/ST', 'MIA');
+const MINE = { tid: 1, team: 'Team A', tot: 50, oppName: 'Team B', oppTot: 40, mine: true, opp: false }, OPP = { tid: 2, team: 'Team B', tot: 40, oppName: 'Team A', oppTot: 50, mine: false, opp: true };
+const RUN = 'J.Cook up the middle for 5 yards, TOUCHDOWN. T.Bass extra point is GOOD, Center-R.Ferguson, Holder-T.Doman.';
+const PASS = '(Shotgun) J.Allen pass short right to K.Shakir for 12 yards, TOUCHDOWN. T.Bass extra point is GOOD, Center-R.Ferguson, Holder-T.Doman.';
+const PICK = 'J.Allen pass deep middle intended for K.Shakir INTERCEPTED by J.Poyer at MIA 30. J.Poyer for 30 yards, TOUCHDOWN.';
+const T0 = 1e12; const cases = {};
+const run = (name, fn) => { M.feed.length = 0; for (const k in M.playRing) delete M.playRing[k]; fn(); cases[name] = M.feed.map(x => ({ ...x, t: x.t - T0 })); };
+run('A_rush_td_plus_xp', () => { M.ringAdd('g1', RUN, T0); M.feedChange(COOK, 6, BUF, MINE, T0 + 8000); M.feedChange(BASS, 1, BUF, MINE, T0 + 8000); });
+run('B_pass_td_both_mine', () => { M.ringAdd('g1', PASS, T0); M.feedChange(ALLEN, 4, BUF, MINE, T0 + 8000); M.feedChange(SHAK, 7.2, BUF, MINE, T0 + 8000); M.feedChange(BASS, 1, BUF, MINE, T0 + 8000); });
+run('C_pass_td_only_passer_mine', () => { M.ringAdd('g1', PASS, T0); M.feedChange(ALLEN, 4, BUF, MINE, T0 + 8000); });
+run('C2_pass_td_scorer_mine_passer_opp', () => { M.ringAdd('g1', PASS, T0); M.feedChange(ALLEN, 4, BUF, OPP, T0 + 8000); M.feedChange(SHAK, 7.2, BUF, MINE, T0 + 8000); });
+run('D_two_point', () => { M.ringAdd('g1', 'TWO-POINT CONVERSION ATTEMPT. J.Allen pass to K.Shakir is GOOD.', T0); M.feedChange(SHAK, 2, BUF, MINE, T0 + 5000); M.feedChange(ALLEN, 2, BUF, MINE, T0 + 5000); });
+run('E_dst_pick_six_with_team_in_text', () => { M.ringAdd('g1', PICK, T0); M.feedChange(DST, 6, BUF, MINE, T0 + 8000); });
+run('E2_dst_fumble_return_no_team_in_text', () => { M.ringAdd('g1', 'J.Cook fumbles, recovered by M.Chubb at BUF 20. M.Chubb for 20 yards, TOUCHDOWN.', T0); M.feedChange(DST, 6, BUF, MINE, T0 + 8000); });
+run('F_two_steps', () => { M.ringAdd('g1', RUN, T0); M.feedChange(COOK, 0.5, BUF, MINE, T0 + 5000); M.feedChange(COOK, 6, BUF, MINE, T0 + 35000); M.feedChange(BASS, 1, BUF, MINE, T0 + 35000); });
+run('G_overturned_within_60s', () => { M.ringAdd('g1', RUN, T0); M.feedChange(COOK, 6, BUF, MINE, T0 + 8000); M.feedChange(COOK, -6, BUF, MINE, T0 + 50000); });
+run('G2_overturned_after_60s', () => { M.ringAdd('g1', RUN, T0); M.feedChange(COOK, 6, BUF, MINE, T0 + 8000); M.feedChange(COOK, -6, BUF, MINE, T0 + 150000); });
+run('H_late_after_next_plays', () => { M.ringAdd('g1', RUN, T0); M.ringAdd('g1', 'Kickoff', T0 + 15000); M.ringAdd('g1', 'J.Allen pass incomplete', T0 + 50000); M.feedChange(COOK, 6, BUF, MINE, T0 + 120000); });
+run('I_points_before_text', () => { M.feedChange(COOK, 6, BUF, MINE, T0 + 1000); M.ringAdd('g1', RUN, T0 + 6000); });
+run('J_unmatched_6pts_opp_and_mine', () => { M.feedChange(COOK, 6, BUF, MINE, T0 + 1000); M.feedChange(SHAK, 6, BUF, OPP, T0 + 1000); });
+fs.writeFileSync(path.join(__dirname, 'feed-cases.json'), JSON.stringify(cases, null, 1));
+for (const [k, v] of Object.entries(cases)) console.log(k.padEnd(40), v.map(x => `${x.n}:${x.d}${x.td ? ' td' + (x.scorer ? 'S' : 'P') : ''}${x.kind ? ' ' + x.kind : ''}${x.corr ? ' corr' : ''}${x.unmatched ? ' unm' : ''}`).join(' | ') || '(none)');
+process.exit(0);

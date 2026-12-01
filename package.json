@@ -1,8 +1,55 @@
-﻿{
+{
   "name": "fantasy-live",
+  "productName": "Fantasy Live",
   "version": "1.0.0",
   "description": "Live fantasy football game-day viewer",
+  "author": "Alex Sanchez",
+  "license": "UNLICENSED",
   "main": "main.js",
-  "scripts": { "start": "electron ." },
-  "devDependencies": { "electron": "^33.2.0" }
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.js test/smoke/*.test.js",
+    "test:unit": "node --test test/*.test.js",
+    "dist": "electron-builder --win nsis --publish never",
+    "pack": "electron-builder --win --dir"
+  },
+  "build": {
+    "appId": "com.fantasylive.app",
+    "productName": "Fantasy Live",
+    "asar": true,
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "*.js",
+      "index.html",
+      "*.css",
+      "src/**/*",
+      "!qa/**",
+      "!test/**",
+      "!build/**",
+      "!dist/**",
+      "!.github/**",
+      "!**/*.md",
+      "!HUD.md"
+    ],
+    "artifactName": "Fantasy-Live-Setup-${version}.${ext}",
+    "win": {
+      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Fantasy Live"
+    }
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^26.18.0",
+    "playwright-core": "^1.65.1"
+  }
 }
