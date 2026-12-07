@@ -407,3 +407,22 @@ test('config: when both files are unreadable the defaults load and one banner me
   M.loadCfg(); s = await M.buildSnapshot(); assert.ok(!s.errors.some(e => /Settings file/.test(e)), 'a missing file is a first run, not a failure');
   set({ leagueId: 100, teamId: 0 });
 });
+
+test('NFL scores: a 403 from one ESPN host falls back to the other and is never called a sign-in problem', async () => {
+  const real = globalThis.fetch, hits = [];
+  try {
+    globalThis.fetch = async url => { if (/\/sports\/football\/nfl\/scoreboard/.test(url)) { hits.push(new URL(url).host); return /site\.api\.espn\.com/.test(url) ? bad(403) : ok({ events: [] }); } return real(url); };
+    fresh(L100, A);
+    await M.LOOPS.nfl.go();
+    assert.deepStrictEqual(hits, ['site.api.espn.com', 'site.web.api.espn.com']);
+    assert.strictEqual(M.SRC.nfl.ok, true, 'the other host answered');
+    await M.LOOPS.nfl.go();
+    assert.strictEqual(hits[2], 'site.web.api.espn.com', 'stays on the host that works');
+    // both hosts refuse: the source fails with a message about scores, and auth is untouched
+    globalThis.fetch = async url => (/\/sports\/football\/nfl\//.test(url) ? bad(403) : real(url));
+    net.reset(); await M.LOOPS.nfl.go();
+    assert.strictEqual(M.SRC.nfl.ok, false);
+    assert.ok(!/sign-in/.test(M.SRC.nfl.err), M.SRC.nfl.err);
+    assert.match(M.SRC.nfl.err, /403/);
+  } finally { globalThis.fetch = real; }
+});
