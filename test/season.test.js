@@ -222,3 +222,36 @@ test('game log: DNP, BYE, future opponents, traded players and an empty schedule
   assert.ok(none.every(r => r.opp === '–'), 'an empty map is not "BYE" everywhere');
   assert.deepStrictEqual(Object.keys(rows[0]).slice(0, 5), ['wk', 'opp', 'played', 'fpts', 'proj']);
 });
+
+test('a current week that has not kicked off (no points, no live variance) is simulated, not treated as decided', () => {
+  const regN = 10, cur = 10, d = league({ regN, cur });
+  // what the live model hands over when it knows nothing about this week's games: 0 scored, 0 variance, ESPN's projection only
+  const liveMs = d.schedule.filter(m => m.matchupPeriodId === cur).map((m, i) => ({ h: { id: m.home.teamId, espnProj: 110 + i, live: 0, act: 0, varr: 0 }, a: { id: m.away.teamId, espnProj: 104, live: 0, act: 0, varr: 0 } }));
+  const Z = sim(d, { liveMs });
+  for (const f of Z.weeks[cur]) { assert.ok(f.hsd >= 15 && f.asd >= 15, 'team spread, not 1 point'); assert.ok(f.p > 0.5 && f.p < 0.75, `a 6-11 point favourite is not a lock (${f.p})`); assert.ok(f.hm >= 110); }
+  // with no ESPN projection either, the roster-based weekly mean is used
+  const Z2 = sim(d, { liveMs: liveMs.map(x => ({ h: { ...x.h, espnProj: undefined }, a: { ...x.a, espnProj: undefined } })) });
+  for (const f of Z2.weeks[cur]) assert.ok(f.hm > 50 && f.am > 50);
+  // a week really in progress still uses the live numbers
+  const Z3 = sim(d, { liveMs: liveMs.map(x => ({ h: { ...x.h, act: 60, varr: 4 }, a: { ...x.a, act: 55, varr: 4 } })) });
+  for (const f of Z3.weeks[cur]) assert.strictEqual(f.hsd, 2);
+});
+
+test('table order, cut line and bracket all use the simulated seeds', () => {
+  const Z = sim(league({ regN: 10, cur: 10 }));
+  for (let i = 1; i < Z.standings.length; i++) assert.ok(Z.standings[i - 1].seed <= Z.standings[i].seed);
+  assert.deepStrictEqual(Z.bracket.seeds, Z.standings.slice(0, Z.nPO).map(r => r.id));
+  const inField = Z.standings.slice(0, Z.nPO).map(r => r.po), out = Z.standings.slice(Z.nPO).map(r => r.po);
+  assert.ok(Math.min(...inField) >= Math.max(...out) - 0.15, 'no team far likelier to make the playoffs sits below the cut line');
+});
+
+test('reseeding leagues re-pair the survivors after each round; others keep the fixed bracket', () => {
+  const po = [{ matchupPeriodId: 11, playoffTierType: 'WINNERS_BRACKET', winner: 'AWAY', home: { teamId: 3, totalPoints: 90 }, away: { teamId: 6, totalPoints: 99 } }, { matchupPeriodId: 11, playoffTierType: 'WINNERS_BRACKET', winner: 'HOME', home: { teamId: 4, totalPoints: 99 }, away: { teamId: 5, totalPoints: 90 } }];
+  const pairs = Z => Z.bracket.rounds[1].games.map(g => [g.a, g.b].sort((x, y) => x - y).join('v')).sort();
+  const fixed = sim(league({ regN: 10, cur: 12, playoff: po }));
+  assert.deepStrictEqual(pairs(fixed), ['1v4', '2v6']);
+  const d = league({ regN: 10, cur: 12, playoff: po }); d.settings.scheduleSettings.playoffReseed = true;
+  const re = sim(d);
+  assert.deepStrictEqual(pairs(re), ['1v6', '2v4']); assert.strictEqual(re.reseed, true);
+  const tot = re.standings.reduce((s, r) => s + r.champ, 0); assert.ok(Math.abs(tot - 1) < 1e-9);
+});
