@@ -168,7 +168,7 @@ async function loadNFL() {
     const h = c.competitors.find(x => x.homeAway === 'home'), a = c.competitors.find(x => x.homeAway === 'away');
     const prob = s.lastPlay && s.lastPlay.probability;
     return {
-      id: e.id, date: e.date, state: st.type.state, detail: st.type.shortDetail, period: st.period, clock: st.displayClock, clockSec: st.clock,
+      id: e.id, date: e.date, wk: (e.week && e.week.number) || (d.week && d.week.number) || null, stype: (e.season && e.season.type) || (d.season && d.season.type) || null, state: st.type.state, detail: st.type.shortDetail, period: st.period, clock: st.displayClock, clockSec: st.clock,
       half: st.type.name === 'STATUS_HALFTIME', stName: st.type.name, stDesc: st.type.description, home: team(h), away: team(a),
       sit: { dd: s.downDistanceText || '', sdd: s.shortDownDistanceText || '', poss: s.possession || null, possText: s.possessionText || '', down: s.down, dist: s.distance, red: !!s.isRedZone, last: (s.lastPlay && s.lastPlay.text) || '', driveStart: (s.lastPlay && s.lastPlay.drive && s.lastPlay.drive.start && s.lastPlay.drive.start.text) || '', driveDesc: (s.lastPlay && s.lastPlay.drive && s.lastPlay.drive.description) || '' },
       espnHomeWP: prob ? prob.homeWinPercentage : null,
@@ -564,7 +564,9 @@ function assembleFantasy(raw, ck, nflByAb) {
 
   const gameOf = proId => {
     const ab = (proMap[proId] && proMap[proId].ab) || PRO[proId] || '';
-    const g = nflByAb[ab];
+    // The NFL scoreboard keeps showing last week's finished games for a day or two after the fantasy week has rolled over. A game from
+    // another week is not this player's game: using it marked every starter FINAL with 0 points before the new week had kicked off.
+    const g0 = nflByAb[ab], g = g0 && (g0.stype == null || g0.stype === 2) && (g0.wk == null || g0.wk === sp) ? g0 : null;
     if (g) {
       const home = g.home.ab === ab, o = home ? g.away : g.home;
       const state = g.state === 'pre' ? 'PRE' : g.state === 'post' ? 'FINAL' : 'LIVE';
@@ -895,7 +897,7 @@ async function buildSnapshot() {
       // per-game net for root-for
       const byGame = {};
       for (const [who, s] of [['me', me], ['op', op]]) for (const p of s.S) {
-        const g = nflByAb[p.g.ab]; if (!g) continue;
+        const g = p.g.gid && nflByAb[p.g.ab]; if (!g) continue;
         relevant.add(g.id);
         const o = byGame[g.id] || (byGame[g.id] = { gid: g.id, net: 0, me: [], op: [] });
         o[who].push({ id: p.id, n: p.n, act: p.act, live: p.live, rem: p.rem, pos: p.pos, ab: p.g.ab });

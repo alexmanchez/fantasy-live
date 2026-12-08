@@ -116,6 +116,18 @@ test('SWID that owns no team: needTeam, myId null, league still populated, strip
   M.focus(null);
 });
 
+test('NFL scoreboard still on last week: its finished games are not this week\'s games', async () => {
+  const ev = wk => ({ events: [{ id: '9', date: '2026-10-04T17:00Z', week: { number: wk }, season: { type: 2 }, status: { type: { state: 'post', shortDetail: 'Final', name: 'STATUS_FINAL', description: 'Final' } },
+    competitions: [{ competitors: [{ homeAway: 'home', team: { id: '6', abbreviation: 'DAL' }, score: '20' }, { homeAway: 'away', team: { id: '2', abbreviation: 'BUF' }, score: '10' }] }] }] });
+  fresh(league()); mode.nfl = ev(5);
+  let s = await load();
+  assert.strictEqual(s.me.S[0].g.state, 'FINAL'); assert.strictEqual(s.me.S[0].g.gid, '9');
+  fresh(league()); mode.nfl = ev(4);
+  s = await load();
+  assert.notStrictEqual(s.me.S[0].g.state, 'FINAL'); assert.strictEqual(s.me.S[0].g.gid, null);
+  assert.deepStrictEqual(s.byGame || {}, {});
+});
+
 test('a team with no opponent is a bye', async () => {
   fresh(league({ bye: true }));
   const s = await load();

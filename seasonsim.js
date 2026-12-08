@@ -58,7 +58,7 @@ function simulate({ d, liveMs, proMap, log, rng, sims }) {
   const nPO = Math.min(ss.playoffTeamCount || 6, n);
   const names = Object.fromEntries(ids.map(id => [id, teams[id].name])), logos = Object.fromEntries(ids.map(id => [id, teams[id].logo]));
   const rule = ss.playoffSeedingRule;
-  const base = { t: Date.now(), cur, regN, nPO, names, logos, seedNote: rule && !/POINT/i.test(rule) ? prettyRule(rule) : null, phase: postSeason ? 'playoffs' : 'regular' };
+  const base = { t: Date.now(), cur, regN, nPO, reseed: !!ss.playoffReseed, names, logos, seedNote: rule && !/POINT/i.test(rule) ? prettyRule(rule) : null, phase: postSeason ? 'playoffs' : 'regular' };
   if (!hasSchedule(proMap)) {
     const standings = ids.map(id => ({ id, name: teams[id].name, logo: teams[id].logo, w: teams[id].w, l: teams[id].l, t: teams[id].t, pf: teams[id].pf, pa: teams[id].pa, gb: teams[id].gb, streak: teams[id].streak, projW: null }));
     return { ...base, degraded: 'no NFL schedule', sims: 0, sd: null, standings, weeks: {}, bracket: null };
@@ -110,7 +110,12 @@ function simulate({ d, liveMs, proMap, log, rng, sims }) {
     const h = m.home.teamId, a = m.away.teamId;
     if (m.matchupPeriodId === cur) {
       const lm = liveMs && liveMs.find(x => x.h && x.a && x.h.id === h && x.a.id === a);
-      future.push({ wk: cur, h, a, hm: lm ? (lm.h.espnProj ?? lm.h.live) : weekMean(h, sp), am: lm ? (lm.a.espnProj ?? lm.a.live) : weekMean(a, sp), hsd: lm ? Math.max(1, Math.sqrt(lm.h.varr)) : sdOf[ix[h]], asd: lm ? Math.max(1, Math.sqrt(lm.a.varr)) : sdOf[ix[a]], hact: lm ? lm.h.act : 0, aact: lm ? lm.a.act : 0, espnWP: m.home.winProbability });
+      // A live matchup with no points scored and no uncertainty left is a week that has not started with its games unknown, not a
+      // finished one: treating it as decided made the last week a coin with one face. Such a week is simulated like any future week.
+      const idle = lm && !(lm.h.act > 0) && !(lm.a.act > 0) && !(lm.h.varr > 0) && !(lm.a.varr > 0);
+      const mean = (s, id) => { const v = s.espnProj ?? s.live; return idle && !(v > 0) ? weekMean(id, sp) : v; };
+      const sd = (s, id) => idle ? sdOf[ix[id]] : Math.max(1, Math.sqrt(s.varr));
+      future.push({ wk: cur, h, a, hm: lm ? mean(lm.h, h) : weekMean(h, sp), am: lm ? mean(lm.a, a) : weekMean(a, sp), hsd: lm ? sd(lm.h, h) : sdOf[ix[h]], asd: lm ? sd(lm.a, a) : sdOf[ix[a]], hact: lm ? lm.h.act : 0, aact: lm ? lm.a.act : 0, espnWP: m.home.winProbability });
     } else {
       const wk = sp + (m.matchupPeriodId - cur);
       future.push({ wk: m.matchupPeriodId, h, a, hm: weekMean(h, wk), am: weekMean(a, wk), hsd: sdOf[ix[h]], asd: sdOf[ix[a]] });
@@ -160,6 +165,10 @@ function simulate({ d, liveMs, proMap, log, rng, sims }) {
 
   const acc = ids.map(() => ({ w: 0, l: 0, t: 0, pf: 0, po: 0, bye: 0, fin: 0, champ: 0, seedSum: 0, seeds: new Array(n).fill(0) }));
   const order = bracketOrder(B || 2);
+  // Leagues that reseed re-pair the survivors after every round, best remaining seed against the worst. rank(t) is the team's seed position.
+  const reseed = !!ss.playoffReseed;
+  const repair = (alive, rank) => { const s = alive.slice().sort((x, y) => rank(x) - rank(y)), o = []; for (let i = 0; i < s.length / 2; i++) o.push(s[i], s[s.length - 1 - i]); return o; };
+  const rk = new Int32Array(n);
   const game = (a, b, r) => {
     const k = key(a, b), fx = known[r].get(k); if (fx !== undefined) return fx;
     const lv = live[r].get(k);
@@ -182,7 +191,9 @@ function simulate({ d, liveMs, proMap, log, rng, sims }) {
     const P = seeds.slice(0, nPO);
     P.forEach(tm => { acc[tm].po++; });
     let cr = order.map(s => s <= nPO ? P[s - 1] : -1);
+    if (reseed) P.forEach((tm, i) => { rk[tm] = i; });
     for (let r = 0; r < R; r++) {
+      if (reseed && r) cr = repair(cr, t => rk[t]);
       const nx = [];
       for (let i = 0; i < cr.length; i += 2) {
         const a = cr[i], b = cr[i + 1];
@@ -196,9 +207,12 @@ function simulate({ d, liveMs, proMap, log, rng, sims }) {
   }
   const standings = ids.map((id, i) => { const a = acc[i]; return { id, name: teams[id].name, logo: teams[id].logo, w: teams[id].w, l: teams[id].l, t: teams[id].t, pf: teams[id].pf, pa: teams[id].pa, gb: teams[id].gb, streak: teams[id].streak,
     projW: a.w / N, projL: a.l / N, projT: a.t / N, projPF: a.pf / N, po: a.po / N, bye: a.bye / N, fin: a.fin / N, champ: a.champ / N, seed: a.seedSum / N, seedDist: a.seeds.map(x => x / N) }; })
-    .sort((a, b) => postSeason ? a.seed - b.seed : norm(b.projW, b.projL, b.projT) - norm(a.projW, a.projL, a.projT) || b.projPF - a.projPF);
+    // ordered by average simulated seed, the same rule the simulation seeds by (record, then points for, inside each simulated season).
+    // Ordering by the average record instead put a team the simulation almost always seeds in the field below the cut line, and the
+    // bracket then took a different six teams than the playoff column.
+    .sort((a, b) => a.seed - b.seed || b.po - a.po || norm(b.projW, b.projL, b.projT) - norm(a.projW, a.projL, a.projT) || b.projPF - a.projPF);
 
-  // most-likely bracket: the top seeds by projected standings, the favourite advances (a finished game advances its real winner)
+  // most-likely bracket: the top seeds by average simulated seed (the standings order above), the favourite advances (a finished game advances its real winner)
   let bracket = null;
   if (R) {
     const S0 = standings.slice(0, nPO).map(x => x.id);
@@ -210,6 +224,7 @@ function simulate({ d, liveMs, proMap, log, rng, sims }) {
     let cr = order.map(s => s <= nPO ? S0[s - 1] : null);
     const byes = []; const rounds = [];
     for (let r = 0; r < R; r++) {
+      if (reseed && r) cr = repair(cr, id => S0.indexOf(id));
       const nx = [], games = [];
       for (let i = 0; i < cr.length; i += 2) {
         const a = cr[i], b = cr[i + 1];
