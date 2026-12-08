@@ -145,8 +145,24 @@ async function espnCookies() {
 
 // ---------- NFL scoreboard ----------
 const team = x => ({ id: x.team.id, ab: x.team.abbreviation, name: x.team.shortDisplayName || x.team.name, loc: x.team.location, color: '#' + (x.team.color || '444444'), alt: '#' + (x.team.alternateColor || '888888'), logo: x.team.logo, score: Number(x.score || 0), rec: (x.records && x.records[0] && x.records[0].summary) || '', ls: (x.linescores || []).map(l => l.value) });
+// ESPN serves the same public NFL data from two hosts. Its CDN sometimes refuses one of them outright (403 "Access Denied", nothing to
+// do with the fantasy sign-in), so on a 403 try the other host and stay on whichever one answered.
+const NFL_HOSTS = ['site.api.espn.com', 'site.web.api.espn.com'];
+let nflHost = 0;
+async function nflJSON(path, ms, prio) {
+  const url = i => `https://${NFL_HOSTS[i]}/apis/site/v2/sports/football/nfl/${path}`;
+  try { return await getJSON(url(nflHost), {}, ms, prio); }
+  catch (e) {
+    if (!e || e.status !== 403) throw e;
+    const alt = (nflHost + 1) % NFL_HOSTS.length;
+    const d = await getJSON(url(alt), {}, ms, prio);
+    LOG('nfl', NFL_HOSTS[nflHost], 'returned 403, now using', NFL_HOSTS[alt]);
+    nflHost = alt;
+    return d;
+  }
+}
 async function loadNFL() {
-  const d = await getJSON('https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard', {}, 12000, 1);
+  const d = await nflJSON('scoreboard', 12000, 1);
   return (d.events || []).map(e => {
     const c = e.competitions[0], st = e.status || c.status, s = c.situation || {};
     const h = c.competitors.find(x => x.homeAway === 'home'), a = c.competitors.find(x => x.homeAway === 'away');
@@ -321,7 +337,7 @@ async function boxFor(g) {
   if (c && Date.now() - c.t < ttl) return c.v;
   const out = {};
   try {
-    const d = await getJSON(`https://site.api.espn.com/apis/site/v2/sports/football/nfl/summary?event=${g.id}`, {}, 10000);
+    const d = await nflJSON(`summary?event=${g.id}`, 10000);
     try {
       const dv = d.drives || {};
       const all = [...(dv.previous || [])];
@@ -698,7 +714,7 @@ function histForSnap(h) {
 
 // ---------- source health ----------
 const NAMES = { espn: 'ESPN', nfl: 'ESPN scores', kalshi: 'Kalshi', pm: 'Polymarket' };
-const GROUP = { espn: /^lm-api-reads\.fantasy\.espn\.com$/, nfl: /^site\.api\.espn\.com$/, kalshi: /kalshi\.com$/, pm: /polymarket\.com$/ };
+const GROUP = { espn: /^lm-api-reads\.fantasy\.espn\.com$/, nfl: /^site(\.web)?\.api\.espn\.com$/, kalshi: /kalshi\.com$/, pm: /polymarket\.com$/ };
 const SRC = { espn: { ok: true, lastOk: null, err: null }, nfl: { ok: true, lastOk: null, err: null }, kalshi: { ok: true, lastOk: null, err: null } };
 const failLogged = {};
 // Short plain-English reason for a failed request (never a URL).
@@ -709,7 +725,8 @@ function plain(n, e) {
   if (e && e.timeout) return `${who} timed out`;
   if (st === 429 || (e && e.backoff)) return `${who} is limiting requests (429)`;
   if (st === 503) return `${who} is temporarily unavailable (503)`;
-  if (st === 401 || st === 403) return `ESPN did not accept this sign-in (${st})`;
+  if ((st === 401 || st === 403) && n === 'espn') return `ESPN did not accept this sign-in (${st})`;
+  if (st === 403) return `${who} blocked the request (403)`;
   if (st === 404) return `${who} could not find this league or season (404)`;
   return st ? `${who} returned an error (${st})` : `${who} could not be reached`;
 }
