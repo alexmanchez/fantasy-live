@@ -603,7 +603,7 @@ function dstMktCached(g) {
 function buildFA(F, nfl, nflByAb, kal) {
   if (!faC || faC.sp !== F.sp) return { t: null, week: F.sp, loading: !faErr, err: faErr, rows: [], dst: [] };
   const now = Date.now();
-  if (faView && faView.src === faC && faView.myId === F.myId && now - faView.t < 4000) return { ...faView.v, err: faErr };
+  if (faView && faView.src === faC && faView.myId === F.myId && faView.nS === (F.ms.flatMap(m => [m.h, m.a]).find(s => s && s.id === F.myId) || { S: [] }).S.length && now - faView.t < 4000) return { ...faView.v, err: faErr };
   const byId = {}, sched = {}; for (const g of nfl) byId[g.id] = g;
   // The scoreboard only switches to the new week a day or two after the fantasy week does. Until then an upcoming game is known from the
   // pro schedule alone, and its Kalshi event is matched from the two teams and the kickoff date, so early-week projections still work.
@@ -618,7 +618,13 @@ function buildFA(F, nfl, nflByAb, kal) {
   // (all of them within about a minute) and never hold up the faster refresh of the focused matchup's games.
   const budget = { props: 1, lines: 1 }, asked = {}, askedL = {};
   const mine = F.myId == null ? null : F.ms.flatMap(m => [m.h, m.a]).find(s => s && s.id === F.myId);
-  const starters = mine ? mine.S.map(p => ({ id: p.id, n: p.n, pid: p.pid, slot: p.slot, slotName: p.slotName, state: p.g.state, val: p.mkt ? p.mkt.mean : p.out ? 0 : p.proj })) : [];
+  const starters = mine ? mine.S.map(p => ({ id: p.id, n: p.n, pid: p.pid, slot: p.slot, slotName: p.slotName, state: p.g.state, val: p.g.state === 'BYE' ? 0 : p.mkt ? p.mkt.mean : p.out ? 0 : p.proj })) : [];
+  // a lineup slot the league has but nobody is in is worth 0: anyone eligible for it is a pure gain
+  const counts = mine && stCache && stCache.v.settings && stCache.v.settings.rosterSettings && stCache.v.settings.rosterSettings.lineupSlotCounts;
+  if (counts) for (const [k, n] of Object.entries(counts)) {
+    const slot = Number(k); if (slot === 20 || slot === 21 || !(n > 0)) continue;
+    for (let i = mine.S.filter(p => p.slot === slot).length; i < n; i++) starters.push({ id: null, n: '', pid: null, slot, slotName: SLOT[slot] || 'FLEX', state: 'PRE', val: 0, empty: true });
+  }
   const v = FA.view({ rows: faC.rows, sp: F.sp, w: scoreW, scoringItems: stCache && stCache.v.settings && stCache.v.settings.scoringSettings && stCache.v.settings.scoringSettings.scoringItems,
     gameOf: id => proGame(id, nflByAb, F.sp, now),
     propsOf: g => {
@@ -639,7 +645,7 @@ function buildFA(F, nfl, nflByAb, kal) {
     oppOf: g => { const G = gameFor(g); return G ? (G.home.ab === g.ab ? G.away.ab : G.home.ab) : null; },
     kc: MPR.kc, teams: F.teams, myId: F.myId, starters });
   const out = { t: faC.t, week: F.sp, loading: false, rows: v.rows, dst: v.dst };
-  faView = { t: now, src: faC, myId: F.myId, v: out };
+  faView = { t: now, src: faC, myId: F.myId, nS: mine ? mine.S.length : 0, v: out };
   return { ...out, err: faErr };
 }
 
@@ -951,7 +957,7 @@ function resetLeagueData(why) {
 //              rows = available skill players and kickers, dst = every D/ST (status 'T' + owner when rostered). Each row: best (the headline
 //              number) and src ('market' Kalshi prop ladders | 'model' D/ST model | 'espn' | 'final' | 'bye'), espn, avg, own, ownChg, status
 //              ('FA' | 'W' waivers | 'T'), mkt { mean, p10, p90, quality, cov, asOf }, ff (Kalshi fantasy-points line, Sleeper scoring),
-//              model { mean, p10, p90, src, oppPts, parts, tiers, tdP, asOf } (D/ST only), up { d, n, slot, val } vs my weakest eligible starter.
+//              model { mean, p10, p90, src, oppPts, parts, tiers, tdP, asOf } (D/ST only), up { d, n, slot, val, empty?, bye? } vs my weakest eligible starter (an empty lineup slot or a starter on bye counts as 0).
 //   errors     also 'Settings file was unreadable and has been reset' (once) and 'Fantasy Live had a problem reading the latest data' (a failed build repeats the last good snapshot with this appended).
 async function buildSnapshot() {
   const t0 = Date.now();

@@ -7,7 +7,7 @@
 //   'espn'    ESPN's projection (no usable market for this player)
 //   'final'   the game is over: actual points
 // A player whose game is in progress keeps the same rule (the market projection is live); `up` compares a player who has not
-// kicked off with the weakest starter he could replace on my team, same kind of number on both sides where there is one.
+// kicked off with the weakest starter he could replace on my team (an empty lineup slot or a starter on bye counts as 0), same kind of number on both sides where there is one.
 //
 // Pure module: no Electron, no network. main.js fetches and injects the game / market lookups; tested by test/freeagents.test.js.
 const MP = require('./mktproj');
@@ -123,12 +123,14 @@ function view(o) {
   });
 
   // the weakest starter each available player could replace (only players and starters that have not kicked off)
-  const open = (o.starters || []).filter(s => s.state === 'PRE' && typeof s.val === 'number');
+  const open = (o.starters || []).filter(s => (s.state === 'PRE' || s.state === 'BYE') && typeof s.val === 'number');   // an empty slot arrives as { empty: true, val: 0 }; a starter on bye is worth 0 too
   const dstVal = Object.fromEntries(dst.map(d => [d.id, d.best]));
   for (const x of [...rows, ...dst]) {
     if (x.state !== 'PRE' || x.status === 'T' || x.best == null) continue;
-    const c = open.filter(s => s.id !== x.id && (ELIG[s.slot] || []).includes(x.pid)).map(s => ({ ...s, val: s.pid === 16 && dstVal[s.id] != null ? dstVal[s.id] : s.val })).sort((a, b) => a.val - b.val)[0];
-    if (c) x.up = { d: r1(x.best - c.val), n: c.n, slot: c.slotName, val: r1(c.val) };
+    // lowest value first; at equal value an empty slot, then the position's own slot before a flex
+    const own = s => (ELIG[s.slot] || []).length === 1 ? 0 : 1;
+    const c = open.filter(s => (s.empty || s.id !== x.id) && (ELIG[s.slot] || []).includes(x.pid)).map(s => ({ ...s, val: s.state !== 'BYE' && s.pid === 16 && dstVal[s.id] != null ? dstVal[s.id] : s.val })).sort((a, b) => a.val - b.val || !!b.empty - !!a.empty || own(a) - own(b))[0];
+    if (c) x.up = { d: r1(x.best - c.val), n: c.n, slot: c.slotName, val: r1(c.val), ...(c.empty ? { empty: true } : c.state === 'BYE' ? { bye: true } : {}) };
   }
   const by = (a, b) => (b.best == null ? -1 : b.best) - (a.best == null ? -1 : a.best) || (b.own || 0) - (a.own || 0);
   return { rows: rows.sort(by), dst: dst.sort(by) };

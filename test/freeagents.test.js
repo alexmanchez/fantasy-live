@@ -167,3 +167,13 @@ test('view: "vs your starter" compares with the weakest eligible starter who has
   assert.strictEqual(d.up.n, 'Bbb D/ST'); assert.strictEqual(d.up.val, by['Bbb D/ST'].best, 'my own D/ST is valued by the same model');
   assert.strictEqual(by['Bbb D/ST'].up, undefined);
 });
+
+test('view: an empty lineup slot or a starter on bye counts as 0, and the own-position slot wins a tie with a flex', () => {
+  const starters = [{ id: 2, n: 'S. Two', pid: 2, slot: 23, slotName: 'FLEX', state: 'PRE', val: 13.4 }, { id: null, n: '', pid: null, slot: 6, slotName: 'TE', state: 'PRE', val: 0, empty: true },
+    { id: 5, n: 'S. Bye', pid: 5, slot: 17, slotName: 'K', state: 'BYE', val: 0 }, { id: null, n: '', pid: null, slot: 23, slotName: 'FLEX', state: 'PRE', val: 0, empty: true }];
+  const v = viewOf(parse([entry(31, 'Player T', 4, 1, { proj: 8 }), entry(32, 'Player K', 5, 1, { proj: 7 }), entry(33, 'Player W', 3, 1, { proj: 5 })]), { starters });
+  const by = Object.fromEntries(v.rows.map(x => [x.full, x]));
+  assert.deepStrictEqual(by['Player T'].up, { d: 8, n: '', slot: 'TE', val: 0, empty: true });
+  assert.deepStrictEqual(by['Player K'].up, { d: 7, n: 'S. Bye', slot: 'K', val: 0, bye: true });
+  assert.deepStrictEqual(by['Player W'].up, { d: 5, n: '', slot: 'FLEX', val: 0, empty: true });
+});

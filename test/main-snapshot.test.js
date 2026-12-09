@@ -214,7 +214,8 @@ const faPool = () => ({ players: [
   { status: 'ONTEAM', onTeamId: 2, player: { id: -16006, fullName: 'Cowboys D/ST', defaultPositionId: 16, proTeamId: 6, stats: [{ seasonId: 2026, scoringPeriodId: 5, statSourceId: 1, statSplitTypeId: 1, appliedTotal: 6.1, stats: { 99: 2.5 } }] } }] });
 
 test('free agents: loaded by their own loop, in the snapshot with ESPN numbers when no market is open', async () => {
-  fresh(league()); mode.fa = faPool(); mode.faCalls = [];
+  const L0 = league(); L0.status.settings.rosterSettings = { lineupSlotCounts: { 0: 1, 2: 1, 20: 5, 21: 1 } };
+  fresh(L0); mode.fa = faPool(); mode.faCalls = [];
   mode.pro = [{ id: 6, abbrev: 'DAL', proGamesByScoringPeriod: { 5: [{ date: Date.now() + 86400000, homeProTeamId: 6, awayProTeamId: 28 }] } }, { id: 28, abbrev: 'WSH', proGamesByScoringPeriod: {} }];
   let s = await load();
   assert.strictEqual(s.fa.loading, true); assert.deepStrictEqual(s.fa.rows, []);
@@ -227,6 +228,7 @@ test('free agents: loaded by their own loop, in the snapshot with ESPN numbers w
   assert.strictEqual(s.fa.rows.length, 1);
   const r = s.fa.rows[0];
   assert.strictEqual(r.full, 'Free Agent'); assert.strictEqual(r.src, 'espn'); assert.strictEqual(r.best, 9.4); assert.strictEqual(r.status, 'FA'); assert.strictEqual(r.own, 31.2);
+  assert.deepStrictEqual(r.up, { d: 9.4, n: '', slot: 'RB', val: 0, empty: true }, 'the league has an RB slot nobody is in');
   assert.strictEqual(s.fa.dst.length, 1); assert.strictEqual(s.fa.dst[0].status, 'T'); assert.strictEqual(s.fa.dst[0].owner, 'T2');
   assert.ok(!JSON.stringify(s.fa).includes('secret-s2'));
 });

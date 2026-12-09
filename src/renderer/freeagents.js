@@ -44,7 +44,8 @@ function projCell(x, max) {
 function upCell(x) {
   if (!x.up) return '<span class="dim">–</span>';
   const c = x.up.d > 0.05 ? 'up' : x.up.d < -0.05 ? 'dn' : 'mut';
-  return `<b class="${c}">${sgn(x.up.d)}</b><div class="sm mut">vs ${esc(x.up.n)} <span class="dim">(${esc(x.up.slot)} ${f1(x.up.val)})</span></div>`;
+  const who = x.up.empty ? `fills your empty ${esc(x.up.slot)} slot` : x.up.bye ? `vs ${esc(x.up.n)} <span class="dim">(${esc(x.up.slot)}, on bye)</span>` : `vs ${esc(x.up.n)} <span class="dim">(${esc(x.up.slot)} ${f1(x.up.val)})</span>`;
+  return `<b class="${c}">${sgn(x.up.d)}</b><div class="sm mut">${who}</div>`;
 }
 
 // what is behind one row's number
@@ -107,7 +108,7 @@ export function renderFA() {
   setH(el, `${H}
     <div class="pfbar"><span class="segs">${POSN.map(seg).join('')}</span>${isDst ? `<button class="seg fa-av${st.avail ? ' on' : ''}" data-faavail="1"${PR(st.avail)} title="Show only defenses nobody has rostered">Available only</button>` : ''}<label class="vh" for="faQ">Search free agents</label><input id="faQ" type="search" placeholder="Search by name or team" value="${esc(st.q)}" autocomplete="off"></div>
     <div class="sm mut fa-note">${note}</div>
-    ${xs.length ? `<div class="card fa-card"><table class="fa-tbl"><thead><tr><th class="l">${isDst ? 'Defense' : 'Player'}</th>${th('best', 'Projected', 'The headline number for this week and what it is based on. Bar: likely range, 10th to 90th percentile')}${th('up', 'vs your starter', 'Projected gain over the weakest starter of yours this player could replace (only starters who have not kicked off)')}${th('espn', 'ESPN', 'ESPN\'s projection for this week')}${th('avg', 'Season avg', 'Average points per game this season, your league\'s scoring')}${th('own', 'Rostered', 'Share of ESPN leagues where this player is on a roster, and the change this week')}</tr></thead><tbody>${xs.map(row).join('')}</tbody></table></div>`
+    ${xs.length ? `<div class="card fa-card"><table class="fa-tbl"><thead><tr><th class="l">${isDst ? 'Defense' : 'Player'}</th>${th('best', 'Projected', 'The headline number for this week and what it is based on. Bar: likely range, 10th to 90th percentile')}${th('up', 'vs your starter', 'Projected gain over the weakest starter of yours this player could replace (only starters who have not kicked off; an empty lineup slot or a starter on bye counts as 0)')}${th('espn', 'ESPN', 'ESPN\'s projection for this week')}${th('avg', 'Season avg', 'Average points per game this season, your league\'s scoring')}${th('own', 'Rostered', 'Share of ESPN leagues where this player is on a roster, and the change this week')}</tr></thead><tbody>${xs.map(row).join('')}</tbody></table></div>`
       : `<div class="card empty">${q ? 'No available player matches that search.' : 'Nobody available at this position.'}</div>`}
     <p class="foot mut sm">Market = Kalshi player-prop prices turned into points with your league's scoring. Model = Fantasy Live's D/ST model (opponent score from Kalshi, sacks and takeaways from ESPN). Neither is a guarantee; the bar shows the likely range.</p>`);
 }
