@@ -600,23 +600,32 @@ function dstMktCached(g) {
   return c && c.v ? { ...c.v, asOf: c.t } : null;
 }
 // snap.fa, rebuilt at most every 4 s (each build also keeps the prop and D/ST market caches of every game warm).
-function buildFA(F, nfl, nflByAb) {
+function buildFA(F, nfl, nflByAb, kal) {
   if (!faC || faC.sp !== F.sp) return { t: null, week: F.sp, loading: !faErr, err: faErr, rows: [], dst: [] };
   const now = Date.now();
   if (faView && faView.src === faC && faView.myId === F.myId && now - faView.t < 4000) return { ...faView.v, err: faErr };
-  const byId = {}; for (const g of nfl) byId[g.id] = g;
+  const byId = {}, sched = {}; for (const g of nfl) byId[g.id] = g;
+  // The scoreboard only switches to the new week a day or two after the fantasy week does. Until then an upcoming game is known from the
+  // pro schedule alone, and its Kalshi event is matched from the two teams and the kickoff date, so early-week projections still work.
+  const gameFor = g => {
+    if (g.gid) return byId[g.gid] || null;
+    const sc = g.sched; if (g.state !== 'PRE' || !sc) return null;
+    const k = sc.away + '@' + sc.home;
+    if (!(k in sched)) { const G = { id: 'sched-' + k, date: new Date(sc.date).toISOString(), state: 'pre', home: { ab: sc.home, score: 0 }, away: { ab: sc.away, score: 0 } }; G.kalshi = kalshiFor(G, kal); sched[k] = G.kalshi ? G : null; }
+    return sched[k];
+  };
   const mine = F.myId == null ? null : F.ms.flatMap(m => [m.h, m.a]).find(s => s && s.id === F.myId);
   const starters = mine ? mine.S.map(p => ({ id: p.id, n: p.n, pid: p.pid, slot: p.slot, slotName: p.slotName, state: p.g.state, val: p.mkt ? p.mkt.mean : p.out ? 0 : p.proj })) : [];
   const v = FA.view({ rows: faC.rows, sp: F.sp, w: scoreW, scoringItems: stCache && stCache.v.settings && stCache.v.settings.scoringSettings && stCache.v.settings.scoringSettings.scoringItems,
     gameOf: id => proGame(id, nflByAb, F.sp, now),
-    propsOf: g => { const G = g.gid && byId[g.gid]; return G && G.kalshi ? propsCached(G.kalshi.suffix, G.state === 'in', true) : null; },
+    propsOf: g => { const G = gameFor(g); return G && G.kalshi ? propsCached(G.kalshi.suffix, G.state === 'in', true) : null; },
     dstOf: g => {
-      const G = g.gid && byId[g.gid]; if (!G || !G.kalshi) return null;
+      const G = gameFor(g); if (!G || !G.kalshi) return null;
       const mk = dstMktCached(G), ln = linesCached(G);
       if (!mk && !ln) return null;
       return { totals: mk ? mk.totals : {}, td: mk ? mk.td : null, implied: ln && ln.home != null && ln.away != null ? { [G.home.ab]: ln.home, [G.away.ab]: ln.away } : null, asOf: mk ? mk.asOf : ln.asOf };
     },
-    oppOf: g => { const G = g.gid && byId[g.gid]; return G ? (G.home.ab === g.ab ? G.away.ab : G.home.ab) : null; },
+    oppOf: g => { const G = gameFor(g); return G ? (G.home.ab === g.ab ? G.away.ab : G.home.ab) : null; },
     kc: MPR.kc, teams: F.teams, myId: F.myId, starters });
   const out = { t: faC.t, week: F.sp, loading: false, rows: v.rows, dst: v.dst };
   faView = { t: now, src: faC, myId: F.myId, v: out };
@@ -641,7 +650,8 @@ function proGame(proId, nflByAb, sp, now) {
   const hrs = (now - pg.date) / 3.6e6;
   const state = hrs < 0 ? 'PRE' : hrs > 3.4 ? 'FINAL' : 'LIVE';
   const op = proMap[pg.homeProTeamId === proId ? pg.awayProTeamId : pg.homeProTeamId];
-  return { ab, gid: null, state, frac: state === 'PRE' ? 1 : state === 'FINAL' ? 0 : Math.max(0.05, 1 - hrs / 3.15), kick: new Date(pg.date).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }), vs: (pg.homeProTeamId === proId ? 'vs ' : '@') + (op ? op.ab : '?') };
+  return { ab, gid: null, state, frac: state === 'PRE' ? 1 : state === 'FINAL' ? 0 : Math.max(0.05, 1 - hrs / 3.15), kick: new Date(pg.date).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }), vs: (pg.homeProTeamId === proId ? 'vs ' : '@') + (op ? op.ab : '?'),
+    sched: op ? { date: pg.date, home: pg.homeProTeamId === proId ? ab : op.ab, away: pg.homeProTeamId === proId ? op.ab : ab } : null };
 }
 // Sync half: turns the last good ESPN data plus the current NFL games into the league model. Runs every tick.
 function assembleFantasy(raw, ck, nflByAb) {
@@ -1099,7 +1109,7 @@ async function buildSnapshot() {
   }
 
   // free agents and D/ST projections (see freeagents.js); built after the roster's market projections so "vs your starter" can use them
-  if (F) { try { snap.fa = buildFA(F, nfl, nflByAb); } catch (e) { if (Date.now() - (failLogged.faView || 0) >= 60000) { failLogged.faView = Date.now(); LOG('free agents view error', e && e.stack); } } }
+  if (F) { try { snap.fa = buildFA(F, nfl, nflByAb, kal); } catch (e) { if (Date.now() - (failLogged.faView || 0) >= 60000) { failLogged.faView = Date.now(); LOG('free agents view error', e && e.stack); } } }
 
   snap.sources = { espn: sourceView('espn'), nfl: sourceView('nfl'), kalshi: sourceView('kalshi'), pm: sourceView('pm') };
   if (snap.auth === 'notMember') snap.errors.push(`This ESPN account is not a member of league ${cfg.leagueId}`);

@@ -19,7 +19,7 @@ const orig = Module.prototype.require;
 Module.prototype.require = function (n) { return n === 'electron' ? electron : orig.apply(this, arguments); };
 const file = path.join(__dirname, '..', 'main.js');
 const src = fs.readFileSync(file, 'utf8') + `
-module.exports = { buildSnapshot, kickAll, loadCfg, resetLeagueData, SRC, faGo: () => LOOPS.fa.go(),
+module.exports = { buildSnapshot, kickAll, loadCfg, resetLeagueData, SRC, faGo: () => LOOPS.fa.go(), faFlush: () => { faView = null; }, lineIdle: () => lineQ,
   focus: v => { focusTid = v; },
   hardReset: () => { resetLeagueData('test'); nflC = null; kalC = null; for (const k in SRC) Object.assign(SRC[k], { ok: true, lastOk: null, err: null }); curSwid = null; feedPrimed = true; },
   stop: () => { loopsOn = false; clearTimeout(timer); tick = async () => {}; for (const k in LOOPS) clearTimeout(LOOPS[k].timer); } };`;
@@ -46,7 +46,7 @@ const mode = { fantasy: null, nfl: { events: [] }, kalshi: { events: [] }, hang:
 globalThis.fetch = async (url, opt) => {
   if (mode.hang) return new Promise(() => {});
   if (/site\.api\.espn\.com/.test(url)) return typeof mode.nfl === 'number' ? bad(mode.nfl) : ok(mode.nfl);
-  if (/kalshi\.com/.test(url)) return typeof mode.kalshi === 'number' ? bad(mode.kalshi) : ok(mode.kalshi);
+  if (/kalshi\.com/.test(url)) { if (typeof mode.kalshi === 'function') { const v = mode.kalshi(url); return v ? ok(v) : bad(404); } return typeof mode.kalshi === 'number' ? bad(mode.kalshi) : ok(mode.kalshi); }
   if (/lm-api-reads/.test(url)) {
     const f = mode.fantasy;
     if (typeof f === 'number') return bad(f);
@@ -243,4 +243,35 @@ test('free agents: a failing list keeps the last good rows, says so on the tab o
   M.hardReset(); mode.fantasy = league();
   s = await load();
   assert.strictEqual(s.fa.loading, true); assert.deepStrictEqual(s.fa.rows, []);
+});
+
+test('free agents: early in the week the D/ST model finds its Kalshi game from the pro schedule and uses the team-total ladder', async () => {
+  const L = league();
+  L.status.settings.scoringSettings.scoringItems = [[89, 5], [90, 4], [91, 3], [92, 1], [123, -1], [124, -3], [125, -5], [99, 1], [95, 2], [96, 2], [103, 6], [104, 6]].map(([statId, points]) => ({ statId, points }));
+  fresh(L);
+  const kick = Date.now() + 2 * 86400000;
+  const et = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', year: '2-digit', month: 'short', day: '2-digit' }).formatToParts(new Date(kick)).reduce((a, p) => (a[p.type] = p.value, a), {});
+  const suffix = `${et.year}${et.month.toUpperCase()}${et.day}WASDAL`;
+  mode.pro = [{ id: 6, abbrev: 'DAL', proGamesByScoringPeriod: { 5: [{ date: kick, homeProTeamId: 6, awayProTeamId: 28 }] } }, { id: 28, abbrev: 'WSH', proGamesByScoringPeriod: { 5: [{ date: kick, homeProTeamId: 6, awayProTeamId: 28 }] } }];
+  const pool = faPool();
+  pool.players[1].player.stats[0].stats = { 99: 2.5, 95: 0.6, 96: 0.4, 103: 0.05, 104: 0.03, 105: 0.1, 91: 0.2, 92: 0.2, 121: 0.2, 122: 0.2, 123: 0.2 };
+  mode.fa = pool;
+  const seen = [];
+  mode.kalshi = url => {
+    seen.push(url.replace(/^.*trade-api\/v2/, ''));
+    if (/series_ticker=KXNFLGAME/.test(url)) return { events: [{ event_ticker: 'KXNFLGAME-' + suffix, markets: [] }] };
+    if (url.includes('/events/KXNFLTEAMTOTAL-' + suffix)) return { event: { markets: [4, 8, 11, 15, 18, 21, 25, 29, 32, 36].map(n => ({ ticker: `KXNFLTEAMTOTAL-${suffix}-WAS${n}`, floor_strike: n - 0.5, yes_bid_dollars: String(Math.max(0.02, 0.97 - n * 0.03)), yes_ask_dollars: String(Math.max(0.04, 0.99 - n * 0.03)), status: 'active' })) } };
+    return null;   // no D/ST touchdown market, no spread or total yet
+  };
+  await load(); await M.faGo();
+  let s = await M.buildSnapshot();
+  assert.strictEqual(s.fa.dst[0].src, 'espn', 'nothing read from Kalshi yet: ESPN, labelled as such');
+  await M.lineIdle(); await new Promise(r => setTimeout(r, 50)); await M.lineIdle();
+  M.faFlush();
+  s = await M.buildSnapshot();
+  const d = s.fa.dst[0];
+  assert.ok(seen.some(u => u.includes('/events/KXNFLTEAMTOTAL-' + suffix)) && seen.some(u => u.includes('/events/KXNFLDSTTD-' + suffix)));
+  assert.strictEqual(d.src, 'model'); assert.strictEqual(d.model.src, 'team total'); assert.strictEqual(d.model.opp, 'WSH'); assert.strictEqual(d.model.tdSrc, 'espn');
+  assert.ok(d.model.oppPts > 12 && d.model.oppPts < 22, String(d.model.oppPts));
+  assert.strictEqual(d.best, d.model.mean); assert.strictEqual(d.vs, 'vs WSH');
 });
