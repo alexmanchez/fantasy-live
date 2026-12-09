@@ -367,7 +367,9 @@ function build(items, opt) {
       let c = 0; for (let s = 0; s < N_SIMS; s++) if (a[s] >= thr) c++;
       return { ...r, model: Math.round(c / N_SIMS * 1000) / 1000 };
     });
-    return { key: k, label: S.label, kind: S.kind, src: 'market', n: raws[i].n, unit: Math.round(unit[i] * 1000) / 1000, cur: raws[i].cur, exp: Math.round(m * (cont ? 1 : 100)) / (cont ? 1 : 100), lo: Math.round(q(sorted, 0.1)), hi: Math.round(q(sorted, 0.9)), pts: r1(m * unit[i]), rungs };
+    return { key: k, label: S.label, kind: S.kind, src: 'market', n: raws[i].n, unit: Math.round(unit[i] * 1000) / 1000, cur: raws[i].cur, exp: Math.round(m * (cont ? 1 : 100)) / (cont ? 1 : 100), lo: Math.round(q(sorted, 0.1)), hi: Math.round(q(sorted, 0.9)), pts: r1(m * unit[i]), rungs,
+      // ESPN's own full-game projection of this stat, in league points (null when ESPN sent no per-stat detail)
+      espn: hasPr ? r1(ptsOf(opt.pr, S.ids, w)) : null, espnN: hasPr ? Math.round(S.ids.reduce((t, id) => t + ((opt.pr.st && opt.pr.st[id]) || 0), 0) * 100) / 100 : null };
   });
   const lo = q(out, 0.01), hi = Math.max(lo + 1, q(out, 0.99)), NB = 24, step = (hi - lo) / NB, bins = new Array(NB).fill(0);
   for (let s = 0; s < N_SIMS; s++) bins[clamp(Math.floor((out[s] - lo) / step), 0, NB - 1)]++;
@@ -404,4 +406,4 @@ function projectFull(items, opt) {
 }
 
 const STAT_IDS = [...new Set(KEYS.flatMap(k => STATS[k].ids))];
-module.exports = { project, projectCached, projectFull, weightsFrom, weightsFor, STAT_IDS, BOUNDS, _t: { ladderFor, scan, contDist, countDist, monotone, rung } };
+module.exports = { project, projectCached, projectFull, weightsFrom, weightsFor, STAT_IDS, STATS, BOUNDS, _t: { ladderFor, scan, contDist, countDist, monotone, rung } };

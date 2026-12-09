@@ -77,26 +77,57 @@ test('live: market tab renders without error text', () => {
   expectClean(res);
 });
 
-test('live: free agents tab ranks available players, labels each number and opens the D/ST model breakdown', () => {
+test('live: free agents tab ranks available players and labels each number', () => {
   const res = run([
     { send: 'snapshot-live.json' },
     { click: '#nFA' },
     { count: { sel: '#vFA tr.fa-r', min: 8 } },
     { text: { sel: '#vFA', includes: ['Player A', 'vs your starter'], re: 'Market[\\s\\S]*ESPN', notRe: 'undefined|NaN|null' } },
     { absent: '#vFA tr.fa-r.taken' },
-    { click: '#vFA [data-fa="101"]' },
-    { text: { sel: '#vFA tr.fa-x', includes: ['Priced from Kalshi', 'Sleeper'] } },
     { click: '#vFA [data-fapos="D/ST"]' },
     { count: { sel: '#vFA tr.fa-r', min: 4 } },
     { absent: '#vFA tr.fa-r.taken' },
     { click: '#vFA [data-faavail]' },
     { count: { sel: '#vFA tr.fa-r.taken', min: 2 } },
-    { click: '#vFA [data-fa="-16001"]' },
-    { text: { sel: '#vFA tr.fa-x', includes: ['Points allowed', 'Sacks', 'model output'], notRe: 'undefined|NaN' } },
     { click: '#vFA [data-fasort="own"]' },
     { exists: '#vFA .fa-th.on[data-fasort="own"]' },
     { click: '#vFA [data-fapos="K"]' },
     { count: { sel: '#vFA tr.fa-r', min: 2 } }
+  ]);
+  expectClean(res);
+});
+
+test('live: a free agent opens the full player page with the market math next to ESPN, and back returns to the list', () => {
+  const res = run([
+    { send: 'snapshot-live.json' },
+    { click: '#nFA' },
+    { click: '#vFA [data-fa="101"]' },
+    { visible: '#vPlayers' },
+    { text: { sel: '#vPlayers', includes: ['Market vs ESPN', 'Rec yds', 'Everything else', 'Kalshi props', 'Game log', 'Free agents'], notRe: 'undefined|NaN|Loading player' } },
+    { exists: '#glog table.glog' },
+    { send: 'snapshot-live.json' },
+    { text: { sel: '#vPlayers', includes: ['Market vs ESPN'] } },
+    { click: '#nMarket' },
+    { text: { sel: '#vMarket', includes: ['Free agent', 'P. A'], notRe: 'undefined|NaN' } },
+    { click: '#nFA' },
+    { click: '#vFA [data-fa="101"]' },
+    { click: '#pBack' },
+    { visible: '#vFA' },
+    { count: { sel: '#vFA tr.fa-r', min: 8 } }
+  ]);
+  expectClean(res);
+});
+
+test('live: a defense opens a player page with the D/ST model, the points-allowed chances and the Kalshi over/under prices', () => {
+  const res = run([
+    { send: 'snapshot-live.json' },
+    { click: '#nFA' },
+    { click: '#vFA [data-fapos="D/ST"]' },
+    { click: '#vFA [data-fa="-16001"]' },
+    { visible: '#vPlayers' },
+    { text: { sel: '#vPlayers', includes: ['Aaa D/ST', 'D/ST model', 'Points allowed', 'Sacks', 'model output', 'Over 17.5', 'team total', 'touchdown', '22%'], notRe: 'undefined|NaN' } },
+    { click: '#pBack' },
+    { visible: '#vFA' }
   ]);
   expectClean(res);
 });

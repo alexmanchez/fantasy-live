@@ -288,7 +288,7 @@ function renderMkt() {
     return `<div data-mkp="${esc(x.id)}" ${RB} class="mrw${x.id === selMkt ? ' on' : ''}"${x.id === selMkt ? ' aria-current="true"' : ''}>
       <div style="flex:1;min-width:0"><b>${esc(x.n)}</b> <span class="mut sm">${esc(x.bench ? 'BN' : x.slotName)} · ${esc(x.g.ab)}${x.g.state === 'LIVE' ? ' · <span class="tlive">live</span>' : ''}</span></div>
       <span class="mut sm">${f1(e)}</span><b class="cmk" style="min-width:34px;text-align:right">${f1(x.mkt.mean)}</b><span class="sm ${dl >= 0 ? 'up' : 'dn'}" style="min-width:36px;text-align:right">${sgn(dl)}</span></div>`; };
-  const list = who => { const xs = P.filter(x => x.who === who); return xs.length ? `<div class="side-h" style="margin:10px 10px 4px">${esc(who === 'me' ? S.me.name : S.op.name)}</div>${xs.map(row).join('')}` : ''; };
+  const list = who => { const xs = P.filter(x => x.who === who); return xs.length ? `<div class="side-h" style="margin:10px 10px 4px">${esc(who === 'me' ? S.me.name : who === 'fa' ? 'Free agent' : S.op.name)}</div>${xs.map(row).join('')}` : ''; };
 
   const total = d.stats.reduce((a, s) => a + s.pts, 0) + d.rest.pts;
   const restTxt = d.rest.noDetail ? 'ESPN sent no per-stat projection, so nothing else is added'
@@ -297,7 +297,7 @@ function renderMkt() {
   setH(el, `${PVH}<div class="mkgrid">
     <div class="card mk-side">
       <div class="h pad-h"><span>Players</span><span class="sm hsub">ESPN · market · difference</span></div>
-      ${list('me')}${list('op')}${notProjected()}
+      ${list('me')}${list('op')}${list('fa')}${notProjected()}
     </div>
     <div style="display:grid;gap:14px">
       <div class="card">

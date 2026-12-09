@@ -549,7 +549,7 @@ async function fetchFantasyScore(ck) {
 // ---------- free agents ----------
 // faC: { t, sp, rows } the available skill players and kickers (best projected first, per position) plus every D/ST, parsed by freeagents.js.
 // Refreshed by its own loop every 10 minutes (5 while games are live; F5 refreshes it now): the six responses are about 3 MB together. A failure keeps the last good list and is reported on the Free agents tab only (faErr), never as a stale league.
-let faC = null, faView = null, faErr = null;
+let faC = null, faView = null, faErr = null, faCtx = null, faOpenId = null;   // faCtx: the lookups of the last build; faOpenId: the free agent whose page is open (IPC faopen)
 const pause = ms => new Promise(r => setTimeout(r, ms));
 async function fetchFreeAgents(ck) {
   const ep = epoch;
@@ -625,7 +625,7 @@ function buildFA(F, nfl, nflByAb, kal) {
     const slot = Number(k); if (slot === 20 || slot === 21 || !(n > 0)) continue;
     for (let i = mine.S.filter(p => p.slot === slot).length; i < n; i++) starters.push({ id: null, n: '', pid: null, slot, slotName: SLOT[slot] || 'FLEX', state: 'PRE', val: 0, empty: true });
   }
-  const v = FA.view({ rows: faC.rows, sp: F.sp, w: scoreW, scoringItems: stCache && stCache.v.settings && stCache.v.settings.scoringSettings && stCache.v.settings.scoringSettings.scoringItems,
+  const ctx = { rows: faC.rows, sp: F.sp, w: scoreW, scoringItems: stCache && stCache.v.settings && stCache.v.settings.scoringSettings && stCache.v.settings.scoringSettings.scoringItems,
     gameOf: id => proGame(id, nflByAb, F.sp, now),
     propsOf: g => {
       const G = gameFor(g); if (!G || !G.kalshi) return null;
@@ -643,7 +643,9 @@ function buildFA(F, nfl, nflByAb, kal) {
       return { totals: mk ? mk.totals : {}, td: mk ? mk.td : null, implied: ln && ln.home != null && ln.away != null ? { [G.home.ab]: ln.home, [G.away.ab]: ln.away } : null, asOf: mk ? mk.asOf : ln.asOf };
     },
     oppOf: g => { const G = gameFor(g); return G ? (G.home.ab === g.ab ? G.away.ab : G.home.ab) : null; },
-    kc: MPR.kc, teams: F.teams, myId: F.myId, starters });
+    kc: MPR.kc, teams: F.teams, myId: F.myId, starters };
+  const v = FA.view(ctx);
+  faCtx = ctx;
   const out = { t: faC.t, week: F.sp, loading: false, rows: v.rows, dst: v.dst };
   faView = { t: now, src: faC, myId: F.myId, nS: mine ? mine.S.length : 0, v: out };
   return { ...out, err: faErr };
@@ -912,7 +914,7 @@ const startLoops = () => { loopsOn = true; kickAll(); LOOPS.fa.go(); };
 // Forget everything that belongs to the previous league, season or account (league/season change, logout, account switch).
 function resetLeagueData(why) {
   epoch++;
-  stCache = null; proMap = null; proSp = null; seasonCache = null; scoreC = null; lastH = null; fantasyErr = null; faC = null; faView = null; faErr = null;
+  stCache = null; proMap = null; proSp = null; seasonCache = null; scoreC = null; lastH = null; fantasyErr = null; faC = null; faView = null; faErr = null; faCtx = null; faOpenId = null;
   for (const k in espnBad) delete espnBad[k];
   feed.length = 0; feedWeek = null; feedPrimed = false; focusTid = null; prevSnap = null;
   for (const o of [lastAct, histMem, logCache, sxById]) for (const k in o) delete o[k];
@@ -958,6 +960,8 @@ function resetLeagueData(why) {
 //              number) and src ('market' Kalshi prop ladders | 'model' D/ST model | 'espn' | 'final' | 'bye'), espn, avg, own, ownChg, status
 //              ('FA' | 'W' waivers | 'T'), mkt { mean, p10, p90, quality, cov, asOf }, ff (Kalshi fantasy-points line, Sleeper scoring),
 //              model { mean, p10, p90, src, oppPts, parts, tiers, tdP, asOf } (D/ST only), up { d, n, slot, val, empty?, bye? } vs my weakest eligible starter (an empty lineup slot or a starter on bye counts as 0).
+//   faPlayer   the free agent (or D/ST) whose page is open (IPC faopen(id); null closes): a full player object like a roster player, with fa { status, owner },
+//              mkt (incl. det) or model; his prop items are in propsById. Absent when none is open.
 //   errors     also 'Settings file was unreadable and has been reset' (once) and 'Fantasy Live had a problem reading the latest data' (a failed build repeats the last good snapshot with this appended).
 async function buildSnapshot() {
   const t0 = Date.now();
@@ -1126,7 +1130,12 @@ async function buildSnapshot() {
   }
 
   // free agents and D/ST projections (see freeagents.js); built after the roster's market projections so "vs your starter" can use them
-  if (F) { try { snap.fa = buildFA(F, nfl, nflByAb, kal); } catch (e) { if (Date.now() - (failLogged.faView || 0) >= 60000) { failLogged.faView = Date.now(); LOG('free agents view error', e && e.stack); } } }
+  if (F) { try {
+    snap.fa = buildFA(F, nfl, nflByAb, kal);
+    // the free agent whose page is open travels as a full player (with his prop ladders), so the Players page and the Projections tab show him live
+    const pl = faOpenId != null && faCtx ? FA.player(faCtx, faOpenId) : null;
+    if (pl) { snap.faPlayer = pl.p; if (pl.items.length) (snap.propsById || (snap.propsById = {}))[pl.p.id] = pl.items; }
+  } catch (e) { if (Date.now() - (failLogged.faView || 0) >= 60000) { failLogged.faView = Date.now(); LOG('free agents view error', e && e.stack); } } }
 
   snap.sources = { espn: sourceView('espn'), nfl: sourceView('nfl'), kalshi: sourceView('kalshi'), pm: sourceView('pm') };
   if (snap.auth === 'notMember') snap.errors.push(`This ESPN account is not a member of league ${cfg.leagueId}`);
@@ -1230,6 +1239,7 @@ else {
     ipcMain.handle('drive', (_e, gid, id) => { const L = drivesCache[gid] || []; return L.find(x => x.id === id) || null; });
     ipcMain.handle('focus', (_e, tid) => { focusTid = Number(tid) || null; tick(true); });
     ipcMain.handle('gamelog', async (_e, id) => { try { return await gameLog(id); } catch (e) { return { error: e.message, rows: [] }; } });
+    ipcMain.handle('faopen', (_e, id) => { faOpenId = id == null ? null : Number(id) || null; if (!busy) tick(); });
     ipcMain.handle('mhist', async (_e, t) => { try { return await marketCandles(t); } catch { return []; } });
     ipcMain.handle('player', async (_e, id) => { try { return await athleteBio(Number(id)); } catch (e) { return { error: e.message }; } });
     ipcMain.handle('history', async (_e, gid) => { const g = prevSnap && (prevSnap.games || []).find(x => x.id === gid); return g ? marketHistory(g) : null; });

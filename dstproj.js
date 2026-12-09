@@ -126,7 +126,7 @@ function poisCdf(mu) { const pm = [Math.exp(-mu)]; for (let k = 1; k <= 20; k++)
  *            from spread/total (optional), td: { p } chance of a D/ST TD by either team (optional), otherTd: the other D/ST's ESPN TD mean }
  * @returns null when the league weights, ESPN's projected stats or any market view of the opponent's score are missing; else
  *   { mean, floor, ceil, p10, p90, src: 'team total' | 'spread/total', oppPts (expected opponent score), tdSrc: 'market' | 'espn',
- *     parts: [{ key, label, pts, n, src: 'market' | 'espn' }], tiers: [{ label, p, pts }], espn }
+ *     parts: [{ key, label, pts, n, src: 'market' | 'espn', espn (ESPN's points for the same part), espnN }], tiers: [{ label, p, pts, espn }], espn, ladder, implied }
  *   floor/ceil are the 10th/90th percentiles of the simulation, not bounds.
  */
 function project(o) {
@@ -140,7 +140,9 @@ function project(o) {
 
   const paPts = pm.map((_, k) => W(tierOf(k)[0]));
   const ePa = pm.reduce((a, p, k) => a + p * paPts[k], 0);
-  const tiers = PA_TIERS.map(t => ({ label: tierLabel(t), p: Math.round(pm.reduce((a, p, k) => a + (k >= t[1] && k <= t[2] ? p : 0), 0) * 1000) / 1000, pts: W(t[0]) }));
+  // espn: ESPN's own chance of that tier (its projected stats carry tier probabilities), for the side-by-side
+  const tiers = PA_TIERS.map(t => ({ label: tierLabel(t), p: Math.round(pm.reduce((a, p, k) => a + (k >= t[1] && k <= t[2] ? p : 0), 0) * 1000) / 1000, pts: W(t[0]), espn: st[t[0]] == null ? null : Math.round(S(t[0]) * 1000) / 1000 }));
+  const espnPa = PA_TIERS.reduce((a, t) => a + W(t[0]) * S(t[0]), 0);
 
   const lamSack = S(99), lamInt = S(95), lamFr = S(96);
   const lamTd0 = S(105) || (S(93) + S(101) + S(102) + S(103) + S(104)) || S(94);
@@ -156,10 +158,10 @@ function project(o) {
   for (const id of Object.keys(w)) if (!used.has(Number(id)) && st[id] != null) other += W(id) * S(id);
 
   const parts = [
-    { key: 'pa', label: 'Points allowed', pts: ePa, n: meanOf(pm), src: 'market' },
+    { key: 'pa', label: 'Points allowed', pts: ePa, n: meanOf(pm), src: 'market', espn: espnPa, espnN: st[120] == null ? null : S(120) },
     { key: 'sack', label: 'Sacks', pts: lamSack * perSack, n: lamSack, src: 'espn' },
     { key: 'to', label: 'Takeaways', pts: lamInt * perInt + lamFr * perFr, n: lamInt + lamFr, src: 'espn' },
-    { key: 'td', label: 'Touchdowns', pts: lamTd * perTd, n: lamTd, src: tdSrc },
+    { key: 'td', label: 'Touchdowns', pts: lamTd * perTd, n: lamTd, src: tdSrc, espn: lamTd0 * perTd, espnN: lamTd0 },
     { key: 'other', label: 'Yards allowed and other', pts: other, n: null, src: 'espn' },
   ];
   const mean = parts.reduce((a, p) => a + p.pts, 0);
@@ -184,7 +186,10 @@ function project(o) {
   const floor = r1(q(0.1)), ceil = r1(q(0.9));
   const espn = o.espn != null && isFinite(o.espn) ? o.espn : Object.keys(w).reduce((a, id) => a + (st[id] != null ? W(id) * S(id) : 0), 0);
   return { mean: r1(mean), floor, ceil, p10: floor, p90: ceil, src: fromLadder ? 'team total' : 'spread/total', oppPts: r1(meanOf(pm)), tdSrc,
-    parts: parts.map(p => ({ ...p, pts: Math.round(p.pts * 100) / 100, n: p.n == null ? null : Math.round(p.n * 100) / 100 })), tiers, espn: r1(espn) };
+    parts: parts.map(p => ({ ...p, pts: Math.round(p.pts * 100) / 100, n: p.n == null ? null : Math.round(p.n * 100) / 100, espn: Math.round((p.espn == null ? p.pts : p.espn) * 100) / 100, espnN: p.espnN == null ? null : Math.round(p.espnN * 100) / 100 })), tiers, espn: r1(espn),
+    // the prices the opponent-score distribution was read from: [{ x, p }] = Kalshi's chance the opponent scores more than x (team-total ladder only)
+    ladder: fromLadder ? (o.ladder || []).filter(r => r && r.x != null && r.p != null).map(r => ({ x: r.x, p: Math.round(r.p * 1000) / 1000 })).sort((a, b) => a.x - b.x) : null,
+    implied: !fromLadder && o.implied != null ? o.implied : null };
 }
 
 // ESPN's own D/ST touchdown expectation, for splitting the game's D/ST-touchdown market between the two defenses.

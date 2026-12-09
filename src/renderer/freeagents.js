@@ -2,11 +2,11 @@
    is based on, plus every D/ST with the D/ST model's breakdown. The rows come from snap.fa (freeagents.js / dstproj.js in the main process). */
 
 import { setH, $, esc, f1, RB, PR, ageWords } from './core.js';
-import { S, view } from './state.js';
+import { S, view, setFaSel, setSelPlayer, setView } from './state.js';
 import { termH } from './pop.js';
 
 const POSN = ['ALL', 'QB', 'RB', 'WR', 'TE', 'K', 'D/ST'];
-const st = { pos: 'ALL', q: '', sort: null, open: null, avail: true };
+const st = { pos: 'ALL', q: '', sort: null, avail: true };
 
 const SRC = {
   market: ['Market', 'cmk', 'Built from Kalshi player-prop prices, scored with your league settings. Stats Kalshi does not price use ESPN.'],
@@ -48,24 +48,29 @@ function upCell(x) {
   return `<b class="${c}">${sgn(x.up.d)}</b><div class="sm mut">${who}</div>`;
 }
 
-// what is behind one row's number
-function detail(x) {
-  const out = [];
-  if (x.model) {
-    const m = x.model;
-    const src = p => (p.src === 'market' ? '<span class="cmk">Kalshi</span>' : '<span class="mut">ESPN</span>');
-    const what = p => (p.key === 'pa' ? `${esc(m.opp)} expected to score ${f1(p.n)}` : p.key === 'other' ? 'yards-allowed tier, safeties, blocked kicks' : p.key === 'td' ? `${p.n.toFixed(2)} expected` : `${f1(p.n)} expected`);
-    out.push(`<div class="fa-d"><div class="sm mut fa-dh">How ${f1(m.mean)} adds up</div><table class="fa-parts sm"><tbody>${m.parts.map(p => `<tr><td><b>${esc(p.label)}</b></td><td class="mut">${what(p)}</td><td>${src(p)}</td><td class="r"><b>${sgn(p.pts)}</b></td></tr>`).join('')}</tbody></table></div>`);
-    const tiers = m.tiers.filter(t => t.p >= 0.005);
-    out.push(`<div class="fa-d"><div class="sm mut fa-dh">Chance ${esc(m.opp)} scores… <span class="dim">(from Kalshi ${m.src === 'team total' ? 'team-total prices' : 'spread and total'})</span></div><div class="fa-tiers">${tiers.map(t => `<div class="fa-tier"><div class="sm mut">${esc(t.label)} pts</div><b>${Math.round(t.p * 100)}%</b><div class="sm ${t.pts > 0 ? 'up' : t.pts < 0 ? 'dn' : 'dim'}">${sgn(t.pts)}</div></div>`).join('')}</div>
-      <div class="sm mut" style="margin-top:8px">${m.tdP != null ? `Kalshi puts a defensive or special-teams touchdown in this game (either team) at <b>${Math.round(m.tdP * 100)}%</b>. ` : ''}ESPN projects ${f1(m.espn)}. This is model output, not a market price${m.asOf && S.t - m.asOf > 900000 ? `; Kalshi prices read ${ageWords(S.t - m.asOf)} ago` : ''}.</div></div>`);
-  } else if (x.mkt) {
-    out.push(`<div class="fa-d"><div class="sm mut fa-dh">Behind ${f1(x.mkt.mean)}</div><div class="sm">Priced from Kalshi: <b>${esc(x.mkt.cov.join(', '))}</b>. Everything else uses ESPN's projection${x.espn != null ? ` (ESPN alone says ${f1(x.espn)})` : ''}. Likely range ${f1(x.mkt.p10)} to ${f1(x.mkt.p90)}: 8 of 10 simulated games land inside it.${x.mkt.asOf && S.t - x.mkt.asOf > 900000 ? ` Kalshi prices read ${ageWords(S.t - x.mkt.asOf)} ago.` : ''}</div></div>`);
-  } else {
-    out.push(`<div class="fa-d"><div class="sm mut">${x.src === 'final' ? 'This game is over.' : x.src === 'bye' ? 'On bye this week.' : x.pos === 'K' ? 'Kickers use ESPN\'s projection: Kalshi has no kicker markets the app can score with your league settings.' : x.pos === 'D/ST' ? (x.state === 'PRE' ? 'Kalshi has no team-total or spread/total prices for this game yet, so this is ESPN\'s projection. The model fills in on its own once they open.' : 'The D/ST model only runs before kickoff.') : 'Kalshi has no usable player props for this player right now (they usually open a few days before kickoff, and only for players with a real role), so this is ESPN\'s projection.'}</div></div>`);
-  }
-  if (x.ff) out.push(`<div class="fa-d"><div class="sm mut fa-dh">Kalshi fantasy-points line</div><div class="sm">Over <b>${f1(x.ff.line)}</b>: <b>${Math.round(x.ff.p * 100)}%</b>. <span class="mut">Kalshi settles this on Sleeper full-PPR scoring, not your league's, so it is shown for reference and not used in the projection.</span></div></div>`);
-  return `<tr class="fa-x"><td colspan="6"><div class="fa-dw">${out.join('')}</div></td></tr>`;
+// The D/ST model laid out for the player page: how the number adds up next to ESPN's, and the Kalshi prices behind it.
+export function dstModelH(p) {
+  const m = p.model;
+  if (!m) return `<div class="card mut">${p.g.state === 'PRE' ? `Kalshi has no team-total or spread/total prices for this game yet, so ${esc(p.n)} shows ESPN's projection. The model fills in on its own once they open.` : 'The D/ST model only runs before kickoff.'}</div>`;
+  const src = x => (x.src === 'market' ? '<span class="cmk">Kalshi</span>' : '<span class="mut">ESPN</span>');
+  const what = x => (x.key === 'pa' ? `${esc(m.opp)} expected to score ${f1(x.n)}${x.espnN != null ? ` <span class="dim">(ESPN: ${f1(x.espnN)})</span>` : ''}` : x.key === 'other' ? 'yards-allowed tier, safeties, blocked kicks' : x.key === 'td' ? `${x.n.toFixed(2)} expected${x.src === 'market' && x.espnN != null ? ` <span class="dim">(ESPN: ${x.espnN.toFixed(2)})</span>` : ''}` : `${f1(x.n)} expected`);
+  const dl = x => { const d = x.pts - x.espn; return Math.abs(d) < 0.05 ? '<span class="dim">–</span>' : `<span class="${d > 0 ? 'up' : 'dn'}">${sgn(d)}</span>`; };
+  const tot = m.parts.reduce((a, x) => a + x.espn, 0);
+  const parts = `<div class="card"><div class="h"><span>How ${f1(m.mean)} adds up</span><span class="sm hsub">model output, not a market price · likely range ${f1(m.p10)} to ${f1(m.p90)}</span></div>
+    <table class="fa-parts"><thead><tr class="mut sm"><th class="l">Part</th><th class="l">Expectation</th><th class="l">From</th><th class="r">Model pts</th><th class="r">ESPN pts</th><th class="r">Difference</th></tr></thead><tbody>
+    ${m.parts.map(x => `<tr><td><b>${esc(x.label)}</b></td><td class="mut">${what(x)}</td><td>${src(x)}</td><td class="r"><b>${sgn(x.pts)}</b></td><td class="r mut">${sgn(x.espn)}</td><td class="r">${dl(x)}</td></tr>`).join('')}
+    <tr class="fa-tot"><td><b>Total</b></td><td></td><td></td><td class="r"><b class="cmk">${f1(m.mean)}</b></td><td class="r mut">${f1(tot)}</td><td class="r">${dl({ pts: m.mean, espn: tot })}</td></tr></tbody></table>
+    <div class="sm mut" style="margin-top:8px">Only the rows marked Kalshi move with betting prices. Sacks, takeaways and yards allowed are ESPN's projected stats scored with your league settings, so they match ESPN by construction.</div></div>`;
+  const tiers = m.tiers.filter(t => t.p >= 0.005 || (t.espn || 0) >= 0.005);
+  const tierC = `<div class="card"><div class="h"><span>Points allowed: chance ${esc(m.opp)} scores…</span><span class="sm hsub">${m.ladder ? 'from Kalshi team-total prices' : 'from the Kalshi spread and total'}</span></div>
+    <table class="fa-parts"><thead><tr class="mut sm"><th class="l">${esc(m.opp)} points</th><th class="r">Your league</th><th class="r">Kalshi chance</th><th class="r">ESPN chance</th></tr></thead><tbody>
+    ${tiers.map(t => `<tr><td><b>${esc(t.label)}</b></td><td class="r ${t.pts > 0 ? 'up' : t.pts < 0 ? 'dn' : 'dim'}">${sgn(t.pts)}</td><td class="r"><b>${Math.round(t.p * 100)}%</b></td><td class="r mut">${t.espn == null ? '–' : Math.round(t.espn * 100) + '%'}</td></tr>`).join('')}</tbody></table></div>`;
+  const lad = m.ladder && m.ladder.length ? `<div class="card"><div class="h"><span>${esc(m.opp)} team total: Kalshi over/under prices</span><span class="sm hsub">chance ${esc(m.opp)} scores more than each line</span></div>
+    <div class="fa-tiers">${m.ladder.map(r => `<div class="fa-tier"><div class="sm mut">Over ${f1(r.x)}</div><b>${Math.round(r.p * 100)}%</b></div>`).join('')}</div>
+    <div class="sm mut" style="margin-top:8px">These prices give the chance of every final score for ${esc(m.opp)}. Each score falls in one of your league's points-allowed tiers, which is where the table on the left comes from.</div></div>`
+    : `<div class="card"><div class="h"><span>${esc(m.opp)} implied score</span></div><div class="sm mut">Kalshi has no team-total prices for this game yet. The spread and total imply ${esc(m.opp)} scores about <b style="color:var(--tx)">${f1(m.implied ?? m.oppPts)}</b>; a typical NFL spread of scores around that number is used.</div></div>`;
+  const td = `<div class="card"><div class="h"><span>Defensive or special-teams touchdown</span></div><div class="sm">${m.tdP != null ? `Kalshi: <b>${Math.round(m.tdP * 100)}%</b> that either team scores one in this game. The model splits that between the two defenses in ESPN's proportion.` : '<span class="mut">Kalshi has no usable price for a D/ST touchdown in this game right now, so the touchdown part is ESPN\'s.</span>'}${m.asOf && S.t - m.asOf > 900000 ? ` <span class="mut">Kalshi prices read ${ageWords(S.t - m.asOf)} ago.</span>` : ''}</div></div>`;
+  return `${parts}<div class="two" style="margin-top:14px">${tierC}<div style="display:grid;gap:14px;align-content:start">${lad}${td}</div></div>`;
 }
 
 const SORTS = { best: x => x.best, up: x => (x.up ? x.up.d : null), avg: x => x.avg, own: x => x.own, espn: x => x.espn };
@@ -92,15 +97,14 @@ export function renderFA() {
 
   const th = (k, lab, tip) => `<th class="r"><button class="fa-th${sort === k ? ' on' : ''}" data-fasort="${k}" title="${esc(tip)}"${PR(sort === k)}>${lab}${sort === k ? ' ▾' : ''}</button></th>`;
   const row = x => {
-    const open = st.open === x.id;
-    return `<tr class="fa-r${open ? ' on' : ''}${x.status === 'T' ? ' taken' : ''}" data-fa="${esc(x.id)}" ${RB} aria-expanded="${open}">
+    return `<tr class="fa-r${x.status === 'T' ? ' taken' : ''}" data-fa="${esc(x.id)}" ${RB} title="Open ${esc(x.full)}'s page: the math behind the projection, Kalshi prices and game log">
       <td><div class="fa-p">${x.head ? `<img src="${esc(x.head)}" alt="" loading="lazy">` : ''}<div><div><b>${esc(x.full)}</b>${tags(x)}</div><div class="sm mut">${esc(x.pos)} · ${esc(x.ab)} · ${when(x)}</div></div></div></td>
       <td>${projCell(x, max)}</td>
       <td class="r">${upCell(x)}</td>
       <td class="r mut">${x.espn == null ? '–' : f1(x.espn)}</td>
       <td class="r">${x.avg == null ? '<span class="dim">–</span>' : f1(x.avg)}</td>
       <td class="r">${x.own == null ? '<span class="dim">–</span>' : `${Math.round(x.own)}%${x.ownChg ? `<div class="sm ${x.ownChg > 0 ? 'up' : 'dn'}">${x.ownChg > 0 ? '▲' : '▼'} ${f1(Math.abs(x.ownChg))}</div>` : ''}`}</td>
-    </tr>${open ? detail(x) : ''}`;
+    </tr>`;
   };
   const seg = p => `<button class="seg${st.pos === p ? ' on' : ''}" data-fapos="${p}"${PR(st.pos === p)}>${p === 'ALL' ? 'Best adds' : p}</button>`;
   const nMk = fa.rows.filter(x => x.src === 'market').length, nMd = fa.dst.filter(x => x.src === 'model').length;
@@ -110,7 +114,7 @@ export function renderFA() {
     <div class="sm mut fa-note">${note}</div>
     ${xs.length ? `<div class="card fa-card"><table class="fa-tbl"><thead><tr><th class="l">${isDst ? 'Defense' : 'Player'}</th>${th('best', 'Projected', 'The headline number for this week and what it is based on. Bar: likely range, 10th to 90th percentile')}${th('up', 'vs your starter', 'Projected gain over the weakest starter of yours this player could replace (only starters who have not kicked off; an empty lineup slot or a starter on bye counts as 0)')}${th('espn', 'ESPN', 'ESPN\'s projection for this week')}${th('avg', 'Season avg', 'Average points per game this season, your league\'s scoring')}${th('own', 'Rostered', 'Share of ESPN leagues where this player is on a roster, and the change this week')}</tr></thead><tbody>${xs.map(row).join('')}</tbody></table></div>`
       : `<div class="card empty">${q ? 'No available player matches that search.' : 'Nobody available at this position.'}</div>`}
-    <p class="foot mut sm">Market = Kalshi player-prop prices turned into points with your league's scoring. Model = Fantasy Live's D/ST model (opponent score from Kalshi, sacks and takeaways from ESPN). Neither is a guarantee; the bar shows the likely range.</p>`);
+    <p class="foot mut sm">Market = Kalshi player-prop prices turned into points with your league's scoring. Model = Fantasy Live's D/ST model (opponent score from Kalshi, sacks and takeaways from ESPN). Neither is a guarantee; the bar shows the likely range. Select a player for the full math.</p>`);
 }
 const safe = () => { try { renderFA(); } catch (e) { console.error('free agents: ' + ((e && e.message) || e)); } };
 
@@ -119,10 +123,10 @@ export function initFreeAgents() {
   if (!el) return;
   el.addEventListener('click', e => {
     if (e.target.closest('.term')) return;
-    const p = e.target.closest('[data-fapos]'); if (p) { st.pos = p.dataset.fapos; st.sort = null; st.open = null; return safe(); }
+    const p = e.target.closest('[data-fapos]'); if (p) { st.pos = p.dataset.fapos; st.sort = null; return safe(); }
     const s = e.target.closest('[data-fasort]'); if (s) { st.sort = s.dataset.fasort; return safe(); }
     if (e.target.closest('[data-faavail]')) { st.avail = !st.avail; return safe(); }
-    const r = e.target.closest('[data-fa]'); if (r) { const id = Number(r.dataset.fa); st.open = st.open === id ? null : id; safe(); }
+    const r = e.target.closest('[data-fa]'); if (r) { const id = Number(r.dataset.fa); setFaSel(id); window.fl.faopen(id); setSelPlayer(id); setView('players'); }
   });
   el.addEventListener('input', e => { if (e.target.id === 'faQ') { st.q = e.target.value; safe(); } });
 }

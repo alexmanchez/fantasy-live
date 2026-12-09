@@ -71,7 +71,7 @@ function sleeperLine(items) {
  * @returns { rows: [...skill players and kickers], dst: [...all D/STs] }, both sorted by `best`, highest first.
  */
 function view(o) {
-  const dstW = DST.weights(o.scoringItems), teams = o.teams || {};
+  const teams = o.teams || {};
   const base = (r, g) => ({ id: r.id, n: r.n, full: r.full, pos: r.pos, pid: r.pid, ab: g.ab, vs: g.vs || '', kick: g.kick || '', kickTs: g.kickTs || null, state: g.state, clock: g.clock || '',
     inj: r.inj && r.inj !== 'ACTIVE' ? r.inj : '', out: r.out, status: r.onTeamId ? 'T' : r.status === 'WAIVERS' ? 'W' : 'FA', waiverAt: r.status === 'WAIVERS' ? r.waiverAt : null,
     own: r.own == null ? null : r1(r.own), ownChg: r.ownChg == null ? null : r1(r.ownChg), avg: r.avg == null ? null : r1(r.avg),
@@ -92,33 +92,18 @@ function view(o) {
     x.owner = r.onTeamId ? (teams[r.onTeamId] ? teams[r.onTeamId].abbrev || teams[r.onTeamId].name : 'Rostered') : '';
     x.mine = !!r.onTeamId && r.onTeamId === o.myId;
     settle(x, g);
-    if (g.state === 'PRE') { const pm = o.propsOf ? o.propsOf(g) : null, ff = pm ? sleeperLine(pickProps(pm, { full: r.full, pos: 'D/ST', g, box: null })) : null; if (ff) x.ff = ff; }
-    if (g.state === 'PRE' && r.pr && dstW) {
-      const mk = o.dstOf ? o.dstOf(g) : null, opp = o.oppOf ? o.oppOf(g) : null;
-      if (mk && opp) {
-        const m = DST.project({ name: r.full, st: r.pr.stats, espn: x.espn, w: dstW, ladder: mk.totals && mk.totals[o.kc ? o.kc(opp) : opp], implied: mk.implied && mk.implied[opp], td: mk.td, otherTd: tdByAb[opp] });
-        if (m) { x.model = { ...m, asOf: mk.asOf || null, tdP: mk.td ? Math.round(mk.td.p * 1000) / 1000 : null, opp }; x.best = m.mean; x.src = 'model'; }
-      }
-    }
+    const c = dstCalc(o, r, g, opp => tdByAb[opp]), ff = sleeperLine(c.items);
+    if (ff) x.ff = ff;
+    if (c.model) { x.model = c.model; x.best = c.model.mean; x.src = 'model'; }
     return x;
   });
 
   const rows = (o.rows || []).filter(r => r.pos !== 'D/ST' && !r.onTeamId).map(r => {
     const g = o.gameOf(r.proId), x = base(r, g);
     settle(x, g);
-    if (r.pos !== 'K' && !r.out && (g.state === 'PRE' || g.state === 'LIVE')) {
-      const mk = o.propsOf ? o.propsOf(g) : null;
-      const items = mk ? pickProps(mk, { full: r.full, pos: r.pos, g, box: null }) : [];
-      if (items.length) {
-        const ff = sleeperLine(items); if (ff) x.ff = ff;
-        const { r: m } = MP.projectFull(items, { w: o.w, slot: null, pos: r.pos, act: x.act, proj: r.pr ? r.pr.appliedTotal || 0 : 0, frac: g.frac, a: pick(r.a), pr: pick(r.pr) });
-        if (m) {
-          const ts = items.map(i => i.asOf).filter(t => t);
-          x.mkt = { mean: m.mean, floor: m.floor, ceil: m.ceil, p10: m.p10, p90: m.p90, quality: m.quality, cov: m.cov, asOf: ts.length ? Math.min(...ts) : null };
-          x.best = m.mean; x.src = 'market';
-        }
-      }
-    }
+    const c = skillCalc(o, r, g), ff = sleeperLine(c.items);
+    if (ff) x.ff = ff;
+    if (c.m) { const m = c.m; x.mkt = { mean: m.mean, floor: m.floor, ceil: m.ceil, p10: m.p10, p90: m.p90, quality: m.quality, cov: m.cov, asOf: c.asOf }; x.best = m.mean; x.src = 'market'; }
     return x;
   });
 
@@ -136,4 +121,53 @@ function view(o) {
   return { rows: rows.sort(by), dst: dst.sort(by) };
 }
 
-module.exports = { filter, parse, view, sleeperLine, GROUPS, POS };
+// The pieces view() and player() share: one skill player's market projection, one D/ST's model.
+function skillCalc(o, r, g) {
+  if (r.pos === 'K' || r.pos === 'D/ST' || r.out || (g.state !== 'PRE' && g.state !== 'LIVE')) return { items: [], m: null, skip: [] };
+  const mk = o.propsOf ? o.propsOf(g) : null, items = mk ? pickProps(mk, { full: r.full, pos: r.pos, g, box: null }) : [];
+  if (!items.length) return { items, m: null, skip: [] };
+  const { r: m, skip } = MP.projectFull(items, { w: o.w, slot: null, pos: r.pos, act: r.a ? r.a.appliedTotal || 0 : 0, proj: r.pr ? r.pr.appliedTotal || 0 : 0, frac: g.frac, a: pick(r.a), pr: pick(r.pr) });
+  const ts = items.map(i => i.asOf).filter(t => t);
+  return { items, m, skip: skip || [], asOf: ts.length ? Math.min(...ts) : null };
+}
+function dstCalc(o, r, g, otherTd) {
+  const pm = g.state === 'PRE' && o.propsOf ? o.propsOf(g) : null, items = pm ? pickProps(pm, { full: r.full, pos: 'D/ST', g, box: null }) : [];
+  let model = null;
+  const dstW = DST.weights(o.scoringItems);
+  if (g.state === 'PRE' && r.pr && dstW) {
+    const mk = o.dstOf ? o.dstOf(g) : null, opp = o.oppOf ? o.oppOf(g) : null;
+    if (mk && opp) {
+      const m = DST.project({ name: r.full, st: r.pr.stats, espn: r.pr && typeof r.pr.appliedTotal === 'number' ? r.pr.appliedTotal : null, w: dstW, ladder: mk.totals && mk.totals[o.kc ? o.kc(opp) : opp], implied: mk.implied && mk.implied[opp], td: mk.td, otherTd: otherTd ? otherTd(opp) : null });
+      if (m) model = { ...m, asOf: mk.asOf || null, tdP: mk.td ? Math.round(mk.td.p * 1000) / 1000 : null, opp };
+    }
+  }
+  return { items, model };
+}
+
+/**
+ * One free agent (or any D/ST) as a full player object in the shape the roster players have, so the Players page and the Projections
+ * tab can show him like anyone in the matchup. Built only for the player whose page is open (IPC faopen): the full math is too big
+ * to ship for every row each second.
+ * @returns null for an unknown id; else { p: { id, n, full, pos, slotName, act, proj, live, g, head, out, inj, fa: { status, owner },
+ *   mkt (full mktproj result incl. det, + asOf), mktSkip, model (D/ST: dstproj result incl. parts, tiers, ladder) }, items: prop items }
+ */
+function player(o, id) {
+  const r = (o && o.rows || []).find(x => x.id === id);
+  if (!r) return null;
+  const g = o.gameOf(r.proId), act = r.a ? r.a.appliedTotal || 0 : 0, proj = r.pr ? r.pr.appliedTotal || 0 : 0, teams = o.teams || {};
+  const live = g.state === 'FINAL' || g.state === 'BYE' ? act : g.state === 'PRE' ? (r.out ? 0 : proj) : act + proj * (g.frac == null ? 1 : g.frac);
+  const p = { id: r.id, brk: null, n: r.n, full: r.full, pid: r.pid, pos: r.pos, slot: null, slotName: r.pos, act, proj, live, rem: Math.max(0, live - act), g, out: r.out, inj: r.inj || '', head: head(r, g.ab),
+    fa: { status: r.onTeamId ? 'T' : r.status === 'WAIVERS' ? 'W' : 'FA', owner: r.onTeamId && teams[r.onTeamId] ? teams[r.onTeamId].name || teams[r.onTeamId].abbrev : '' } };
+  if (r.pos === 'D/ST') {
+    const other = {}; for (const x of o.rows) if (x.pos === 'D/ST' && x.pr) other[o.gameOf(x.proId).ab] = DST.tdMean(x.pr.stats);
+    const c = dstCalc(o, r, g, opp => other[opp]);
+    if (c.model) p.model = c.model;
+    return { p, items: c.items };
+  }
+  const c = skillCalc(o, r, g);
+  if (c.m) p.mkt = { ...c.m, asOf: c.asOf };
+  if (c.skip.length) p.mktSkip = c.skip;
+  return { p, items: c.items };
+}
+
+module.exports = { filter, parse, view, player, sleeperLine, GROUPS, POS };

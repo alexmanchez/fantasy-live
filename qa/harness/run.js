@@ -58,9 +58,12 @@ app.whenReady().then(async () => {
     history: () => ({ kalshi: { away: Array.from({ length: 90 }, (_, i) => [now - (90 - i) * 120000, 0.45 + 0.15 * Math.sin(i / 7)]), home: Array.from({ length: 90 }, (_, i) => [now - (90 - i) * 120000, 0.55 - 0.15 * Math.sin(i / 7)]) }, pm: { away: Array.from({ length: 45 }, (_, i) => [now - (45 - i) * 240000, 0.46 + 0.14 * Math.sin(i / 3.5)]), home: Array.from({ length: 45 }, (_, i) => [now - (45 - i) * 240000, 0.54 - 0.14 * Math.sin(i / 3.5)]) } }),
     drive: () => null
   };
+  // like the app, opening a free agent (IPC faopen) adds him to the following snapshots as faPlayer, with his props (test/fixtures/fa-players.json)
+  const fa = { open: null, last: null }, FAP = JSON.parse(fs.readFileSync(path.join(ROOT, 'test', 'fixtures', 'fa-players.json'), 'utf8'));
+  const withFa = s => { const x = fa.open != null && FAP[fa.open]; return x ? { ...s, faPlayer: x.p, propsById: { ...s.propsById, [x.p.id]: x.items } } : s; };
   const H = (ch, fn) => ipcMain.handle(ch, async (_e, ...args) => { calls.push({ ch, args, t: Date.now() }); if (mock.delay) await sleep(mock.delay); return fn(...args); });
   H('refresh', () => null); H('focus', () => null); H('login', () => null); H('logout', () => null); H('fullscreen', () => null); H('open', () => null);
-  H('drive', (g, id) => mock.drive(g, id)); H('gamelog', id => mock.gamelog(id)); H('mhist', t => mock.mhist(t)); H('player', id => mock.player(id)); H('history', gid => mock.history(gid));
+  H('drive', (g, id) => mock.drive(g, id)); H('faopen', id => { fa.open = id == null ? null : Number(id); if (fa.last) win.webContents.send('data', withFa(fa.last)); return null; }); H('gamelog', id => mock.gamelog(id)); H('mhist', t => mock.mhist(t)); H('player', id => mock.player(id)); H('history', gid => mock.history(gid));
   H('cfg:get', () => ({ ...mock.cfg })); H('cfg:set', c => { Object.assign(mock.cfg, c); return { ...mock.cfg }; });
 
   const win = new BrowserWindow({ width: W0, height: H0, show: flag('show'), backgroundColor: '#0a0b0d',
@@ -75,7 +78,7 @@ app.whenReady().then(async () => {
   const ctx = {
     win, errors, calls, mock, sleep, snaps, load,
     base: () => { const f = arg('snap') ? path.resolve(QA_ROOT, arg('snap')) : snaps().pop(); if (!f) throw new Error('no snapshot fixtures in qa/fixtures/live'); return load(f); },
-    send: async s => { win.webContents.send('data', s); await sleep(150); },
+    send: async s => { fa.last = s; win.webContents.send('data', withFa(s)); await sleep(150); },
     js,
     shot: async (name, o = {}) => {
       const file = path.join(OUT, name + '.png');

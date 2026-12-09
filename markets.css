@@ -62,7 +62,6 @@
 .fa-bar b{position:absolute;top:-3px;bottom:-3px;width:2px;margin-left:-1px;background:var(--mkt)}
 .fa-rng{margin-top:2px}
 .mtag.fa-mine{background:var(--mkt-bg);color:var(--mkt);border-color:transparent}
-.fa-x td{padding:0 8px 12px;background:var(--card2)}
 .fa-dw{display:flex;flex-wrap:wrap;gap:12px 28px;padding:4px 0 0 44px}
 .fa-d{flex:1 1 300px;min-width:0;max-width:560px}
 .fa-dh{margin-bottom:4px}
@@ -72,3 +71,7 @@
 .fa-tiers{display:flex;flex-wrap:wrap;gap:6px}
 .fa-tier{min-width:58px;padding:5px 8px;border-radius:8px;background:var(--card);border:1px solid var(--line);text-align:center}
 .seg.fa-av{border:1px solid var(--ctl)}
+.fa-parts th{font-weight:500;padding:3px 10px 5px 0;white-space:nowrap}
+.fa-parts th.l{text-align:left} .fa-parts .r{text-align:right;padding-right:0;padding-left:10px}
+.fa-tot td{border-top:2px solid var(--ctl)!important}
+.fa-px{display:inline-block;margin:1px 6px 1px 0;padding:1px 6px;border-radius:6px;background:var(--card2);border:1px solid var(--line);font-size:12px;white-space:nowrap}

@@ -24,6 +24,10 @@ export function setView(v) {
   if (v === 'match' && S) renderMarket();
 }
 
+/* the free agent whose player page is open (his full data then arrives as S.faPlayer); null when none */
+export let faSel = null;
+export function setFaSel(v) { faSel = v; }
+
 export let selGame = null;
 export function setSelGame(v) { selGame = v; }
 

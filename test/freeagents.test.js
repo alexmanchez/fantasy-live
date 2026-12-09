@@ -106,9 +106,10 @@ const PROPS = [
   prop('Player B', 'AAA', 'KXNFLRECYDS', '40+', 39.5, 0.3, 0.34),   // one rung only: not enough for a market projection
 ];
 const parse = xs => xs.map(e => FA.parse(e, SP, SEASON));
-const viewOf = (rows, extra = {}) => FA.view({ rows, sp: SP, w: MP.weightsFrom({ scoringSettings: { scoringItems: ITEMS } }), scoringItems: ITEMS, gameOf: id => G[id], propsOf: g => (g.gid === 'g1' ? PROPS : null),
+const ctxOf = (rows, extra = {}) => ({ rows, sp: SP, w: MP.weightsFrom({ scoringSettings: { scoringItems: ITEMS } }), scoringItems: ITEMS, gameOf: id => G[id], propsOf: g => (g.gid === 'g1' ? PROPS : null),
   dstOf: g => (g.gid === 'g1' ? { totals: { AAA: ladder(24), BBB: ladder(16) }, td: { p: 0.22 }, implied: null, asOf: 5 } : null), oppOf: g => (g.ab === 'AAA' ? 'BBB' : g.ab === 'BBB' ? 'AAA' : null),
   kc: ab => ab, teams: { 7: { abbrev: 'TMG', name: 'Team G' } }, myId: 7, starters: [], ...extra });
+const viewOf = (rows, extra) => FA.view(ctxOf(rows, extra));
 
 test('filter: asks for available players at the given slots, best projected this week first', () => {
   const f = FA.filter({ season: SEASON, sp: SP, slots: [2], limit: 30, avail: true }).players;
@@ -176,4 +177,32 @@ test('view: an empty lineup slot or a starter on bye counts as 0, and the own-po
   assert.deepStrictEqual(by['Player T'].up, { d: 8, n: '', slot: 'TE', val: 0, empty: true });
   assert.deepStrictEqual(by['Player K'].up, { d: 7, n: 'S. Bye', slot: 'K', val: 0, bye: true });
   assert.deepStrictEqual(by['Player W'].up, { d: 5, n: '', slot: 'FLEX', val: 0, empty: true });
+});
+
+test('player: a free agent as a full player object, with the market math next to ESPN stat by stat', () => {
+  const rows = parse([entry(11, 'Player A', 3, 1, { prAp: { 42: 4.5, 53: 4, 43: 1.8 }, proj: 10.3 }), entry(12, 'Player B', 3, 1, { proj: 6, status: 'WAIVERS' })]);
+  const { p, items } = FA.player(ctxOf(rows), 11);
+  assert.strictEqual(p.id, 11); assert.strictEqual(p.pos, 'WR'); assert.strictEqual(p.g.ab, 'AAA'); assert.strictEqual(p.proj, 10.3); assert.strictEqual(p.live, 10.3);
+  assert.deepStrictEqual(p.fa, { status: 'FA', owner: '' });
+  assert.ok(items.some(i => i.ser === 'KXNFLRECYDS') && items.some(i => i.ser === 'KXNFLFFPTS'), 'his Kalshi props come along for the page');
+  const d = p.mkt.det, yds = d.stats.find(s => s.key === 'recYds'), rec = d.stats.find(s => s.key === 'rec');
+  assert.strictEqual(yds.espn, 4.5); assert.strictEqual(yds.espnN, 45); assert.strictEqual(rec.espn, 4); assert.strictEqual(rec.espnN, 4);
+  const sum = d.stats.reduce((a, s) => a + s.pts, 0) + d.rest.pts;
+  assert.ok(Math.abs(sum - p.mkt.mean) < 0.11, 'priced stats plus the rest add up to the headline');
+  assert.ok(Math.abs(d.stats.reduce((a, s) => a + s.espn, 0) + d.rest.pts - 10.3) < 0.11, 'the ESPN column adds up to ESPN\u2019s projection');
+  const b = FA.player(ctxOf(rows), 12);
+  assert.strictEqual(b.p.mkt, undefined); assert.strictEqual(b.p.fa.status, 'W');
+  assert.strictEqual(FA.player(ctxOf(rows), 999), null);
+});
+
+test('player: a D/ST carries the model with ESPN alongside each part and the team-total prices behind it', () => {
+  const rows = parse([entry(-16001, 'Aaa D/ST', 16, 1, { prStats: PR, proj: 6.1 }), entry(-16002, 'Bbb D/ST', 16, 2, { prStats: PR, proj: 6.1, onTeamId: 7, status: 'ONTEAM' })]);
+  const { p } = FA.player(ctxOf(rows), -16001), m = p.model;
+  assert.strictEqual(p.pos, 'D/ST'); assert.strictEqual(m.opp, 'BBB'); assert.strictEqual(m.tdP, 0.22);
+  assert.ok(m.ladder.length >= 6 && m.ladder.every(r => r.p >= 0 && r.p <= 1));
+  assert.ok(m.parts.every(x => typeof x.espn === 'number'));
+  for (const k of ['sack', 'to', 'other']) { const x = m.parts.find(q => q.key === k); assert.strictEqual(x.pts, x.espn, k + ' is ESPN by construction'); }
+  assert.ok(m.tiers.every(t => typeof t.espn === 'number'));
+  assert.strictEqual(FA.player(ctxOf(rows), -16002).p.fa.owner, 'Team G');
+  assert.strictEqual(FA.player(ctxOf(rows, { dstOf: () => null }), -16001).p.model, undefined);
 });

@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('fl', {
   focus: tid => ipcRenderer.invoke('focus', tid),
   gamelog: id => ipcRenderer.invoke('gamelog', id),
   mhist: t => ipcRenderer.invoke('mhist', t),
+  faopen: id => ipcRenderer.invoke('faopen', id),
   player: id => ipcRenderer.invoke('player', id),
   history: gid => ipcRenderer.invoke('history', gid),
   login: () => ipcRenderer.invoke('login'),
