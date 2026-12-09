@@ -231,6 +231,16 @@ test('free agents: loaded by their own loop, in the snapshot with ESPN numbers w
   assert.deepStrictEqual(r.up, { d: 9.4, n: '', slot: 'RB', val: 0, empty: true }, 'the league has an RB slot nobody is in');
   assert.strictEqual(s.fa.dst.length, 1); assert.strictEqual(s.fa.dst[0].status, 'T'); assert.strictEqual(s.fa.dst[0].owner, 'T2');
   assert.ok(!JSON.stringify(s.fa).includes('secret-s2'));
+  // opening his page (IPC faopen) adds him to the snapshot as a full player; closing it takes him out again
+  assert.strictEqual(s.faPlayer, undefined);
+  handlers.faopen({}, r.id);
+  s = await M.buildSnapshot();
+  assert.strictEqual(s.faPlayer.id, r.id); assert.strictEqual(s.faPlayer.full, 'Free Agent'); assert.strictEqual(s.faPlayer.proj, 9.4); assert.strictEqual(s.faPlayer.g.state, 'PRE'); assert.deepStrictEqual(s.faPlayer.fa, { status: 'FA', owner: '' });
+  handlers.faopen({}, -16006);
+  s = await M.buildSnapshot();
+  assert.strictEqual(s.faPlayer.pos, 'D/ST'); assert.strictEqual(s.faPlayer.fa.status, 'T');
+  handlers.faopen({}, null);
+  assert.strictEqual((await M.buildSnapshot()).faPlayer, undefined);
 });
 
 test('free agents: a failing list keeps the last good rows, says so on the tab only, and never marks the league stale', async () => {
