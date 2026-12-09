@@ -53,7 +53,7 @@ Renderer (`index.html` loads `theme.js`, `morphdom.js` and one ES-module entry, 
 - ESPN Fantasy (private league, needs `espn_s2` + `SWID` cookies from the `persist:espn` session; the user signs in via the app's login window):
   `https://lm-api-reads.fantasy.espn.com/apis/v3/games/ffl/seasons/{season}/segments/0/leagues/{leagueId}`
   views mStatus/mSettings/mTeam (every 60 s), mScoreboard+mMatchupScore (live), mMatchup+mRoster (season sim), kona_playercard (game logs, `x-fantasy-filter` header),
-  kona_player_info (free agents: `filterStatus` FREEAGENT/WAIVERS, `filterSlotIds`, sorted by this week's projection; every 5 min on its own loop).
+  kona_player_info (free agents: `filterStatus` FREEAGENT/WAIVERS, `filterSlotIds`, sorted by this week's projection; every 10 min on its own loop, 5 while games are live).
   Stats: statSourceId 0 actual / 1 projection; statSplitTypeId 1 weekly, 0 season/ROS. `appliedStats` = per-stat fantasy points.
   Side fields: `totalProjectedPointsLive` (ESPN proj), `winProbability` (ESPN chance to win). Season 0 in config = current season (auto).
 - ESPN NFL (public): scoreboard `site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard`; summary `.../summary?event=ID` (box score + drives).

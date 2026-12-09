@@ -548,7 +548,7 @@ async function fetchFantasyScore(ck) {
 }
 // ---------- free agents ----------
 // faC: { t, sp, rows } the available skill players and kickers (best projected first, per position) plus every D/ST, parsed by freeagents.js.
-// Refreshed by its own loop; a failure keeps the last good list and is reported on the Free agents tab only (faErr), never as a stale league.
+// Refreshed by its own loop every 10 minutes (5 while games are live; F5 refreshes it now): the six responses are about 3 MB together. A failure keeps the last good list and is reported on the Free agents tab only (faErr), never as a stale league.
 let faC = null, faView = null, faErr = null;
 const pause = ms => new Promise(r => setTimeout(r, ms));
 async function fetchFreeAgents(ck) {
@@ -614,14 +614,25 @@ function buildFA(F, nfl, nflByAb, kal) {
     if (!(k in sched)) { const G = { id: 'sched-' + k, date: new Date(sc.date).toISOString(), state: 'pre', home: { ab: sc.home, score: 0 }, away: { ab: sc.away, score: 0 } }; G.kalshi = kalshiFor(G, kal); sched[k] = G.kalshi ? G : null; }
     return sched[k];
   };
+  // At most one stale game per build joins each Kalshi queue, so the games only free agents play in refresh one after another
+  // (all of them within about a minute) and never hold up the faster refresh of the focused matchup's games.
+  const budget = { props: 1, lines: 1 }, asked = {}, askedL = {};
   const mine = F.myId == null ? null : F.ms.flatMap(m => [m.h, m.a]).find(s => s && s.id === F.myId);
   const starters = mine ? mine.S.map(p => ({ id: p.id, n: p.n, pid: p.pid, slot: p.slot, slotName: p.slotName, state: p.g.state, val: p.mkt ? p.mkt.mean : p.out ? 0 : p.proj })) : [];
   const v = FA.view({ rows: faC.rows, sp: F.sp, w: scoreW, scoringItems: stCache && stCache.v.settings && stCache.v.settings.scoringSettings && stCache.v.settings.scoringSettings.scoringItems,
     gameOf: id => proGame(id, nflByAb, F.sp, now),
-    propsOf: g => { const G = gameFor(g); return G && G.kalshi ? propsCached(G.kalshi.suffix, G.state === 'in', true) : null; },
+    propsOf: g => {
+      const G = gameFor(g); if (!G || !G.kalshi) return null;
+      const k = G.kalshi.suffix, c = propCache[k], live = G.state === 'in';
+      if (k in asked) return asked[k];
+      const stale = !c || now - (c.tried == null ? c.t : c.tried) > (live ? 60000 : 300000);
+      return (asked[k] = !stale || budget.props-- > 0 ? propsCached(k, live, true) : c ? c.v : null);
+    },
     dstOf: g => {
       const G = gameFor(g); if (!G || !G.kalshi) return null;
-      const mk = dstMktCached(G), ln = linesCached(G);
+      const k = G.kalshi.suffix, fresh = c => !!c && now - c.tried <= 300000;
+      const go = k in askedL ? askedL[k] : (askedL[k] = (fresh(dstMkt[k]) && fresh(lineCache[k])) || budget.lines-- > 0);
+      const mk = go ? dstMktCached(G) : dstMkt[k] && dstMkt[k].v ? { ...dstMkt[k].v, asOf: dstMkt[k].t } : null, ln = go ? linesCached(G) : lineCache[k] ? lineCache[k].v : null;
       if (!mk && !ln) return null;
       return { totals: mk ? mk.totals : {}, td: mk ? mk.td : null, implied: ln && ln.home != null && ln.away != null ? { [G.home.ab]: ln.home, [G.away.ab]: ln.away } : null, asOf: mk ? mk.asOf : ln.asOf };
     },
@@ -887,7 +898,7 @@ const LOOPS = {
     const ep = epoch;
     try { await fetchFreeAgents(ck); if (ep === epoch) faErr = null; }
     catch (e) { if (ep === epoch) faErr = plain('espn', e); if (Date.now() - (failLogged.fa || 0) >= 60000) { failLogged.fa = Date.now(); LOG('free agents failed:', e && e.message); } }
-  }, () => (faC && stCache && faC.sp === stCache.v.scoringPeriodId ? (anyLive() ? 120000 : 300000) : faErr ? 30000 : 5000))
+  }, () => (faC && stCache && faC.sp === stCache.v.scoringPeriodId ? (anyLive() ? 300000 : 600000) : faErr ? 30000 : 5000))
 };
 const kickAll = () => Promise.all([LOOPS.nfl.go(), LOOPS.kalshi.go(), LOOPS.meta.go(), LOOPS.score.go()]);
 const startLoops = () => { loopsOn = true; kickAll(); LOOPS.fa.go(); };
