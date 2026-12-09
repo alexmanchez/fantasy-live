@@ -39,3 +39,36 @@
 .lad.sleeper{border-style:dashed}
 .retry{margin-left:6px}
 .empty.gone{text-align:center;padding:36px 16px}
+
+/* Free agents tab */
+.fa-note{margin:6px 2px 10px}
+.fa-card{padding:4px 8px 8px;overflow-x:auto}
+.fa-tbl{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.fa-tbl th{font-size:12px;font-weight:500;color:var(--mut);padding:8px 8px 6px;white-space:nowrap}
+.fa-tbl th.l{text-align:left} .fa-tbl .r{text-align:right}
+.fa-th{background:none;border:0;padding:2px 0;font:inherit;color:inherit;cursor:pointer;min-height:0}
+.fa-th:hover,.fa-th.on{color:var(--tx)}
+.fa-r{border-top:1px solid var(--line);cursor:pointer}
+.fa-r:hover,.fa-r.on{background:var(--card2)}
+.fa-r.taken .fa-p b{color:var(--mut)}
+.fa-r td{padding:8px;vertical-align:middle}
+.fa-p{display:flex;align-items:center;gap:10px;min-width:220px}
+.fa-p img{width:34px;height:34px;border-radius:50%;object-fit:cover;background:var(--card2);flex:none}
+.fa-pj{min-width:210px}
+.fa-num .pts{font-size:19px;font-weight:700}
+.fa-bar{position:relative;height:6px;margin-top:5px;border-radius:3px;background:var(--line)}
+.fa-bar.none{opacity:.45}
+.fa-bar i{position:absolute;top:0;bottom:0;border-radius:3px;background:var(--mkt-bg);border:1px solid var(--mkt)}
+.fa-bar b{position:absolute;top:-3px;bottom:-3px;width:2px;margin-left:-1px;background:var(--mkt)}
+.fa-rng{margin-top:2px}
+.mtag.fa-mine{background:var(--mkt-bg);color:var(--mkt);border-color:transparent}
+.fa-x td{padding:0 8px 12px;background:var(--card2)}
+.fa-dw{display:flex;flex-wrap:wrap;gap:12px 28px;padding:4px 0 0 44px}
+.fa-d{flex:1 1 300px;min-width:0;max-width:560px}
+.fa-dh{margin-bottom:4px}
+.fa-parts{width:100%;border-collapse:collapse}
+.fa-parts td{padding:3px 10px 3px 0;border-top:1px solid var(--line)}
+.fa-parts tr:first-child td{border-top:0}
+.fa-tiers{display:flex;flex-wrap:wrap;gap:6px}
+.fa-tier{min-width:58px;padding:5px 8px;border-radius:8px;background:var(--card);border:1px solid var(--line);text-align:center}
+.seg.fa-av{border:1px solid var(--ctl)}

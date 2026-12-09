@@ -19,7 +19,7 @@ const orig = Module.prototype.require;
 Module.prototype.require = function (n) { return n === 'electron' ? electron : orig.apply(this, arguments); };
 const file = path.join(__dirname, '..', 'main.js');
 const src = fs.readFileSync(file, 'utf8') + `
-module.exports = { buildSnapshot, kickAll, loadCfg, resetLeagueData, SRC,
+module.exports = { buildSnapshot, kickAll, loadCfg, resetLeagueData, SRC, faGo: () => LOOPS.fa.go(),
   focus: v => { focusTid = v; },
   hardReset: () => { resetLeagueData('test'); nflC = null; kalC = null; for (const k in SRC) Object.assign(SRC[k], { ok: true, lastOk: null, err: null }); curSwid = null; feedPrimed = true; },
   stop: () => { loopsOn = false; clearTimeout(timer); tick = async () => {}; for (const k in LOOPS) clearTimeout(LOOPS[k].timer); } };`;
@@ -42,8 +42,8 @@ function league({ pts = [0, 5, 6, 7, 8], bye = false } = {}) {
   return { status, score: { schedule } };
 }
 // Routes the stubbed fetch. mode.fantasy: object with status/score, or a number (HTTP status), or 'hang'.
-const mode = { fantasy: null, nfl: { events: [] }, kalshi: { events: [] }, hang: false };
-globalThis.fetch = async url => {
+const mode = { fantasy: null, nfl: { events: [] }, kalshi: { events: [] }, hang: false, fa: 404, faCalls: [] };
+globalThis.fetch = async (url, opt) => {
   if (mode.hang) return new Promise(() => {});
   if (/site\.api\.espn\.com/.test(url)) return typeof mode.nfl === 'number' ? bad(mode.nfl) : ok(mode.nfl);
   if (/kalshi\.com/.test(url)) return typeof mode.kalshi === 'number' ? bad(mode.kalshi) : ok(mode.kalshi);
@@ -51,13 +51,14 @@ globalThis.fetch = async url => {
     const f = mode.fantasy;
     if (typeof f === 'number') return bad(f);
     if (!f) return bad(404);
-    if (/proTeamSchedules/.test(url)) return ok({ settings: { proTeams: [] } });
+    if (/proTeamSchedules/.test(url)) return ok({ settings: { proTeams: mode.pro || [] } });
+    if (/view=kona_player_info/.test(url)) { mode.faCalls.push(JSON.parse(opt.headers['x-fantasy-filter'])); return typeof mode.fa === 'number' ? bad(mode.fa) : ok(mode.fa); }
     if (/scoringPeriodId=/.test(url)) return ok(f.score);
     if (/view=mStatus&view=mSettings&view=mTeam/.test(url)) return ok(f.status);
   }
   return bad(404);
 };
-function fresh(fantasy, swid = SWID) { net.reset(); M.hardReset(); mode.hang = false; mode.fantasy = fantasy; mode.nfl = { events: [] }; mode.kalshi = { events: [] }; cookies = swid ? ck(swid) : []; }
+function fresh(fantasy, swid = SWID) { net.reset(); M.hardReset(); mode.hang = false; mode.pro = null; mode.fantasy = fantasy; mode.nfl = { events: [] }; mode.kalshi = { events: [] }; cookies = swid ? ck(swid) : []; }
 const load = async () => { await M.kickAll(); return M.buildSnapshot(); };
 
 test('good load: my team from the SWID, teams, sources, seq, no default team', async () => {
@@ -206,3 +207,40 @@ test('every source hanging does not delay snapshot building', async () => {
   assert.ok(s.sources && s.seq > 0);
 });
 
+
+// ---------- free agents ----------
+const faPool = () => ({ players: [
+  { status: 'FREEAGENT', onTeamId: 0, player: { id: 501, fullName: 'Free Agent', defaultPositionId: 2, proTeamId: 6, injuryStatus: 'ACTIVE', ownership: { percentOwned: 31.2, percentChange: 4 }, stats: [{ seasonId: 2026, scoringPeriodId: 5, statSourceId: 1, statSplitTypeId: 1, appliedTotal: 9.4, stats: {} }] } },
+  { status: 'ONTEAM', onTeamId: 2, player: { id: -16006, fullName: 'Cowboys D/ST', defaultPositionId: 16, proTeamId: 6, stats: [{ seasonId: 2026, scoringPeriodId: 5, statSourceId: 1, statSplitTypeId: 1, appliedTotal: 6.1, stats: { 99: 2.5 } }] } }] });
+
+test('free agents: loaded by their own loop, in the snapshot with ESPN numbers when no market is open', async () => {
+  fresh(league()); mode.fa = faPool(); mode.faCalls = [];
+  mode.pro = [{ id: 6, abbrev: 'DAL', proGamesByScoringPeriod: { 5: [{ date: Date.now() + 86400000, homeProTeamId: 6, awayProTeamId: 28 }] } }, { id: 28, abbrev: 'WSH', proGamesByScoringPeriod: {} }];
+  let s = await load();
+  assert.strictEqual(s.fa.loading, true); assert.deepStrictEqual(s.fa.rows, []);
+  await M.faGo();
+  assert.strictEqual(mode.faCalls.length, 6, 'five position groups and every D/ST');
+  assert.deepStrictEqual(mode.faCalls[0].players.filterStatus.value, ['FREEAGENT', 'WAIVERS']);
+  assert.strictEqual(mode.faCalls[5].players.filterStatus, undefined); assert.deepStrictEqual(mode.faCalls[5].players.filterSlotIds.value, [16]);
+  s = await M.buildSnapshot();
+  assert.strictEqual(s.fa.loading, false); assert.strictEqual(s.fa.week, 5); assert.strictEqual(s.fa.err, null);
+  assert.strictEqual(s.fa.rows.length, 1);
+  const r = s.fa.rows[0];
+  assert.strictEqual(r.full, 'Free Agent'); assert.strictEqual(r.src, 'espn'); assert.strictEqual(r.best, 9.4); assert.strictEqual(r.status, 'FA'); assert.strictEqual(r.own, 31.2);
+  assert.strictEqual(s.fa.dst.length, 1); assert.strictEqual(s.fa.dst[0].status, 'T'); assert.strictEqual(s.fa.dst[0].owner, 'T2');
+  assert.ok(!JSON.stringify(s.fa).includes('secret-s2'));
+});
+
+test('free agents: a failing list keeps the last good rows, says so on the tab only, and never marks the league stale', async () => {
+  fresh(league()); mode.fa = faPool();
+  await load(); await M.faGo();
+  mode.fa = 500;
+  await M.faGo();
+  let s = await M.buildSnapshot();
+  assert.strictEqual(s.fa.rows.length, 1); assert.match(s.fa.err, /ESPN returned an error \(500\)/);
+  assert.strictEqual(s.stale, false); assert.strictEqual(s.sources.espn.ok, true); assert.deepStrictEqual(s.errors, []);
+  // a league or account change forgets the list
+  M.hardReset(); mode.fantasy = league();
+  s = await load();
+  assert.strictEqual(s.fa.loading, true); assert.deepStrictEqual(s.fa.rows, []);
+});

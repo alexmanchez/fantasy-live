@@ -292,7 +292,7 @@ function logRows({ stats, season, proId, proMap, sp, weeks = 18, pos, scoringIte
 // ---------- K and D/ST scoring breakdown ----------
 // stat id -> [singular label, plural label, tier]. A tier item (points allowed / yards allowed bracket) has no count. Labels that are
 // abbreviations or already read as plural keep one form.
-const BRK = { 89: ['PA 0', null, 1], 90: ['PA 1-6', null, 1], 91: ['PA 7-13', null, 1], 92: ['PA 14-17', null, 1], 123: ['PA 22-27', null, 1], 124: ['PA 28-34', null, 1], 125: ['PA 35-45', null, 1], 126: ['PA 46+', null, 1],
+const BRK = { 89: ['PA 0', null, 1], 90: ['PA 1-6', null, 1], 91: ['PA 7-13', null, 1], 92: ['PA 14-17', null, 1], 121: ['PA 18-21', null, 1], 122: ['PA 22-27', null, 1], 123: ['PA 28-34', null, 1], 124: ['PA 35-45', null, 1], 125: ['PA 46+', null, 1],
   128: ['YA <100', null, 1], 129: ['YA 100-199', null, 1], 130: ['YA 200-299', null, 1], 131: ['YA 300-349', null, 1], 132: ['YA 350-399', null, 1], 133: ['YA 400-449', null, 1], 134: ['YA 450-499', null, 1], 135: ['YA 500-549', null, 1], 136: ['YA 550+', null, 1],
   99: ['Sack', 'Sacks'], 95: ['INT', 'INTs'], 96: ['Fum rec', 'Fum recs'], 97: ['Blocked kick', 'Blocked kicks'], 98: ['Safety', 'Safeties'], 93: ['Blk kick TD', 'Blk kick TDs'], 94: ['Def TD', 'Def TDs'], 101: ['KR TD', 'KR TDs'], 102: ['PR TD', 'PR TDs'], 103: ['INT TD', 'INT TDs'], 104: ['Fum ret TD', 'Fum ret TDs'],
   198: ['FG 50-59'], 201: ['FG 60+'], 74: ['FG 50+'], 77: ['FG 40-49'], 80: ['FG 0-39'], 85: ['Missed FG'], 86: ['PAT'], 88: ['Missed PAT'] };

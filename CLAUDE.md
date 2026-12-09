@@ -29,6 +29,9 @@ Main process (repo root):
   documents the price fields (`p`, `src`, `wide`, `chg`, `chgBase`, `venue`, …). Tested by `test/markets.test.js`.
 - `mktproj.js` — market-implied projections: Kalshi prop ladders → per-stat distributions → correlated Monte Carlo scored with the
   league's settings (mean, P10/P90, quality, coverage). Needs two informative rungs per stat, otherwise that stat uses ESPN. `test/mktproj.test.js`.
+- `freeagents.js` — free agents: the ESPN player-pool filter, parsing, and the rows of the Free agents tab (one headline number per player, `src` says
+  whether it is market, model, ESPN or final; "vs your starter"). `dstproj.js` — D/ST model: opponent score distribution from Kalshi team totals
+  (or spread/total), touchdowns scaled by the game's D/ST-TD market, the rest from ESPN's projected stats, league scoring. Both pure, `test/freeagents.test.js`.
 - `seasonsim.js` — season Monte Carlo (any playoff size, ties, real playoff results once played), week-in-progress standings,
   game-log rows, K and D/ST breakdowns. Pure, tested by `test/season.test.js`.
 - `preload.js` — exposes `window.fl` (onData, refresh, focus, login, logout, getCfg, setCfg, player, gamelog, mhist, history, drive, fullscreen, open).
@@ -39,7 +42,7 @@ Renderer (`index.html` loads `theme.js`, `morphdom.js` and one ES-module entry, 
   and change them through setters), `main.js` (entry: snapshot wiring, document-level listeners, init order).
 - Features: `matchup.js` (render loop, hero, win chart, strip, insights, lineups, league widgets), `games.js` (sidebar game cards, SVG field),
   `gamecast.js` + `gcengine.js` (animated canvas field: Sky Cam / Cartridge mode, choreographed from play-by-play, not tracking data),
-  `markets.js` (game market chart/table, chart modal), `props.js`, `players.js`, `mktview.js` (Projections tab), `season.js`,
+  `markets.js` (game market chart/table, chart modal), `props.js`, `players.js`, `mktview.js` (Projections tab), `freeagents.js` (Free agents tab), `season.js`,
   `feed.js` (point updates + bottom ticker), `celebrations.js`, `layout.js` (drag-and-drop), `settings.js`, `onboarding.js`
   (welcome panel, team picker, banner, tour), `status.js` (per-source status dots), `dialog.js` (shared modal behaviour),
   `pop.js` (click/focus popovers for term explanations), `a11y.js` (one delegated keyboard handler), `motion.js` (reduced motion).
@@ -49,7 +52,8 @@ Renderer (`index.html` loads `theme.js`, `morphdom.js` and one ES-module entry, 
 ## Data sources (all fetched in the main process; renderer has CSP script-src 'self')
 - ESPN Fantasy (private league, needs `espn_s2` + `SWID` cookies from the `persist:espn` session; the user signs in via the app's login window):
   `https://lm-api-reads.fantasy.espn.com/apis/v3/games/ffl/seasons/{season}/segments/0/leagues/{leagueId}`
-  views mStatus/mSettings/mTeam (every 60 s), mScoreboard+mMatchupScore (live), mMatchup+mRoster (season sim), kona_playercard (game logs, `x-fantasy-filter` header).
+  views mStatus/mSettings/mTeam (every 60 s), mScoreboard+mMatchupScore (live), mMatchup+mRoster (season sim), kona_playercard (game logs, `x-fantasy-filter` header),
+  kona_player_info (free agents: `filterStatus` FREEAGENT/WAIVERS, `filterSlotIds`, sorted by this week's projection; every 5 min on its own loop).
   Stats: statSourceId 0 actual / 1 projection; statSplitTypeId 1 weekly, 0 season/ROS. `appliedStats` = per-stat fantasy points.
   Side fields: `totalProjectedPointsLive` (ESPN proj), `winProbability` (ESPN chance to win). Season 0 in config = current season (auto).
 - ESPN NFL (public): scoreboard `site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard`; summary `.../summary?event=ID` (box score + drives).
@@ -57,7 +61,7 @@ Renderer (`index.html` loads `theme.js`, `morphdom.js` and one ES-module entry, 
 - Kalshi (public, no CORS → main only): `api.elections.kalshi.com/trade-api/v2`
   games `events?series_ticker=KXNFLGAME&status=open&with_nested_markets=true`; props `events/{SERIES}-{datepair}` for
   KXNFLTD, KXNFLRECYDS, KXNFLRSHYDS, KXNFLPASSYDS, KXNFLREC, KXNFLPASSTDS, KXNFLFFPTS (fantasy points on Sleeper full-PPR scoring, not the
-  league's: always labelled as such); spread/total `KXNFLSPREAD`, `KXNFLTOTAL`; candlesticks `series/{S}/markets/{T}/candlesticks`;
+  league's: always labelled as such); spread/total `KXNFLSPREAD`, `KXNFLTOTAL`; D/ST model `KXNFLTEAMTOTAL` (per-team ladder), `KXNFLDSTTD` (one market per game, either team); candlesticks `series/{S}/markets/{T}/candlesticks`;
   live game data `milestones?related_event_ticker=…` → `live_data/football_game/milestone/{id}`. Team codes: JAX→JAC, WSH→WAS.
 - Polymarket Gamma (public): `gamma-api.polymarket.com/events?slug=nfl-{away}-{home}-{YYYY-MM-DD}` (+ `-player-props`); history `clob.polymarket.com/prices-history`.
 

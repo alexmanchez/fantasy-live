@@ -8,6 +8,7 @@ import { termH } from './pop.js';
 import { renderProps } from './props.js';
 import { renderPlayers } from './players.js';
 import { renderSeason } from './season.js';
+import { renderFA } from './freeagents.js';
 import { renderFeed, renderTicker } from './feed.js';
 import { renderChrome, emptyHero } from './onboarding.js';
 import { reduced } from './motion.js';
@@ -27,7 +28,8 @@ export function render() {
     ['market', renderMarket], ['modal', refreshModal], ['props', renderProps], ['insights', renderInsights], ['league', renderLeague], ['games', renderGames], ['secnav', renderSecNav],
     ['players', () => { if (view === 'players') renderPlayers(); }],
     ['marketTab', () => { if (view === 'market' && window.mktView) window.mktView.render(); }],
-    ['season', () => { if (view === 'season') renderSeason(); }]
+    ['season', () => { if (view === 'season') renderSeason(); }],
+    ['freeAgents', () => { if (view === 'fa') renderFA(); }]
   ];
   let ok = true;
   for (const [name, fn] of steps) { try { fn(); } catch (e) { ok = false; logOnce(name, e); } }

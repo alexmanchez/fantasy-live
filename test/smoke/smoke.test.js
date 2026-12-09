@@ -38,10 +38,11 @@ const TABS = [
   { click: '#nMatch' }, { exists: '#hero' },
   { click: '#nPlayers' }, { count: { sel: '.pcard', min: 1 } },
   { click: '#nMarket' }, { text: { sel: '#vMarket', re: '\\S', notRe: 'error|failed|undefined|NaN' } },
-  { click: '#nSeason' }, { count: { sel: '#vSeason table.stbl tbody tr', min: 1 } }
+  { click: '#nSeason' }, { count: { sel: '#vSeason table.stbl tbody tr', min: 1 } },
+  { click: '#nFA' }, { text: { sel: '#vFA', re: '\\S', notRe: 'error|failed|undefined|NaN' } }
 ];
 // signed out there is no league to show: the tabs only have to render without errors
-const CLICK_ALL = [{ click: '#nPlayers' }, { click: '#nMarket' }, { click: '#nSeason' }, { click: '#nMatch' }, { exists: '#hero' }];
+const CLICK_ALL = [{ click: '#nPlayers' }, { click: '#nMarket' }, { click: '#nSeason' }, { click: '#nFA' }, { click: '#nMatch' }, { exists: '#hero' }];
 
 test('live: matchup hero, lineups and sidebar game cards or final rows render', () => {
   const res = run([
@@ -72,6 +73,30 @@ test('live: market tab renders without error text', () => {
     { send: 'snapshot-live.json' },
     { click: '#nMarket' },
     { text: { sel: '#vMarket', re: '\\S', notRe: 'error|failed|undefined|NaN' } }
+  ]);
+  expectClean(res);
+});
+
+test('live: free agents tab ranks available players, labels each number and opens the D/ST model breakdown', () => {
+  const res = run([
+    { send: 'snapshot-live.json' },
+    { click: '#nFA' },
+    { count: { sel: '#vFA tr.fa-r', min: 8 } },
+    { text: { sel: '#vFA', includes: ['Player A', 'vs your starter'], re: 'Market[\\s\\S]*ESPN', notRe: 'undefined|NaN|null' } },
+    { absent: '#vFA tr.fa-r.taken' },
+    { click: '#vFA [data-fa="101"]' },
+    { text: { sel: '#vFA tr.fa-x', includes: ['Priced from Kalshi', 'Sleeper'] } },
+    { click: '#vFA [data-fapos="D/ST"]' },
+    { count: { sel: '#vFA tr.fa-r', min: 4 } },
+    { absent: '#vFA tr.fa-r.taken' },
+    { click: '#vFA [data-faavail]' },
+    { count: { sel: '#vFA tr.fa-r.taken', min: 2 } },
+    { click: '#vFA [data-fa="-16001"]' },
+    { text: { sel: '#vFA tr.fa-x', includes: ['Points allowed', 'Sacks', 'model output'], notRe: 'undefined|NaN' } },
+    { click: '#vFA [data-fasort="own"]' },
+    { exists: '#vFA .fa-th.on[data-fasort="own"]' },
+    { click: '#vFA [data-fapos="K"]' },
+    { count: { sel: '#vFA tr.fa-r', min: 2 } }
   ]);
   expectClean(res);
 });

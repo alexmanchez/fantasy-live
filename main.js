@@ -6,6 +6,8 @@ const MP = require('./mktproj');
 const MPR = require('./mktprice');
 const net = require('./net');
 const SIM = require('./seasonsim');
+const FA = require('./freeagents');
+const DST = require('./dstproj');
 const fs = require('fs'), fsp = fs.promises;
 
 // Keep the data folder stable (a packaged build named "Fantasy Live" would otherwise use a different one).
@@ -320,8 +322,9 @@ let propQ = Promise.resolve();
 const propQueued = {};
 // Props for games in progress refresh every 15 s so live market projections track in-game prices;
 // everything else every 60 s (6 Kalshi calls per game, queued serially to stay clear of 429s).
-function propsCached(suffix, live) {
-  const c = propCache[suffix], ttl = live ? 15000 : 60000;
+// slow: a game nobody in the focused matchup plays in (free agents only) refreshes every 5 minutes before kickoff, every minute once live.
+function propsCached(suffix, live, slow) {
+  const c = propCache[suffix], ttl = slow ? (live ? 60000 : 300000) : live ? 15000 : 60000;
   if ((!c || (Date.now() - (c.tried == null ? c.t : c.tried) > ttl && Date.now() >= (c.retryAt || 0))) && !propQueued[suffix]) {
     propQueued[suffix] = 1;
     propQ = propQ.then(() => propsForGame(suffix, ttl)).catch(() => {}).finally(() => { delete propQueued[suffix]; });
@@ -543,6 +546,103 @@ async function fetchFantasyScore(ck) {
   if (!d || !Array.isArray(d.schedule) || (!inPeriod(d) && scoreC && inPeriod(scoreC.d))) throw incomplete();
   scoreC = { t: Date.now(), sp, st: stCache.v, d };
 }
+// ---------- free agents ----------
+// faC: { t, sp, rows } the available skill players and kickers (best projected first, per position) plus every D/ST, parsed by freeagents.js.
+// Refreshed by its own loop; a failure keeps the last good list and is reported on the Free agents tab only (faErr), never as a stale league.
+let faC = null, faView = null, faErr = null;
+const pause = ms => new Promise(r => setTimeout(r, ms));
+async function fetchFreeAgents(ck) {
+  const ep = epoch;
+  if (!stCache) return;
+  const sp = stCache.v.scoringPeriodId, H = espnHeaders(ck), url = `${espnBase()}/segments/0/leagues/${cfg.leagueId}?scoringPeriodId=${sp}&view=kona_player_info`;
+  const rows = [], seen = new Set();
+  for (const [slots, limit, avail] of [...FA.GROUPS.map(g => [g[0], g[1], true]), [[16], 40, false]]) {
+    const d = await getJSON(url, { ...H, 'x-fantasy-filter': JSON.stringify(FA.filter({ season: cfg.season, sp, slots, limit, avail })) }, 15000);
+    if (ep !== epoch) return;
+    if (!d || !Array.isArray(d.players)) throw incomplete();
+    for (const pe of d.players) { const r = FA.parse(pe, sp, cfg.season); if (r && !seen.has(r.id)) { seen.add(r.id); rows.push(r); } }
+    await pause(150);
+  }
+  faC = { t: Date.now(), sp, rows };
+}
+// Kalshi team-total ladders and the D/ST-touchdown market of one game, for the D/ST model (dstproj.js). Same pacing as the spread/total
+// ladders (one serial queue, 5 minutes before kickoff); a part that fails keeps its last good value.
+const dstMkt = {}, dstQueued = {};
+async function dstMarketsFor(suffix) {
+  const ev = async ser => {
+    const d = await getJSON(`https://api.elections.kalshi.com/trade-api/v2/events/${ser}-${suffix}?with_nested_markets=true`, {}, 10000);
+    return (d.event && d.event.markets && d.event.markets.length) ? d.event.markets : (d.markets || []);
+  };
+  let last = null;
+  const soft = e => { if (e && (e.status === 429 || e.backoff)) throw e; last = e; return null; };
+  const tt = await ev('KXNFLTEAMTOTAL').catch(soft);
+  await pause(150);
+  const td = await ev('KXNFLDSTTD').catch(soft);
+  if (tt == null && td == null) throw last;
+  return { tt, td };
+}
+function dstMktCached(g) {
+  const k = g.kalshi; if (!k || !k.suffix || g.state !== 'pre') return null;
+  const c = dstMkt[k.suffix];
+  if ((!c || Date.now() - c.tried > 300000) && !dstQueued[k.suffix] && Date.now() > lineBackoff) {
+    dstQueued[k.suffix] = 1;
+    lineQ = lineQ.then(() => dstMarketsFor(k.suffix))
+      .then(({ tt, td }) => {
+        const v = DST.marketsFrom(tt || [], td || []), old = c && c.v;
+        if (tt == null && old) v.totals = old.totals;   // that request failed: the last good ladder stays
+        if (td == null && old) v.td = old.td;
+        dstMkt[k.suffix] = { t: Date.now(), tried: Date.now(), v };
+      })
+      .catch(e => { if (e && (e.status === 429 || e.backoff)) lineBackoff = Date.now() + 60000; dstMkt[k.suffix] = { t: c ? c.t : 0, tried: Date.now(), v: c ? c.v : null }; })
+      .then(() => pause(200))
+      .finally(() => { delete dstQueued[k.suffix]; });
+  }
+  return c && c.v ? { ...c.v, asOf: c.t } : null;
+}
+// snap.fa, rebuilt at most every 4 s (each build also keeps the prop and D/ST market caches of every game warm).
+function buildFA(F, nfl, nflByAb) {
+  if (!faC || faC.sp !== F.sp) return { t: null, week: F.sp, loading: !faErr, err: faErr, rows: [], dst: [] };
+  const now = Date.now();
+  if (faView && faView.src === faC && faView.myId === F.myId && now - faView.t < 4000) return { ...faView.v, err: faErr };
+  const byId = {}; for (const g of nfl) byId[g.id] = g;
+  const mine = F.myId == null ? null : F.ms.flatMap(m => [m.h, m.a]).find(s => s && s.id === F.myId);
+  const starters = mine ? mine.S.map(p => ({ id: p.id, n: p.n, pid: p.pid, slot: p.slot, slotName: p.slotName, state: p.g.state, val: p.mkt ? p.mkt.mean : p.out ? 0 : p.proj })) : [];
+  const v = FA.view({ rows: faC.rows, sp: F.sp, w: scoreW, scoringItems: stCache && stCache.v.settings && stCache.v.settings.scoringSettings && stCache.v.settings.scoringSettings.scoringItems,
+    gameOf: id => proGame(id, nflByAb, F.sp, now),
+    propsOf: g => { const G = g.gid && byId[g.gid]; return G && G.kalshi ? propsCached(G.kalshi.suffix, G.state === 'in', true) : null; },
+    dstOf: g => {
+      const G = g.gid && byId[g.gid]; if (!G || !G.kalshi) return null;
+      const mk = dstMktCached(G), ln = linesCached(G);
+      if (!mk && !ln) return null;
+      return { totals: mk ? mk.totals : {}, td: mk ? mk.td : null, implied: ln && ln.home != null && ln.away != null ? { [G.home.ab]: ln.home, [G.away.ab]: ln.away } : null, asOf: mk ? mk.asOf : ln.asOf };
+    },
+    oppOf: g => { const G = g.gid && byId[g.gid]; return G ? (G.home.ab === g.ab ? G.away.ab : G.home.ab) : null; },
+    kc: MPR.kc, teams: F.teams, myId: F.myId, starters });
+  const out = { t: faC.t, week: F.sp, loading: false, rows: v.rows, dst: v.dst };
+  faView = { t: now, src: faC, myId: F.myId, v: out };
+  return { ...out, err: faErr };
+}
+
+
+// The NFL game a pro team plays in fantasy week `sp`, from the live scoreboard when it has that game, else from the pro schedule.
+function proGame(proId, nflByAb, sp, now) {
+  const ab = (proMap[proId] && proMap[proId].ab) || PRO[proId] || '';
+  // The NFL scoreboard keeps showing last week's finished games for a day or two after the fantasy week has rolled over. A game from
+  // another week is not this player's game: using it marked every starter FINAL with 0 points before the new week had kicked off.
+  const g0 = nflByAb[ab], g = g0 && (g0.stype == null || g0.stype === 2) && (g0.wk == null || g0.wk === sp) ? g0 : null;
+  if (g) {
+    const home = g.home.ab === ab, o = home ? g.away : g.home;
+    const state = g.state === 'pre' ? 'PRE' : g.state === 'post' ? 'FINAL' : 'LIVE';
+    const kick = new Date(g.date).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+    return { ab, gid: g.id, state, frac: fracLeft(g), kick, kickTs: new Date(g.date).getTime(), vs: (home ? 'vs ' : '@') + o.ab, clock: g.detail };
+  }
+  const pg = proMap[proId] && ((proMap[proId].games[sp] || proMap[proId].games[String(sp)] || [])[0]);
+  if (!pg) return { ab, gid: null, state: 'BYE', frac: 0, vs: 'bye', kick: '' };
+  const hrs = (now - pg.date) / 3.6e6;
+  const state = hrs < 0 ? 'PRE' : hrs > 3.4 ? 'FINAL' : 'LIVE';
+  const op = proMap[pg.homeProTeamId === proId ? pg.awayProTeamId : pg.homeProTeamId];
+  return { ab, gid: null, state, frac: state === 'PRE' ? 1 : state === 'FINAL' ? 0 : Math.max(0.05, 1 - hrs / 3.15), kick: new Date(pg.date).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }), vs: (pg.homeProTeamId === proId ? 'vs ' : '@') + (op ? op.ab : '?') };
+}
 // Sync half: turns the last good ESPN data plus the current NFL games into the league model. Runs every tick.
 function assembleFantasy(raw, ck, nflByAb) {
   const { st, d, sp } = raw;
@@ -562,24 +662,7 @@ function assembleFantasy(raw, ck, nflByAb) {
   const myId = pk || (byOwner != null ? Number(byOwner) : null);
   const now = Date.now();
 
-  const gameOf = proId => {
-    const ab = (proMap[proId] && proMap[proId].ab) || PRO[proId] || '';
-    // The NFL scoreboard keeps showing last week's finished games for a day or two after the fantasy week has rolled over. A game from
-    // another week is not this player's game: using it marked every starter FINAL with 0 points before the new week had kicked off.
-    const g0 = nflByAb[ab], g = g0 && (g0.stype == null || g0.stype === 2) && (g0.wk == null || g0.wk === sp) ? g0 : null;
-    if (g) {
-      const home = g.home.ab === ab, o = home ? g.away : g.home;
-      const state = g.state === 'pre' ? 'PRE' : g.state === 'post' ? 'FINAL' : 'LIVE';
-      const kick = new Date(g.date).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
-      return { ab, gid: g.id, state, frac: fracLeft(g), kick, kickTs: new Date(g.date).getTime(), vs: (home ? 'vs ' : '@') + o.ab, clock: g.detail };
-    }
-    const pg = proMap[proId] && ((proMap[proId].games[sp] || proMap[proId].games[String(sp)] || [])[0]);
-    if (!pg) return { ab, gid: null, state: 'BYE', frac: 0, vs: 'bye', kick: '' };
-    const hrs = (now - pg.date) / 3.6e6;
-    const state = hrs < 0 ? 'PRE' : hrs > 3.4 ? 'FINAL' : 'LIVE';
-    const op = proMap[pg.homeProTeamId === proId ? pg.awayProTeamId : pg.homeProTeamId];
-    return { ab, gid: null, state, frac: state === 'PRE' ? 1 : state === 'FINAL' ? 0 : Math.max(0.05, 1 - hrs / 3.15), kick: new Date(pg.date).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }), vs: (pg.homeProTeamId === proId ? 'vs ' : '@') + (op ? op.ab : '?') };
-  };
+  const gameOf = proId => proGame(proId, nflByAb, sp, now);
   const pick = o => { if (!o) return null; const st = {}, ap = {}; for (const id of MP.STAT_IDS) { if (o.stats && o.stats[id] != null) st[id] = o.stats[id]; if (o.appliedStats && o.appliedStats[id] != null) ap[id] = o.appliedStats[id]; } return { st, ap }; };
   scoreW = MP.weightsFrom(st.settings);
   const pl = e => {
@@ -787,15 +870,22 @@ const LOOPS = {
     try { kalC = { t: Date.now(), v: await loadKalshi() }; srcOk('kalshi'); } catch (e) { srcFail('kalshi', e); }
   }, () => 4000),
   meta: mkLoop(fantasyRun(fetchFantasyMeta, 'meta'), () => 60000),
-  score: mkLoop(fantasyRun(fetchFantasyScore, 'score'), () => (anyLive() ? 2000 : 10000))
+  score: mkLoop(fantasyRun(fetchFantasyScore, 'score'), () => (anyLive() ? 2000 : 10000)),
+  // free agents: 6 player-pool requests; quick retries only until the first list for this week has loaded
+  fa: mkLoop(async () => {
+    const ck = await espnCookies(); if (!haveCookies(ck) || !stCache) return;
+    const ep = epoch;
+    try { await fetchFreeAgents(ck); if (ep === epoch) faErr = null; }
+    catch (e) { if (ep === epoch) faErr = plain('espn', e); if (Date.now() - (failLogged.fa || 0) >= 60000) { failLogged.fa = Date.now(); LOG('free agents failed:', e && e.message); } }
+  }, () => (faC && stCache && faC.sp === stCache.v.scoringPeriodId ? (anyLive() ? 120000 : 300000) : faErr ? 30000 : 5000))
 };
 const kickAll = () => Promise.all([LOOPS.nfl.go(), LOOPS.kalshi.go(), LOOPS.meta.go(), LOOPS.score.go()]);
-const startLoops = () => { loopsOn = true; kickAll(); };
+const startLoops = () => { loopsOn = true; kickAll(); LOOPS.fa.go(); };
 
 // Forget everything that belongs to the previous league, season or account (league/season change, logout, account switch).
 function resetLeagueData(why) {
   epoch++;
-  stCache = null; proMap = null; proSp = null; seasonCache = null; scoreC = null; lastH = null; fantasyErr = null;
+  stCache = null; proMap = null; proSp = null; seasonCache = null; scoreC = null; lastH = null; fantasyErr = null; faC = null; faView = null; faErr = null;
   for (const k in espnBad) delete espnBad[k];
   feed.length = 0; feedWeek = null; feedPrimed = false; focusTid = null; prevSnap = null;
   for (const o of [lastAct, histMem, logCache, sxById]) for (const k in o) delete o[k];
@@ -836,6 +926,11 @@ function resetLeagueData(why) {
 //   season     adds assumptions (plain sentence on who is left out of the lineup), degraded ('playoff weeks beyond the NFL schedule' when set),
 //              rounds may differ in length (bracket.rounds[].name carries each round's weeks).
 //   gamelog rows for a K or D/ST add brk { head, items:[{ l, n, pts, text }] } when the weekly entry has appliedStats.
+//   fa         free agents (freeagents.js): { t (ms the ESPN list was read, null while loading), week, loading, err (plain string | null), rows, dst }.
+//              rows = available skill players and kickers, dst = every D/ST (status 'T' + owner when rostered). Each row: best (the headline
+//              number) and src ('market' Kalshi prop ladders | 'model' D/ST model | 'espn' | 'final' | 'bye'), espn, avg, own, ownChg, status
+//              ('FA' | 'W' waivers | 'T'), mkt { mean, p10, p90, quality, cov, asOf }, ff (Kalshi fantasy-points line, Sleeper scoring),
+//              model { mean, p10, p90, src, oppPts, parts, tiers, tdP, asOf } (D/ST only), up { d, n, slot, val } vs my weakest eligible starter.
 //   errors     also 'Settings file was unreadable and has been reset' (once) and 'Fantasy Live had a problem reading the latest data' (a failed build repeats the last good snapshot with this appended).
 async function buildSnapshot() {
   const t0 = Date.now();
@@ -1003,6 +1098,9 @@ async function buildSnapshot() {
     snap.props = { me: build(snap.me), op: build(snap.op) };
   }
 
+  // free agents and D/ST projections (see freeagents.js); built after the roster's market projections so "vs your starter" can use them
+  if (F) { try { snap.fa = buildFA(F, nfl, nflByAb); } catch (e) { if (Date.now() - (failLogged.faView || 0) >= 60000) { failLogged.faView = Date.now(); LOG('free agents view error', e && e.stack); } } }
+
   snap.sources = { espn: sourceView('espn'), nfl: sourceView('nfl'), kalshi: sourceView('kalshi'), pm: sourceView('pm') };
   if (snap.auth === 'notMember') snap.errors.push(`This ESPN account is not a member of league ${cfg.leagueId}`);
   else if (snap.auth === 'leagueNotFound') snap.errors.push(`League ${cfg.leagueId} was not found for season ${cfg.season}`);
@@ -1101,7 +1199,7 @@ else {
     session.fromPartition(PART).cookies.on('changed', (_e, c, _cause, removed) => {
       if (!removed && c.name === 'espn_s2' && loginWin && !loginWin.isDestroyed()) setTimeout(() => { if (loginWin && !loginWin.isDestroyed()) loginWin.close(); }, 2500);
     });
-    ipcMain.handle('refresh', () => tick(true));
+    ipcMain.handle('refresh', () => { LOOPS.fa.go(); return tick(true); });
     ipcMain.handle('drive', (_e, gid, id) => { const L = drivesCache[gid] || []; return L.find(x => x.id === id) || null; });
     ipcMain.handle('focus', (_e, tid) => { focusTid = Number(tid) || null; tick(true); });
     ipcMain.handle('gamelog', async (_e, id) => { try { return await gameLog(id); } catch (e) { return { error: e.message, rows: [] }; } });
