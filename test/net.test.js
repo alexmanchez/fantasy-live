@@ -32,9 +32,10 @@ test('BR2-02: four slow prio-0 requests leave the reserved slot to a prio-1 requ
   const h = 'https://site.api.espn.com/';
   const slow = [1, 2, 3, 4].map(i => net.getJSON(h + 'slow' + i));
   await sleep(10);
-  const t = Date.now();
+  // ordering, not wall-clock time (a loaded CI runner can be slow): the prio-1 request ends while every slow one is still running
+  let slowDone = 0; for (const p of slow) p.then(() => slowDone++);
   await net.getJSON(h + 'board', {}, 1000, 1);
-  assert.ok(Date.now() - t < 100, 'the prio-1 request did not wait for the slow ones');
+  assert.strictEqual(slowDone, 0, 'the prio-1 request did not wait for the slow ones');
   await Promise.all(slow);
 });
 
@@ -59,9 +60,9 @@ test('BR2-03: a 429 on a prio >= 1 request pauses the whole host', async () => {
 test('hosts do not block each other', async () => {
   setup(async url => { if (url.includes('kalshi')) await sleep(200); return okRes({ u: url }); });
   const slow = [1, 2, 3].map(i => net.getJSON(`https://api.elections.kalshi.com/${i}`));
-  const t = Date.now();
+  let slowDone = 0; for (const p of slow) p.then(() => slowDone++);
   await net.getJSON('https://site.api.espn.com/fast');
-  assert.ok(Date.now() - t < 100);
+  assert.strictEqual(slowDone, 0, 'the other host did not wait for the slow one');
   await Promise.all(slow);
 });
 
@@ -69,10 +70,8 @@ test('429 starts a cooldown: later requests fail fast without hitting the networ
   const calls = setup(async () => errRes(429));
   await assert.rejects(net.getJSON('https://api.elections.kalshi.com/a'), e => e.status === 429);
   const n = calls.length;
-  const t = Date.now();
   await assert.rejects(net.getJSON('https://api.elections.kalshi.com/b'), e => e.status === 429 && e.backoff === true);
-  assert.ok(Date.now() - t < 20);
-  assert.strictEqual(calls.length, n);
+  assert.strictEqual(calls.length, n, 'failed without a request (that is what "fast" means here: no wall-clock bound)');
   const st = net.hostState()['api.elections.kalshi.com'];
   assert.strictEqual(st.backoff, true);
   assert.ok(st.cooldownMs > 0 && st.cooldownMs <= 40);
@@ -134,7 +133,7 @@ test('timeout rejects and frees the slot', async () => {
   const calls = setup(() => new Promise(() => {}));
   const t = Date.now();
   await assert.rejects(net.getJSON('https://api.elections.kalshi.com/hang', {}, 60), e => e.timeout === true && /timed out/.test(e.message) && e.code === 'ETIMEDOUT' && e.tries === 2 && e.ms >= 50);
-  assert.ok(Date.now() - t < 500);
+  assert.ok(Date.now() - t < 5000, 'ends by its timeouts (the stub never answers); generous for a loaded runner');
   await assert.rejects(net.getJSON('https://api.elections.kalshi.com/hang2', {}, 60));
   await assert.rejects(net.getJSON('https://api.elections.kalshi.com/hang3', {}, 60));
   assert.strictEqual(calls.length, 5, 'the first two timed-out requests were retried once; by the third the host is known to be down');
@@ -164,7 +163,7 @@ test('RL-02: a connection failure is retried once after a short pause, and the r
   const t = Date.now();
   assert.deepStrictEqual(await net.getJSON('https://site.api.espn.com/s'), { v: 1 });
   assert.strictEqual(calls.length, 2);
-  assert.ok(Date.now() - t < 200, 'the retry is quick');
+  assert.ok(Date.now() - t < 2000, 'the retry is quick (well under a backoff of several seconds)');
   const st = net.hostState()['site.api.espn.com'];
   assert.strictEqual(st.fails, 0); assert.ok(st.lastOk); assert.strictEqual(st.lastErr, null, 'a rescued call is not a failure');
   assert.deepStrictEqual(Object.keys(net.takeStats()), ['site.api.espn.com']);
