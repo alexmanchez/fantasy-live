@@ -312,3 +312,42 @@ test('d: all games final collapses into one-line rows with a Final group', () =>
   ]);
   expectClean(res);
 });
+
+// ---------- GameCast: the newest play only, touchdowns animate, the loop rests (SW-01, FT-03, FT-04, T-61) ----------
+// Adds a live drive to the first live game of d-four-live.json: the first `n` of these plays. The first is a kneel-down (nothing to animate),
+// the last a touchdown with its extra-point sentence. (A hidden test window gets only a few frames a second, so no step waits for an animation to end.)
+const GC_GAME = '401873088';
+const gcDrive = n => `const g = s.games.find(x => x.id === '${GC_GAME}');
+  const P = [[25, 24, 'J.Allen kneels to NYG 24 for -1 yards.', 'Rush'], [24, 42, 'J.Allen pass short right to K.Shakir to NYG 42 for 18 yards.', 'Pass Reception'], [42, 42, 'J.Allen pass incomplete deep left.', 'Pass Incompletion'],
+    [42, 42, 'J.Allen pass incomplete deep left.', 'Pass Incompletion'], [42, 60, 'J.Cook left end to IND 40 for 18 yards.', 'Rush'], [60, 88, 'J.Allen pass deep middle to K.Shakir to IND 12 for 28 yards.', 'Pass Reception'],
+    [88, 100, 'J.Allen pass short right to K.Shakir for 12 yards, TOUCHDOWN. T.Bass extra point is GOOD, Center-R.Ferguson, Holder-T.Doman.', 'Passing Touchdown']];
+  g.drive = { id: 'd1', away: true, start: 25, live: true, desc: '${n} plays', result: '', plays: P.slice(0, ${n}).map(([a, b, t, ty], i) => ({ s: a, e: b, y: b - a, t, ty, dd: '1st & 10', sc: i === 6 })) };`;
+const peek = `window.GC.peek('g${GC_GAME}')`;
+
+test('gamecast: the loop rests when nothing animates, and a touchdown whose text carries the extra point animates', () => {
+  const res = run([
+    { send: 'd-four-live.json', mut: gcDrive(1) },
+    { click: `#games .gc[data-gid="${GC_GAME}"]` },
+    { exists: `.gcast[data-gcg="${GC_GAME}"]` },
+    { eval: `(() => { const p = ${peek}; return p.playing === null && p.queued === 0 && p.looping === false; })()` },   // a kneel-down: drawn once, then no frames
+    { send: 'd-four-live.json', mut: gcDrive(7) },
+    { eval: `(() => { const p = ${peek}; return p.playing === 6 && p.queued === 0 && p.looping === true; })()` }
+  ]);
+  expectClean(res);
+});
+
+test('gamecast: plays that arrive while the tab is hidden are not replayed one after another', () => {
+  const res = run([
+    { send: 'd-four-live.json', mut: gcDrive(1) },
+    { click: `#games .gc[data-gid="${GC_GAME}"]` },
+    { exists: `.gcast[data-gcg="${GC_GAME}"]` },
+    { click: '#nSeason' },
+    { send: 'd-four-live.json', mut: gcDrive(2) }, { send: 'd-four-live.json', mut: gcDrive(3) },
+    { send: 'd-four-live.json', mut: gcDrive(4) }, { send: 'd-four-live.json', mut: gcDrive(5) }, { send: 'd-four-live.json', mut: gcDrive(6) },
+    { eval: `(() => { const p = ${peek}; return p.queued <= 1 && p.playing === null && p.looping === false; })()` },
+    { click: '#nMatch' },
+    { send: 'd-four-live.json', mut: gcDrive(6) },
+    { eval: `(() => { const p = ${peek}; return p.queued === 0 && p.playing === 5; })()` }    // the newest only, never plays 1 to 4
+  ]);
+  expectClean(res);
+});

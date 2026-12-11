@@ -47,8 +47,8 @@ const textOf = s => `(() => { const e = document.querySelector(${JSON.stringify(
 const themeNow = `(document.documentElement.dataset.theme === 'light' ? 'light' : 'dark')`;
 
 // poll a condition for up to 4 s
-async function poll(fn) {
-  const end = Date.now() + 4000;
+async function poll(fn, ms = 4000) {
+  const end = Date.now() + ms;
   for (;;) {
     if (await fn()) return true;
     if (Date.now() > end) return false;
@@ -61,6 +61,7 @@ async function step(win, st) {
   if (st.send) {
     const s = JSON.parse(fs.readFileSync(path.resolve(FIX, st.send), 'utf8'));
     s.t = Date.now();
+    if (st.mut) new Function('s', 'now', st.mut)(s, s.t);   // test-only: edit the fixture before it is sent (source text from the plan)
     fa.last = s; fa.win = win;
     win.webContents.send('data', withFa(s));
     await sleep(250);
@@ -97,6 +98,10 @@ async function step(win, st) {
     if (!ok) return `${sel} text lacks ${JSON.stringify({ includes, re })}: ${JSON.stringify(t.slice(0, 160))}`;
     if (notRe && new RegExp(notRe, 'i').test(t)) return `${sel} text matches ${notRe}: ${JSON.stringify(t.slice(0, 160))}`;
     return null;
+  }
+  if (st.eval) {   // a page expression that must become deeply equal to `want` (default true) within `ms` (default 4 s)
+    const want = JSON.stringify('want' in st ? st.want : true), get = async () => JSON.stringify(await js(win, st.eval));
+    return (await poll(async () => (await get()) === want, st.ms)) ? null : `${st.eval}: got ${await get()}, wanted ${want}`;
   }
   return `unknown step ${JSON.stringify(st)}`;
 }
