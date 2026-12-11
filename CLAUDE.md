@@ -21,7 +21,9 @@ Kalshi and Polymarket directly.
 Main process (repo root):
 - `main.js` — Electron main. Background loops refresh each source into caches; `tick` (every 1 s) → `buildSnapshot` only assembles
   cached values (it never awaits the network) and sends the snapshot to the renderer over IPC `data`. The "SNAPSHOT CONTRACT" comment
-  above `buildSnapshot` documents `seq`, `sources`, `auth`, `stale`, `teams`, `myId`, `needTeam`, `bye`, `errors`, `hist`.
+  above `buildSnapshot` documents `seq`, `sources`, `auth`, `stale`, `teams`, `myId`, `needTeam`, `bye`, `errors`, `hist`, `feed[]`.
+  The point feed (`feedChange`, the play ring, `playMatches`) attaches a play to a point change only when the play fits it, and lists
+  changes seen after a gap in the score readings as quiet catch-up items; tested by `test/feed.test.js`.
 - `net.js` — request scheduler behind `getJSON`: per-host concurrency caps, exponential backoff on 429/503 (honours Retry-After),
   in-flight de-duplication, timeout. Pure Node, tested by `test/net.test.js`.
 - `mktprice.js` — the one pricing rule (`fair()`: mid of a two-sided book, else last trade clamped into the quote, else no price) and the
@@ -72,6 +74,9 @@ Renderer (`index.html` loads `theme.js`, `morphdom.js` and one ES-module entry, 
 - All network calls go through `net.getJSON` in the main process, so rate limits and backoff apply. Never fetch from the renderer.
 - Every renderer DOM write goes through `setH(el, html)` (morphdom patching = no flicker). Never assign `innerHTML`. Escape with `esc()`.
 - A failing source must not blank the UI: serve last good data and report it through `snap.sources` / `snap.stale`.
+- The feed never guesses: no play text unless it names the player and fits the change, no celebration or desktop notification for
+  catch-up items, negative changes or a touchdown that was taken back. One celebration per play.
+- A game card shows one source at a time (`mg()` in `games.js`: Kalshi when fresh, else ESPN) for score, clock, down, possession, red zone.
 - Market numbers say what they are: show the fair price `p` with its `src`, label every change with its baseline, label model output as model output.
 - Never commit secrets or real league data. ESPN cookies live only in Electron's userData. The repo is public: no leaguemates' names
   in code, tests, fixtures or reports (test fixtures use "Team A".."Team L").
