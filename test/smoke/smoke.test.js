@@ -512,3 +512,12 @@ test('hero: between game windows the matchup is IN PROGRESS, not UPCOMING', () =
   ]);
   expectClean(res);
 });
+
+test('final game rows: every player chip is shown whole (SW-10)', () => {
+  const res = run([
+    { send: 'snapshot-final.json' },
+    { count: { sel: '#games .gfr .gfr-p .pc', min: 3 } },
+    { eval: `[...document.querySelectorAll('#games .gfr')].every(r => { const b = r.getBoundingClientRect(); return [...r.querySelectorAll('.pc')].every(c => { const q = c.getBoundingClientRect(); return q.width > 0 && q.left >= b.left - 1 && q.right <= b.right + 1 && q.bottom <= b.bottom + 1; }); })` }
+  ]);
+  expectClean(res);
+});

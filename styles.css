@@ -338,7 +338,7 @@ td.r,th.r{text-align:right}
 .gfr-s.w{color:var(--tx);font-weight:700}
 .gfr-s img{width:18px;height:18px}
 .gfr-s b{font-variant-numeric:tabular-nums}
-.gfr-p{display:flex;gap:4px;min-width:0;overflow:hidden;margin-left:auto}
+.gfr-p{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px;min-width:0;flex:1 1 0;margin-left:auto}   /* chips wrap to a second line, never cut mid-number */
 .gfr-p .pc{flex:none;padding:1px 7px}
 .tk{display:grid;grid-template-columns:1fr auto auto;gap:4px 10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line);font-size:12px;font-variant-numeric:tabular-nums}
 .tk:last-child{border-bottom:0}
