@@ -32,6 +32,8 @@ Main process (repo root):
 - `freeagents.js` — free agents: the ESPN player-pool filter, parsing, and the rows of the Free agents tab (one headline number per player, `src` says
   whether it is market, model, ESPN or final; "vs your starter"). `dstproj.js` — D/ST model: opponent score distribution from Kalshi team totals
   (or spread/total), touchdowns scaled by the game's D/ST-TD market, the rest from ESPN's projected stats, league scoring. Both pure, `test/freeagents.test.js`.
+- `liveproj.js` — the one rule for "projected" points (player and team): points so far + ESPN's projection for the time left, a live D/ST from
+  the live D/ST model in `dstproj.js`. ESPN's own team projection is a separate number, always labelled ESPN's. Tested by `test/freeagents.test.js`.
 - `seasonsim.js` — season Monte Carlo (any playoff size, ties, real playoff results once played), week-in-progress standings,
   game-log rows, K and D/ST breakdowns. Pure, tested by `test/season.test.js`.
 - `preload.js` — exposes `window.fl` (onData, refresh, focus, login, logout, getCfg, setCfg, player, gamelog, faopen, mhist, history, drive, fullscreen, open).

@@ -4,14 +4,17 @@
 // Each available player gets one headline number, `best`, and `src` says what it is:
 //   'market'  market-implied projection from Kalshi prop ladders (mktproj.js), league scoring
 //   'model'   D/ST model: opponent score from Kalshi team totals or spread/total, the rest from ESPN (dstproj.js)
-//   'espn'    ESPN's projection (no usable market for this player)
+//   'espn'    ESPN's projection (no usable market for this player; only before kickoff)
+//   'live'    in progress, no market: the app's own estimate (points so far + ESPN's projection for the time left), not ESPN's number
 //   'final'   the game is over: actual points
+// A D/ST in progress is 'model' too: the live D/ST model (dstproj.projectLive), row.model = { mean, p10, p90, live: true, oppPts, oppSrc }.
 // A player whose game is in progress keeps the same rule (the market projection is live); `up` compares a player who has not
 // kicked off with the weakest starter he could replace on my team (an empty lineup slot or a starter on bye counts as 0), same kind of number on both sides where there is one.
 //
 // Pure module: no Electron, no network. main.js fetches and injects the game / market lookups; tested by test/freeagents.test.js.
 const MP = require('./mktproj');
 const DST = require('./dstproj');
+const LP = require('./liveproj');
 const { pickProps } = require('./mktprice');
 
 const POS = { 1: 'QB', 2: 'RB', 3: 'WR', 4: 'TE', 5: 'K', 16: 'D/ST' };
@@ -64,7 +67,7 @@ function sleeperLine(items) {
 
 /**
  * @param o { rows: parse() records (available skill players and kickers, plus every D/ST), sp, w: mktproj weights, scoringItems,
- *            gameOf(proId) -> { ab, gid, state: 'PRE'|'LIVE'|'FINAL'|'BYE', frac, vs, kick, kickTs, clock },
+ *            gameOf(proId) -> { ab, gid, state: 'PRE'|'LIVE'|'FINAL'|'BYE', frac, vs, kick, kickTs, clock, oppPts?, oppFinal? (in progress) },
  *            propsOf(g) -> Kalshi prop rows for that game (or null), dstOf(g) -> { totals, td, implied: { [ab]: pts }, asOf } (or null),
  *            oppOf(g) -> opponent abbreviation, kc(ab) -> Kalshi team code, teams: { id: { abbrev, name } }, myId,
  *            starters: [{ id, n, pid, slot, slotName, state, val }] my lineup (val = that starter's own projection) }
@@ -76,11 +79,13 @@ function view(o) {
     inj: r.inj && r.inj !== 'ACTIVE' ? r.inj : '', out: r.out, status: r.onTeamId ? 'T' : r.status === 'WAIVERS' ? 'W' : 'FA', waiverAt: r.status === 'WAIVERS' ? r.waiverAt : null,
     own: r.own == null ? null : r1(r.own), ownChg: r.ownChg == null ? null : r1(r.ownChg), avg: r.avg == null ? null : r1(r.avg),
     act: r.a ? r.a.appliedTotal || 0 : 0, espn: r.pr && typeof r.pr.appliedTotal === 'number' ? r1(r.pr.appliedTotal) : null, head: head(r, g.ab) });
-  const settle = (x, g) => {   // the headline number when no market or model applies
-    if (g.state === 'FINAL') { x.best = r1(x.act); x.src = 'final'; }
-    else if (g.state === 'BYE') { x.best = 0; x.src = 'bye'; }
-    else if (g.state === 'LIVE') { x.best = r1(x.act + (x.espn || 0) * (g.frac == null ? 1 : g.frac)); x.src = 'espn'; }
-    else { x.best = x.out ? 0 : x.espn; x.src = 'espn'; }
+  const dstW = DST.weights(o.scoringItems);
+  const settle = (x, g, r) => {   // the headline number when no market or pre-game model applies: the one projection rule (liveproj.js)
+    if (g.state === 'BYE') { x.best = 0; x.src = 'bye'; return; }
+    if (g.state === 'PRE') { x.best = x.out ? 0 : x.espn; x.src = 'espn'; return; }
+    const v = liveOf(r, g, dstW);
+    x.best = r1(v.live); x.src = v.src;
+    if (v.model) x.model = { mean: v.model.mean, p10: v.model.p10, p90: v.model.p90, live: true, oppPts: v.model.oppPts, oppSrc: v.model.oppSrc };
   };
 
   // every D/ST first: the model needs the other defense's touchdown expectation
@@ -91,7 +96,7 @@ function view(o) {
     const x = base(r, g);
     x.owner = r.onTeamId ? (teams[r.onTeamId] ? teams[r.onTeamId].abbrev || teams[r.onTeamId].name : 'Rostered') : '';
     x.mine = !!r.onTeamId && r.onTeamId === o.myId;
-    settle(x, g);
+    settle(x, g, r);
     const c = dstCalc(o, r, g, opp => tdByAb[opp]), ff = sleeperLine(c.items);
     if (ff) x.ff = ff;
     if (c.model) { x.model = c.model; x.best = c.model.mean; x.src = 'model'; }
@@ -100,7 +105,7 @@ function view(o) {
 
   const rows = (o.rows || []).filter(r => r.pos !== 'D/ST' && !r.onTeamId).map(r => {
     const g = o.gameOf(r.proId), x = base(r, g);
-    settle(x, g);
+    settle(x, g, r);
     const c = skillCalc(o, r, g), ff = sleeperLine(c.items);
     if (ff) x.ff = ff;
     if (c.m) { const m = c.m; x.mkt = { mean: m.mean, floor: m.floor, ceil: m.ceil, p10: m.p10, p90: m.p90, quality: m.quality, cov: m.cov, asOf: c.asOf }; x.best = m.mean; x.src = 'market'; }
@@ -121,6 +126,9 @@ function view(o) {
   return { rows: rows.sort(by), dst: dst.sort(by) };
 }
 
+// The one projection rule applied to a parse() record.
+const liveOf = (r, g, dstW) => LP.playerLive({ pos: r.pos, out: r.out, act: r.a ? r.a.appliedTotal || 0 : 0, proj: r.pr ? r.pr.appliedTotal || 0 : 0, g, name: r.full,
+  dst: g.state === 'LIVE' && r.pos === 'D/ST' ? { w: dstW, ap: r.a && r.a.appliedStats, ast: r.a && r.a.stats, st: r.pr && r.pr.stats } : null });
 // The pieces view() and player() share: one skill player's market projection, one D/ST's model.
 function skillCalc(o, r, g) {
   if (r.pos === 'K' || r.pos === 'D/ST' || r.out || (g.state !== 'PRE' && g.state !== 'LIVE')) return { items: [], m: null, skip: [] };
@@ -155,13 +163,14 @@ function player(o, id) {
   const r = (o && o.rows || []).find(x => x.id === id);
   if (!r) return null;
   const g = o.gameOf(r.proId), act = r.a ? r.a.appliedTotal || 0 : 0, proj = r.pr ? r.pr.appliedTotal || 0 : 0, teams = o.teams || {};
-  const live = g.state === 'FINAL' || g.state === 'BYE' ? act : g.state === 'PRE' ? (r.out ? 0 : proj) : act + proj * (g.frac == null ? 1 : g.frac);
-  const p = { id: r.id, brk: null, n: r.n, full: r.full, pid: r.pid, pos: r.pos, slot: null, slotName: r.pos, act, proj, live, rem: Math.max(0, live - act), g, out: r.out, inj: r.inj || '', head: head(r, g.ab),
+  const lv = liveOf(r, g, DST.weights(o.scoringItems)), live = lv.live;
+  const p = { id: r.id, brk: null, n: r.n, full: r.full, pid: r.pid, pos: r.pos, slot: null, slotName: r.pos, act, proj, live, liveSrc: lv.src, rem: Math.max(0, live - act), g, out: r.out, inj: r.inj || '', head: head(r, g.ab),
     fa: { status: r.onTeamId ? 'T' : r.status === 'WAIVERS' ? 'W' : 'FA', owner: r.onTeamId && teams[r.onTeamId] ? teams[r.onTeamId].name || teams[r.onTeamId].abbrev : '' } };
   if (r.pos === 'D/ST') {
     const other = {}; for (const x of o.rows) if (x.pos === 'D/ST' && x.pr) other[o.gameOf(x.proId).ab] = DST.tdMean(x.pr.stats);
     const c = dstCalc(o, r, g, opp => other[opp]);
     if (c.model) p.model = c.model;
+    else if (lv.model) p.liveModel = lv.model;
     return { p, items: c.items };
   }
   const c = skillCalc(o, r, g);

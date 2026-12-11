@@ -1,6 +1,6 @@
 /* Matchup page: render(), hero, ESPN win-probability chart, matchup strip, insights, league and standings widgets, head-to-head lineups. */
 
-import { setH, $, C, esc, f1, fmt1, pc, logOnce, RB, PR, ageWords } from './core.js';
+import { setH, $, C, esc, f1, fmt1, pc, logOnce, RB, PR, ageWords, PROJ_TIP } from './core.js';
 import { S, view, setView, setSelGame, viewingOther } from './state.js';
 import { renderGames } from './games.js';
 import { renderMarket, refreshModal } from './markets.js';
@@ -43,11 +43,12 @@ function renderViewing() {
   setH($('gTitle'), v ? `${esc(d.me.name)}'s games` : 'Your games');
 }
 
-const proj = t => t.espn ?? t.live;
-// one headline projection per team (ESPN's live number), then only the numbers that add something
+// A team's projected total is the same number everywhere (hero, lineup total, league scoreboard, standings): the app's own rule, see PROJ_TIP.
+const proj = t => t.live ?? t.espn;
+// one headline projection per team, then only the numbers that add something (ESPN's own live number under ESPN's name)
 function projCol(t) {
-  const out = [`<div><span class="pjl">Projected</span> <b>${f1(proj(t))}</b> <span class="pjs">${t.espn != null ? 'ESPN' : 'live'}</span></div>`];
-  if (t.espn != null && t.live != null && Math.abs(t.live - t.espn) > 0.05) out.push(`<div class="pj2" title="Points scored plus ESPN's projection scaled by the game time left.">Live, time-weighted <b>${f1(t.live)}</b></div>`);
+  const out = [`<div title="${esc(PROJ_TIP)}"><span class="pjl">Projected</span> <b>${f1(proj(t))}</b></div>`];
+  if (t.espn != null && t.live != null && Math.abs(t.live - t.espn) > 0.05) out.push(`<div class="pj2" title="ESPN's own live projection for this team.">ESPN projects <b>${f1(t.espn)}</b></div>`);
   if (t.mktN > 0 && t.mkt != null) {
     const age = t.mktAsOf ? Date.now() - t.mktAsOf : null, pre = age != null && age > 1800000 && !(t.S || []).some(x => x.g.state === 'LIVE');
     const thin = (t.S || []).filter(x => x.mkt && x.mkt.quality === 'thin').length;
@@ -103,7 +104,7 @@ function renderInsights() {
   const lbl = g => esc(`${g.away.ab} @ ${g.home.ab}`);
   const roots = bg.filter(x => x.net > 0).sort((a, b) => b.net - a.net).slice(0, 3);
   const sweats = bg.filter(x => x.net < 0).sort((a, b) => a.net - b.net).slice(0, 3);
-  const gap = (d.op.espn ?? d.op.live) - (d.me.espn ?? d.me.live);
+  const gap = proj(d.op) - proj(d.me);
   let html = `<div class="h"><span>${mine ? 'What you need' : 'What this team needs'}</span></div><div class="ins">`;
   const who = mine ? 'You need' : `${esc(d.me.name)} needs`;
   html += gap > 0 ? `<div class="al warn">${who} <b>${f1(gap)}</b> more points than projected.</div>` : `<div class="al good">${mine ? 'Projected' : esc(d.me.name) + ' projected'} to win by <b>${f1(-gap)}</b>.</div>`;
@@ -123,7 +124,7 @@ const teamLogo = t => { const ini = esc(((t && t.name) || '?').split(/\s+/).map(
 function renderLeague() {
   const d = S;
   if (!d.league) { setH($('league'), ''); setH($('standings'), ''); return; }
-  setH($('league'), `<div class="h"><span>League scoreboard</span><span class="sm hsub">score · projected · select a matchup to view it</span></div><table>${d.league.map(m => {
+  setH($('league'), `<div class="h"><span>League scoreboard</span><span class="sm hsub" title="${esc(PROJ_TIP)}">score · projected · select a matchup to view it</span></div><table>${d.league.map(m => {
     const mine = m.h.id === d.myId || m.a.id === d.myId;
     const r = (t, o) => `<div class="lgr"><span class="tnm ${t.live > o.live ? '' : 'mut'}">${teamLogo(t)}<span class="ell">${esc(t.name)}</span></span><span class="nw"><b>${f1(t.act)}</b> <span class="mut">projected ${f1(t.live)}</span></span></div>`;
     return `<tr class="${mine ? 'me-row' : ''} clk2" ${RB} data-mu="${esc(mine ? d.myId : m.h.id)}"><td>${r(m.h, m.a)}${r(m.a, m.h)}</td></tr>`;
@@ -214,7 +215,7 @@ function h2hTable(me, op, bench) {
   for (let i = 0; i < Math.max(A.length, B.length); i++) bn.push(['BN', A[i], B[i]]);
   return `<table class="h2h"><thead><tr><th>${esc(me.name)}</th><th class="pp">pts</th><th class="sl"><span class="vh">Slot</span></th><th class="pp lt">pts</th><th class="rt">${esc(op.name)}</th></tr></thead><tbody>
     ${rows.map(r => row(r)).join('')}
-    <tr class="tot"><td><b>Total</b> <span class="mut sm">Projected ${f1(me.espn ?? me.live)}</span></td><td class="pp"><span class="pts big2">${f1(me.act)}</span></td><td class="sl"></td><td class="pp lt"><span class="pts big2">${f1(op.act)}</span></td><td class="rt"><span class="mut sm">Projected ${f1(op.espn ?? op.live)}</span> <b>Total</b></td></tr>
+    <tr class="tot"><td><b>Total</b> <span class="mut sm">Projected ${f1(proj(me))}</span></td><td class="pp"><span class="pts big2">${f1(me.act)}</span></td><td class="sl"></td><td class="pp lt"><span class="pts big2">${f1(op.act)}</span></td><td class="rt"><span class="mut sm">Projected ${f1(proj(op))}</span> <b>Total</b></td></tr>
     ${bench ? bn.map(r => row(r, true)).join('') : ''}
     </tbody></table>`;
 }

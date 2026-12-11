@@ -1,6 +1,6 @@
 /* Players page: list, player page, bios and game log. */
 
-import { setH, $, C, esc, f1, RB, PR } from './core.js';
+import { setH, $, C, esc, f1, RB, PR, liveTip } from './core.js';
 import { S, view, selPlayer, setSelPlayer, faSel, setFaSel, setView } from './state.js';
 import { dstModelH } from './freeagents.js';
 import { mktTip, pts, stat } from './matchup.js';
@@ -119,7 +119,7 @@ async function renderPlayer(el, p) {
     <div class="card tw" style="margin-top:14px">
       <div class="twl">
         <div class="h"><span>This week</span></div>
-        <div style="display:flex;gap:26px;align-items:flex-end"><div><div class="mut sm">Fantasy pts</div><div class="pts" style="font-size:52px">${f1(p.act)}</div></div><div><div class="mut sm">ESPN projected</div><div class="pts" style="font-size:30px">${f1(p.proj)}</div></div><div><div class="mut sm" title="Points scored plus ESPN's projection scaled by the game time left.">Live projected</div><div class="pts" style="font-size:30px">${f1(p.live)}</div></div>${p.mkt ? `<div data-mkp="${esc(p.id)}" ${RB} class="mkl" title="${esc(mktTip(p.mkt))} Select for the breakdown."><div class="mut sm">Market projected</div><div class="pts cmk" style="font-size:30px">${f1(p.mkt.mean)} <span class="sm dim bandtxt">${termH('likely range', 'P10–P90: 80% of simulated outcomes fall in this range')} ${f1(p.mkt.p10 ?? p.mkt.floor)}–${f1(p.mkt.p90 ?? p.mkt.ceil)}</span>${p.mkt.quality === 'thin' ? ' <i class="mtag thin" title="Few or wide market prices behind this projection">thin market</i>' : ''}</div></div>` : ''}</div>
+        <div style="display:flex;gap:26px;align-items:flex-end"><div><div class="mut sm">Fantasy pts</div><div class="pts" style="font-size:52px">${f1(p.act)}</div></div><div><div class="mut sm">ESPN projected</div><div class="pts" style="font-size:30px">${f1(p.proj)}</div></div><div><div class="mut sm" title="${esc(liveTip(p))}">${p.liveSrc === 'model' ? 'Live D/ST model' : 'Live projected'}</div><div class="pts" style="font-size:30px">${f1(p.live)}</div></div>${p.mkt ? `<div data-mkp="${esc(p.id)}" ${RB} class="mkl" title="${esc(mktTip(p.mkt))} Select for the breakdown."><div class="mut sm">Market projected</div><div class="pts cmk" style="font-size:30px">${f1(p.mkt.mean)} <span class="sm dim bandtxt">${termH('likely range', 'P10–P90: 80% of simulated outcomes fall in this range')} ${f1(p.mkt.p10 ?? p.mkt.floor)}–${f1(p.mkt.p90 ?? p.mkt.ceil)}</span>${p.mkt.quality === 'thin' ? ' <i class="mtag thin" title="Few or wide market prices behind this projection">thin market</i>' : ''}</div></div>` : ''}</div>
         <div style="margin-top:12px">${stat(p)}</div>
         ${bx.line || p.brk ? '' : '<div class="dim sm" style="margin-top:6px">No stats yet</div>'}
         <div class="h" style="margin-top:18px"><span>${esc(b.statsTitle || 'Season stats')}</span></div>
@@ -127,7 +127,7 @@ async function renderPlayer(el, p) {
       </div>
       <div class="twr">${g ? gamecast(g, 'p') : '<div class="mut">No game this week.</div>'}</div>
     </div>
-    ${isDst && (isFa || p.model) ? `<h2 class="side-h pv-sec">D/ST model <span class="mut sm">· this week's projection and the Kalshi prices behind it</span></h2>${dstModelH(p)}` : ''}
+    ${isDst && (isFa || p.model || p.liveModel) ? `<h2 class="side-h pv-sec">D/ST model <span class="mut sm">· this week's projection and the Kalshi prices behind it</span></h2>${dstModelH(p)}` : ''}
     ${vsEspnH(p)}
     <h2 class="side-h pv-sec">Kalshi props <span class="mut sm">· select a line for its price chart</span></h2>
     ${skipLine(p)}

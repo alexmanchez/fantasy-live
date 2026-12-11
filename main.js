@@ -8,6 +8,7 @@ const net = require('./net');
 const SIM = require('./seasonsim');
 const FA = require('./freeagents');
 const DST = require('./dstproj');
+const LP = require('./liveproj');
 const fs = require('fs'), fsp = fs.promises;
 
 // Keep the data folder stable (a packaged build named "Fantasy Live" would otherwise use a different one).
@@ -662,7 +663,13 @@ function proGame(proId, nflByAb, sp, now) {
     const home = g.home.ab === ab, o = home ? g.away : g.home;
     const state = g.state === 'pre' ? 'PRE' : g.state === 'post' ? 'FINAL' : 'LIVE';
     const kick = new Date(g.date).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
-    return { ab, gid: g.id, state, frac: fracLeft(g), kick, kickTs: new Date(g.date).getTime(), vs: (home ? 'vs ' : '@') + o.ab, clock: g.detail };
+    const G = { ab, gid: g.id, state, frac: fracLeft(g), kick, kickTs: new Date(g.date).getTime(), vs: (home ? 'vs ' : '@') + o.ab, clock: g.detail };
+    if (state === 'LIVE') {   // for the live D/ST model: the opponent's score now and, when fresh spread/total ladders are cached, its implied final score
+      G.oppPts = Number(o.score) || 0;
+      const lc = g.kalshi && lineCache[g.kalshi.suffix], ln = lc && lc.v && now - lc.t < 120000 ? MPR.applyScore(lc.v, g) : null, f = ln && (home ? ln.away : ln.home);
+      if (f != null) G.oppFinal = f;
+    }
+    return G;
   }
   const pg = proMap[proId] && ((proMap[proId].games[sp] || proMap[proId].games[String(sp)] || [])[0]);
   if (!pg) return { ab, gid: null, state: 'BYE', frac: 0, vs: 'bye', kick: '' };
@@ -694,6 +701,7 @@ function assembleFantasy(raw, ck, nflByAb) {
   const gameOf = proId => proGame(proId, nflByAb, sp, now);
   const pick = MP.pickStats;
   scoreW = MP.weightsFrom(st.settings);
+  const dstW = DST.weights(st.settings && st.settings.scoringSettings && st.settings.scoringSettings.scoringItems);
   const pl = e => {
     const pe = e.playerPoolEntry || {}, p = pe.player || {}, s = p.stats || [];
     const a = s.find(x => x.scoringPeriodId === sp && x.statSourceId === 0);
@@ -702,27 +710,25 @@ function assembleFantasy(raw, ck, nflByAb) {
     const proj = pr ? pr.appliedTotal : 0;
     const g = gameOf(p.proTeamId);
     const out = ['OUT', 'INJURY_RESERVE', 'SUSPENSION'].includes(p.injuryStatus);
-    let live;
-    if (g.state === 'BYE' || g.state === 'FINAL') live = act;
-    else if (g.state === 'PRE') live = out ? 0 : proj;
-    else live = act + proj * g.frac;
+    // the one projection rule (liveproj.js); a D/ST in progress uses the live D/ST model
+    const { live, src: liveSrc, model: liveModel } = LP.playerLive({ pos: POS[p.defaultPositionId], out, act, proj, g, name: p.fullName, dst: g.state === 'LIVE' && p.defaultPositionId === 16 ? { w: dstW, ap: a && a.appliedStats, ast: a && a.stats, st: pr && pr.stats } : null });
     const brk = breakdown(POS[p.defaultPositionId], a);
     sxById[p.id] = { a: pick(a), pr: pick(pr) };
-    return { id: p.id, brk, n: short(p.fullName || '?'), full: p.fullName || '?', pid: p.defaultPositionId, pos: POS[p.defaultPositionId] || '', slot: e.lineupSlotId, slotName: SLOT[e.lineupSlotId] || '', act, proj, live, rem: Math.max(0, live - act), g, out, inj: p.injuryStatus || '', head: p.id > 0 ? `https://a.espncdn.com/i/headshots/nfl/players/full/${p.id}.png` : `https://a.espncdn.com/i/teamlogos/nfl/500/${(proMap[p.proTeamId] && proMap[p.proTeamId].ab || PRO[p.proTeamId] || '').toLowerCase()}.png` };
+    return { id: p.id, brk, n: short(p.fullName || '?'), full: p.fullName || '?', pid: p.defaultPositionId, pos: POS[p.defaultPositionId] || '', slot: e.lineupSlotId, slotName: SLOT[e.lineupSlotId] || '', act, proj, live, liveSrc, ...(liveModel ? { liveModel } : {}), rem: Math.max(0, live - act), g, out, inj: p.injuryStatus || '', head: p.id > 0 ? `https://a.espncdn.com/i/headshots/nfl/players/full/${p.id}.png` : `https://a.espncdn.com/i/teamlogos/nfl/500/${(proMap[p.proTeamId] && proMap[p.proTeamId].ab || PRO[p.proTeamId] || '').toLowerCase()}.png` };
   };
   const side = s => {
     if (!s) return null;
     const ents = (s.rosterForCurrentScoringPeriod || s.rosterForMatchupPeriod || {}).entries || [];
     const P = ents.map(pl), S = P.filter(x => x.slot !== 20 && x.slot !== 21);
     const sum = k => S.reduce((a, x) => a + x[k], 0);
-    return { id: s.teamId, P, S, bn: P.filter(x => x.slot === 20), act: s.totalPointsLive != null ? s.totalPointsLive : sum('act'), sumAct: sum('act'), live: sum('live'), espnProj: s.totalProjectedPointsLive, winProb: s.winProbability,
+    return { id: s.teamId, P, S, bn: P.filter(x => x.slot === 20), act: s.totalPointsLive != null ? s.totalPointsLive : sum('act'), sumAct: sum('act'), live: 0, espnProj: s.totalProjectedPointsLive, winProb: s.winProbability,
       varr: S.reduce((a, x) => a + (x.rem > 0 ? Math.pow(0.5 * x.rem + 2.5, 2) : 0), 0),
       leftN: S.filter(x => x.g.state === 'PRE').length, liveN: S.filter(x => x.g.state === 'LIVE').length, doneN: S.filter(x => x.g.state === 'FINAL' || x.g.state === 'BYE').length };
   };
   const ms = (d.schedule || []).filter(m => m.matchupPeriodId === mp).map(m => {
     const h = side(m.home), a = side(m.away);
     if (h) h.act = Math.max(h.act, h.sumAct); if (a) a.act = Math.max(a.act, a.sumAct);
-    if (h) h.live = h.live + (h.act - h.sumAct); if (a) a.live = a.live + (a.act - a.sumAct);
+    if (h) h.live = LP.teamLive(h.S, h.act); if (a) a.live = LP.teamLive(a.S, a.act);   // the one team "projected" total
     let wp = 0.5, sd = 0;
     if (h && a) { sd = Math.sqrt(h.varr + a.varr); const diff = h.live - a.live; wp = sd < 0.5 ? (diff > 0 ? 1 : diff < 0 ? 0 : 0.5) : phi(diff / sd); }
     return { h, a, wp, sd };
@@ -962,6 +968,15 @@ function resetLeagueData(why) {
 //              model { mean, p10, p90, src, oppPts, parts, tiers, tdP, asOf } (D/ST only), up { d, n, slot, val, empty?, bye? } vs my weakest eligible starter (an empty lineup slot or a starter on bye counts as 0).
 //   faPlayer   the free agent (or D/ST) whose page is open (IPC faopen(id); null closes): a full player object like a roster player, with fa { status, owner },
 //              mkt (incl. det) or model; his prop items are in propsById. Absent when none is open.
+// December 2026 audit additions:
+//   player.live / side.live   the ONE "projected" number (liveproj.js): final or bye = points scored; not kicked off = ESPN's projection (0 when out);
+//              in progress = points so far + ESPN's projection x the share of the game left; a D/ST in progress = the live D/ST model
+//              (dstproj.projectLive). side.live = the sum over the starters. player.liveSrc says which: 'final' | 'bye' | 'espn' | 'live' | 'model';
+//              a D/ST in progress also carries liveModel { mean, p10, p90, oppNow, oppPts, oppSrc, banked, pa, ya, toCome }.
+//              side.espn is ESPN's own live team projection and is only ever shown under ESPN's name.
+//   player.g   in progress: + oppPts (the opponent's score now) and oppFinal (its final score implied by the cached Kalshi spread/total, when fresh).
+//   fa rows    src also 'live' (in progress, no market: the app's estimate, not ESPN's). A D/ST in progress is 'model' with
+//              model { mean, p10, p90, live: true, oppPts, oppSrc }.
 //   errors     also 'Settings file was unreadable and has been reset' (once) and 'Fantasy Live had a problem reading the latest data' (a failed build repeats the last good snapshot with this appended).
 async function buildSnapshot() {
   const t0 = Date.now();
@@ -1031,7 +1046,7 @@ async function buildSnapshot() {
       }
       snap.byGame = byGame;
     }
-    const slim = p => ({ id: p.id, brk: p.brk, n: p.n, full: p.full, pos: p.pos, slotName: p.slotName, act: p.act, proj: p.proj, live: p.live, g: p.g, head: p.head, out: p.out, inj: p.inj, box: p.box });
+    const slim = p => ({ id: p.id, brk: p.brk, n: p.n, full: p.full, pos: p.pos, slotName: p.slotName, act: p.act, proj: p.proj, live: p.live, liveSrc: p.liveSrc, g: p.g, head: p.head, out: p.out, inj: p.inj, box: p.box });
     const sideOut = sd => ({ id: sd.id, name: T[sd.id].name, logo: T[sd.id].logo, rec: `${T[sd.id].w}-${T[sd.id].l}`, streak: T[sd.id].streak, act: sd.act, live: sd.live, espn: sd.espnProj, winProb: sd.winProb, S: sd.S.map(slim), bn: sd.bn.map(slim) });
     snap.league = F.ms.filter(m => m.h && m.a).map(m => ({ h: sideOut(m.h), a: sideOut(m.a), wp: m.wp }));
     // point-change feed across the whole league

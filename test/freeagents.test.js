@@ -206,3 +206,60 @@ test('player: a D/ST carries the model with ESPN alongside each part and the tea
   assert.strictEqual(FA.player(ctxOf(rows), -16002).p.fa.owner, 'Team G');
   assert.strictEqual(FA.player(ctxOf(rows, { dstOf: () => null }), -16001).p.model, undefined);
 });
+
+// ---- December 2026 audit: the live D/ST model and the one projection rule ----
+const LP = require('../liveproj');
+test('AN-02/SW-05: a live D/ST on 20 in a 0-0 game is not "20 + the pre-game projection for the time left"', () => {
+  // ESPN standard scoring: shutout tier +5 banked, 15 from sacks and takeaways; second quarter, 0-0
+  const o = { name: 'A D/ST', w: W, act: 20, ap: { 89: 5, 128: 5, 99: 4, 95: 4, 96: 2 }, ast: { 120: 0, 127: 60, 99: 4 }, st: PR, frac: 0.6, oppNow: 0 };
+  const m = DST.projectLive(o), old = 20 + 6.4 * 0.6;
+  assert.strictEqual(m.banked, 10, 'sacks and takeaways already scored are kept');
+  assert.ok(m.pa < 5 && m.ya < 5, 'the shutout and yards bonuses are expected to shrink');
+  assert.ok(m.mean < 20 && m.mean > 10 && m.mean < old - 4, `mean ${m.mean}`);
+  assert.ok(m.p10 <= m.mean && m.mean <= m.p90);
+  assert.ok(Math.abs(m.oppPts - 0.6 * 20.5) < 0.2, 'opponent expected to add its projection x time left');
+  // the market-implied final score replaces ESPN's when given; a stronger opponent means fewer points
+  const hi = DST.projectLive({ ...o, oppFinal: 27 });
+  assert.strictEqual(hi.oppSrc, 'market'); assert.strictEqual(hi.oppPts, 27); assert.ok(hi.mean < m.mean);
+  assert.strictEqual(DST.projectLive({ ...o, w: null }), null);
+});
+test('AN-02: the live D/ST model is continuous at kickoff and exact at the whistle', () => {
+  const pre = DST.project({ name: 'A D/ST', st: PR, w: W, implied: 20.5 });
+  const kick = DST.projectLive({ name: 'A D/ST', w: W, act: 10, ap: { 89: 5, 128: 5 }, ast: { 120: 0, 127: 0 }, st: PR, frac: 1, oppNow: 0 });
+  assert.ok(Math.abs(kick.mean - pre.mean) < 1.5, `kickoff ${kick.mean} vs pre-game ${pre.mean}`);
+  const end = DST.projectLive({ name: 'A D/ST', w: W, act: 7, ap: { 122: 0, 131: 0, 99: 3, 95: 4 }, ast: { 120: 24, 127: 320 }, st: PR, frac: 0, oppNow: 24 });
+  assert.strictEqual(end.mean, 7); assert.strictEqual(end.p10, 7); assert.strictEqual(end.p90, 7);
+  // without ESPN's per-stat points the banked tier comes from the score
+  const noAp = DST.projectLive({ name: 'A D/ST', w: W, act: 7, ap: null, ast: {}, st: PR, frac: 0, oppNow: 24 });
+  assert.ok(Math.abs(noAp.mean - 7) < 0.01, String(noAp.mean));
+  const rem = DST.pmfRemaining(12);
+  assert.ok(Math.abs(rem.reduce((a, p, k) => a + p * k, 0) - 12) < 0.01); assert.ok(rem[1] === 0 && rem[7] > rem[3]);
+});
+test('SW-05: one projection rule for players and teams (liveproj)', () => {
+  const g = (state, frac) => ({ state, frac });
+  assert.deepStrictEqual(LP.playerLive({ pos: 'WR', act: 4, proj: 10, g: g('LIVE', 0.5) }), { live: 9, src: 'live' });
+  assert.deepStrictEqual(LP.playerLive({ pos: 'WR', act: 0, proj: 10, g: g('PRE', 1) }), { live: 10, src: 'espn' });
+  assert.deepStrictEqual(LP.playerLive({ pos: 'WR', act: 0, proj: 10, out: true, g: g('PRE', 1) }), { live: 0, src: 'espn' });
+  assert.deepStrictEqual(LP.playerLive({ pos: 'WR', act: 12.5, proj: 10, g: g('FINAL', 0) }), { live: 12.5, src: 'final' });
+  assert.deepStrictEqual(LP.playerLive({ pos: 'D/ST', act: 0, proj: 6, g: g('BYE', 0) }), { live: 0, src: 'bye' });
+  const d = LP.playerLive({ pos: 'D/ST', name: 'A D/ST', act: 20, proj: 6.4, g: { state: 'LIVE', frac: 0.6, oppPts: 0 }, dst: { w: W, ap: { 89: 5, 128: 5 }, ast: { 120: 0 }, st: PR } });
+  assert.strictEqual(d.src, 'model'); assert.ok(d.live < 20 && d.model.live);
+  // league scoring not loaded: a blend that is right at kickoff and at the whistle, never "so far + all of what is left"
+  const nb = LP.playerLive({ pos: 'D/ST', act: 20, proj: 6, g: g('LIVE', 0.5), dst: { w: null } });
+  assert.deepStrictEqual(nb, { live: 13, src: 'live' });
+  // a team is the sum of its starters, plus points ESPN's team total has that the rows do not yet
+  assert.strictEqual(LP.teamLive([{ live: 9, act: 4 }, { live: 10, act: 0 }], 4), 19);
+  assert.strictEqual(LP.teamLive([{ live: 9, act: 4 }, { live: 10, act: 0 }], 6), 21);
+  assert.strictEqual(LP.teamLive([{ live: 9, act: 4 }], null), 9);
+});
+test('FT-07: free-agent rows in progress are labelled as the app\'s estimate or the D/ST model, never "ESPN"', () => {
+  const live = { 1: { ...G[1], state: 'LIVE', frac: 0.5, oppPts: 3 }, 2: { ...G[2], state: 'LIVE', frac: 0.5, oppPts: 0 } };
+  const rows = parse([entry(21, 'Player K', 5, 1, { act: 4 }), entry(-16001, 'AAA D/ST', 16, 1, { act: 12 })]);
+  const v = FA.view(ctxOf(rows, { gameOf: id => live[id], propsOf: () => null }));
+  const k = v.rows.find(x => x.id === 21), dst = v.dst.find(x => x.id === -16001);
+  assert.strictEqual(k.src, 'live'); assert.strictEqual(k.best, Math.round((4 + k.espn * 0.5) * 10) / 10);
+  assert.strictEqual(dst.src, 'model'); assert.ok(dst.model.live && dst.model.p10 <= dst.best && dst.best <= dst.model.p90);
+  assert.ok(dst.best < 12 + dst.espn * 0.5, 'not points so far + ESPN x time left');
+  const pl = FA.player(ctxOf(rows, { gameOf: id => live[id], propsOf: () => null }), -16001).p;
+  assert.strictEqual(pl.liveSrc, 'model'); assert.strictEqual(pl.live, pl.liveModel.mean);
+});

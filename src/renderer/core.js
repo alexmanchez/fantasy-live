@@ -26,6 +26,10 @@ export const fmt0 = n => n != null && isFinite(n) ? Math.round(n).toLocaleString
 export const RB = 'role="button" tabindex="0"';
 /* aria-pressed for a segmented-control button */
 export const PR = on => ` aria-pressed="${on ? 'true' : 'false'}"`;
+/* the one "projected" rule (liveproj.js in the main process), in words */
+export const PROJ_TIP = "Fantasy Live's projection: points scored so far plus ESPN's projection for the game time left (a defense in progress uses the live D/ST model). Every team and player number called Projected follows this rule; ESPN's own live number is shown separately as ESPN's.";
+export const liveTip = p => (p && p.liveSrc === 'model' ? "Fantasy Live's live D/ST model, not ESPN's number: the points banked so far, the points-allowed tier expected from the score now and the time left, plus ESPN's projected sacks and takeaways for the time left."
+  : "Fantasy Live's estimate, not ESPN's live number: points scored plus ESPN's projection scaled by the game time left.");
 export const pc = p => Math.round((p || 0) * 100);
 export const arrow = d => d > 0 ? `<span class="chg up">▲${Math.abs(d)}</span>` : d < 0 ? `<span class="chg dn">▼${Math.abs(d)}</span>` : `<span class="chg mut">–</span>`;
 

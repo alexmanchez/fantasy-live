@@ -312,3 +312,15 @@ test('d: all games final collapses into one-line rows with a Final group', () =>
   ]);
   expectClean(res);
 });
+
+// ---- December 2026 audit: numbers ----
+test('SW-05: a team\'s projected total is one number everywhere, and ESPN\'s is shown as ESPN\'s', () => {
+  const res = run([
+    { send: 'd-four-live.json', set: { 'me.live': 111.1, 'me.espn': 99.9, 'league.3.a.live': 111.1 } },
+    { text: { sel: '#hero', includes: ['Projected 111.1', 'ESPN projects 99.9'] } },
+    { text: { sel: '#h2h tr.tot', includes: ['Projected 111.1'] } },
+    { text: { sel: '#league', includes: ['projected 111.1'] } },
+    { text: { sel: '#hero', re: 'Projected', notRe: 'time-weighted|Projected 99\\.9' } }
+  ]);
+  expectClean(res);
+});

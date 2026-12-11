@@ -61,6 +61,8 @@ async function step(win, st) {
   if (st.send) {
     const s = JSON.parse(fs.readFileSync(path.resolve(FIX, st.send), 'utf8'));
     s.t = Date.now();
+    // optional edits to the fixture before it is sent: { "dotted.path": value }; the string "$now-<ms>" becomes a timestamp that long ago
+    for (const [k, v] of Object.entries(st.set || {})) { const ks = k.split('.'), last = ks.pop(); let o = s; for (const x of ks) o = o[x]; const m = /^\$now-(\d+)$/.exec(String(v)); o[last] = m ? s.t - Number(m[1]) : v; }
     fa.last = s; fa.win = win;
     win.webContents.send('data', withFa(s));
     await sleep(250);

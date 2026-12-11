@@ -10,7 +10,10 @@
 // yards-allowed tiers, safeties, blocked kicks) stays with ESPN's projected stats, scored with the league's own settings.
 // The result is MODEL OUTPUT, not a market price, and is labelled as such wherever it is shown.
 //
-// Pure module: no Electron, no network. Used by freeagents.js / main.js; tested by test/freeagents.test.js.
+// In-game the same pieces are used differently (projectLive): what the defense has banked, the final points-allowed tier expected from
+// the score now and the time left, and ESPN's sacks and takeaways for the time left.
+//
+// Pure module: no Electron, no network. Used by liveproj.js / freeagents.js / main.js; tested by test/freeagents.test.js.
 const { fair } = require('./mktprice');
 
 const SLOT_DST = 16;
@@ -192,7 +195,91 @@ function project(o) {
     implied: !fromLadder && o.implied != null ? o.implied : null };
 }
 
+// ---------- in-game ----------
+// Yards-allowed tiers: [statId, lowest, highest]; 127 = yards allowed, 120 = points allowed (ESPN's counts so far).
+const YA_TIERS = [[128, 0, 99], [129, 100, 199], [130, 200, 299], [131, 300, 349], [132, 350, 399], [133, 400, 449], [134, 450, 499], [135, 500, 549], [136, 550, Infinity]];
+const YA_IDS = new Set(YA_TIERS.map(t => t[0]));
+const TYP = { pts: 21.5, yds: 330, 99: 2.4, 95: 0.8, 96: 0.6, 105: 0.12 };   // a typical full game, used where ESPN sent no projected stat
+const YDS_SD = 85;                                   // spread of one team's yards over a full game
+const SCORES = [[7, 0.6], [3, 0.33], [6, 0.04], [8, 0.03]], PER_SCORE = SCORES.reduce((a, s) => a + s[0] * s[1], 0);
+// Points still to come for a team expected to add `mu`: a Poisson number of scores, each a touchdown or a field goal. pmf over 0..MAXS.
+function pmfRemaining(mu) {
+  const pm = new Array(MAXS + 1).fill(0);
+  if (!(mu > 0.01)) { pm[0] = 1; return pm; }
+  const lam = mu / PER_SCORE;
+  let one = new Array(MAXS + 1).fill(0); one[0] = 1;
+  let pn = Math.exp(-lam);
+  for (let n = 0; n <= 14; n++) {
+    for (let k = 0; k <= MAXS; k++) pm[k] += pn * one[k];
+    const nx = new Array(MAXS + 1).fill(0);
+    for (let k = 0; k <= MAXS; k++) if (one[k]) for (const [v, q] of SCORES) nx[Math.min(MAXS, k + v)] += one[k] * q;
+    one = nx; pn = pn * lam / (n + 1);
+  }
+  return norm(pm);
+}
+const yaTierOf = y => YA_TIERS.find(t => y >= t[1] && y <= t[2]) || YA_TIERS[YA_TIERS.length - 1];
+
+/**
+ * A D/ST whose game is in progress. A defense starts with its points-allowed bonus and loses it as the opponent scores, so
+ * "points so far + the pre-game projection for the time left" double counts (a defense on 20 in a 0-0 game read 27.6). Here:
+ *   banked      what it has scored apart from the points-allowed and yards-allowed tiers (sacks, takeaways, touchdowns...): kept as is
+ *   tiers       the expected league points of the FINAL points-allowed (and yards-allowed) tier: allowed so far + what the opponent is
+ *               expected to add in the time left (the market-implied final score when given, else ESPN's projection x time left)
+ *   to come     ESPN's projected sacks, takeaways, touchdowns and other items, scaled by the share of the game left
+ * MODEL OUTPUT, not ESPN's projection and not a market price.
+ * @param o { name, w: weights(scoringItems), act: ESPN points so far, ap: actual appliedStats (or null), ast: actual stats (or null),
+ *            st: ESPN's pre-game projected stats (or null), frac: share of the game left, oppNow: the opponent's score now (or null),
+ *            oppFinal: market-implied final opponent score (optional) }
+ * @returns null without league weights; else { mean, floor, ceil, p10, p90, live: true, oppNow, oppPts (expected final points allowed),
+ *            oppSrc: 'market' | 'espn', banked, pa, ya, toCome }
+ */
+function projectLive(o) {
+  const w = o && o.w;
+  if (!w) return null;
+  const W = id => w[id] || 0, ap = o.ap || null, ast = o.ast || {}, st = o.st || {};
+  const S = id => (st[id] != null && isFinite(Number(st[id])) ? Number(st[id]) : null);
+  const frac = clamp(o.frac == null ? 1 : o.frac, 0, 1), act = Number(o.act) || 0;
+  const paNow = Math.max(0, Math.round(num(ast[120]) != null ? num(ast[120]) : Number(o.oppNow) || 0));
+  const viaMkt = o.oppFinal != null && isFinite(o.oppFinal) && o.oppNow != null;
+  const remPts = viaMkt ? Math.max(0, o.oppFinal - o.oppNow) : frac * (S(120) != null ? S(120) : TYP.pts);
+  const pm = pmfRemaining(frac > 0 ? remPts : 0);
+  const paAt = k => W(tierOf(Math.min(MAXS, k))[0]);
+  const sumAp = ids => { let s = 0, any = false; if (ap) for (const id of ids) if (ap[id] != null) { s += Number(ap[id]) || 0; any = true; } return any ? s : null; };
+  const paBank = sumAp(PA_IDS) != null ? sumAp(PA_IDS) : paAt(paNow);
+  const ePa = pm.reduce((a, p, r) => a + p * paAt(paNow + r), 0);
+  // yards allowed, only when the league scores those tiers
+  const yaOn = YA_TIERS.some(t => W(t[0])), fullYds = S(127) != null ? S(127) : TYP.yds;
+  const ydNow = num(ast[127]) != null ? num(ast[127]) : (1 - frac) * fullYds, ydMu = ydNow + frac * fullYds, ydSd = Math.max(1, YDS_SD * Math.sqrt(frac));
+  let yaBank = 0, eYa = 0;
+  if (yaOn) {
+    yaBank = sumAp(YA_IDS) != null ? sumAp(YA_IDS) : W(yaTierOf(ydNow)[0]);
+    for (const t of YA_TIERS) eYa += W(t[0]) * (frac > 0 ? Phi((t[2] + 0.5 - ydMu) / ydSd) - (t[1] > 0 ? Phi((t[1] - 0.5 - ydMu) / ydSd) : 0) : (ydNow >= t[1] && ydNow <= t[2] ? 1 : 0));
+  }
+  const banked = act - paBank - yaBank;
+  const lam = { sack: S(99) != null ? S(99) : TYP[99], int: S(95) != null ? S(95) : TYP[95], fr: S(96) != null ? S(96) : TYP[96], td: tdMean(st) || TYP[105] };
+  const perSack = S(99) > 0 ? (W(99) * S(99) + W(100) * (S(100) || 0)) / S(99) : W(99), perTd = lam.td > 0 && tdMean(st) > 0 ? TD.reduce((a, id) => a + W(id) * (S(id) || 0), 0) / tdMean(st) : W(105) || W(93);
+  const skip = new Set([...PA_IDS, ...YA_IDS, ...SACK, ...INT, ...FR, ...TD, 120, 127]);
+  let other = 0;
+  for (const id of Object.keys(w)) if (!skip.has(Number(id)) && S(id) != null) other += W(id) * S(id);
+  const toCome = frac * (lam.sack * perSack + lam.int * W(95) + lam.fr * W(96) + lam.td * perTd + other);
+  const mean = banked + ePa + eYa + toCome;
+
+  const rand = rng(hash(String(o.name || 'dst') + '|live')), out = new Float64Array(N_SIMS);
+  const qPa = qOf(cdfOf(pm)), qs = [qOf(poisCdf(lam.sack * frac)), qOf(poisCdf(lam.int * frac)), qOf(poisCdf(lam.fr * frac)), qOf(poisCdf(lam.td * frac))], unit = [perSack, W(95), W(96), perTd];
+  for (let s = 0; s < N_SIMS; s++) {
+    let pts = banked + frac * other + paAt(paNow + qPa(rand()));
+    for (let i = 0; i < 4; i++) pts += unit[i] * qs[i](rand());
+    if (yaOn) { const u1 = Math.max(1e-12, rand()), u2 = rand(); pts += W(yaTierOf(Math.max(0, ydMu + ydSd * Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2)))[0]); }
+    out[s] = pts;
+  }
+  out.sort();
+  const q = f => out[Math.min(N_SIMS - 1, Math.floor(f * N_SIMS))];
+  const floor = r1(q(0.1)), ceil = r1(q(0.9));
+  return { mean: r1(mean), floor, ceil, p10: floor, p90: ceil, live: true, oppNow: o.oppNow == null ? null : Number(o.oppNow), oppPts: r1(paNow + meanOf(pm)), oppSrc: viaMkt ? 'market' : 'espn',
+    banked: r1(banked), pa: r1(ePa), ya: r1(eYa), toCome: r1(toCome) };
+}
+
 // ESPN's own D/ST touchdown expectation, for splitting the game's D/ST-touchdown market between the two defenses.
 const tdMean = st => (st ? (Number(st[105]) || 0) || ((Number(st[93]) || 0) + (Number(st[101]) || 0) + (Number(st[102]) || 0) + (Number(st[103]) || 0) + (Number(st[104]) || 0)) || (Number(st[94]) || 0) : 0);
 
-module.exports = { project, weights, marketsFrom, pmfFromLadder, pmfFromMean, tdMean, PA_TIERS };
+module.exports = { project, projectLive, weights, marketsFrom, pmfFromLadder, pmfFromMean, pmfRemaining, tdMean, PA_TIERS, YA_TIERS };
