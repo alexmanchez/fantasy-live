@@ -1,0 +1,53 @@
+name: CI
+
+# Runs on every pull request and on pushes to main: syntax check, unit tests, then the whole suite (unit + Electron smoke tests).
+# Third-party code here is limited to GitHub's own actions, referenced by major tag.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Syntax check (every source and test file parses)
+        run: |
+          for f in *.js src/renderer/*.js test/*.js test/smoke/*.js; do node --check "$f"; done
+
+      - name: Runtime dependencies have no known high-severity advisory
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Unit tests
+        run: npm run test:unit
+
+      # Electron 42+ has no postinstall download: fetch the binary once, here, so a download problem is not reported as a test failure.
+      - name: Download the Electron binary
+        run: node node_modules/electron/install.js
+
+      - name: Make sure xvfb is there (the smoke tests need a display)
+        run: command -v xvfb-run || (sudo apt-get update && sudo apt-get install -y xvfb)
+
+      - name: Full suite (unit + Electron smoke tests)
+        run: xvfb-run -a npm test
+        env:
+          ELECTRON_DISABLE_SANDBOX: 1
