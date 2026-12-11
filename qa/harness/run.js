@@ -70,7 +70,8 @@ app.whenReady().then(async () => {
   const win = new BrowserWindow({ width: W0, height: H0, show: flag('show'), backgroundColor: '#0a0b0d',
     webPreferences: { preload: path.join(ROOT, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } });
   win.setMenuBarVisibility(false);
-  win.webContents.on('console-message', (_e, level, message, line, src) => { if (level >= 2) errors.push({ level, message, src: String(src).split('/').pop(), line }); });
+  // Electron 35+ event object (level is 'debug' | 'info' | 'warning' | 'error'); the positional arguments are removed in Electron 47
+  win.webContents.on('console-message', e => { const level = { warning: 2, error: 3 }[e.level]; if (level) errors.push({ level, message: e.message, src: String(e.sourceId).split('/').pop(), line: e.lineNumber }); });
   win.webContents.on('render-process-gone', (_e, d) => errors.push({ level: 9, message: 'RENDERER GONE ' + JSON.stringify(d) }));
   const ready = () => new Promise(r => win.webContents.once('did-finish-load', r));
   const p = ready(); win.loadFile(path.join(ROOT, 'index.html')); await p; await sleep(200);
