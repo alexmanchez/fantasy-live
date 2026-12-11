@@ -8,13 +8,14 @@ const net = require('../net');
 
 const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'fl-r2-'));
 let readyCb = null, cookieHang = false; const handlers = {}, sent = [];
+const wcOn = {};   // the main window's webContents listeners, by event
 // The app reads the cookie jar once and again only after a cookie change (RL-12): assigning `cookies` here counts as that change.
 let jar = [], ckReads = 0, ckChanged = null;
 Object.defineProperty(globalThis, 'cookies', { configurable: true, get: () => jar, set: v => { jar = v; try { M.ckDirty(); } catch {} } });
 const noop = () => {};
 const electron = {
   app: { whenReady: () => ({ then: cb => { readyCb = cb; } }), on: noop, quit: noop, getPath: () => userData, setPath: noop, setAppUserModelId: noop, requestSingleInstanceLock: () => true },
-  BrowserWindow: function () { this.webContents = { on: noop, setWindowOpenHandler: noop, send: noop }; this.setMenuBarVisibility = noop; this.loadFile = noop; this.isDestroyed = () => false; },
+  BrowserWindow: function () { this.webContents = { on: (ev, f) => { wcOn[ev] = f; }, setWindowOpenHandler: noop, send: noop }; this.setMenuBarVisibility = noop; this.loadFile = noop; this.isDestroyed = () => false; },
   ipcMain: { handle: (n, f) => { handlers[n] = f; } },
   session: { fromPartition: () => ({ cookies: { get: () => { ckReads++; return cookieHang ? new Promise(() => {}) : Promise.resolve(cookies); }, on: (ev, f) => { if (ev === 'changed') ckChanged = f; } }, clearStorageData: async () => {} }) },
   Notification: { isSupported: () => false }, shell: {}, Menu: { setApplicationMenu: noop }
@@ -25,7 +26,7 @@ const file = path.join(__dirname, '..', 'main.js');
 const src = fs.readFileSync(file, 'utf8') + `
 module.exports = { ckDirty, espnBad, espnSettle, sweepCaches, sendSnap, FAIL, buildSnapshot, kickAll, loadCfg, saveCfg, resetLeagueData, SRC, WD, mkLoop, tick, LOOPS, loadKalshi, propsForGame, propsCached, propCache, pmFor, pmCache, pmPropsCached, pmPropCache,
   tickReal: () => realTick(), feed, feedChange, ringAdd, ringUpdate, matchPlay, tdRole, playRing, ud, pickTeam,
-  getCfg: () => ({ ...cfg }), state: () => ({ busy }), setWin: w => { win = w; }, hook: fn => { buildSnapshot = fn; }, unhook: () => { buildSnapshot = realBuild; },
+  getCfg: () => ({ ...cfg }), mhSize: () => Object.keys(mhCache).length, state: () => ({ busy }), setWin: w => { win = w; }, hook: fn => { buildSnapshot = fn; }, unhook: () => { buildSnapshot = realBuild; },
   focus: v => { focusTid = v; }, nflHostSet: i => { nflHost = i; }, kal: () => ({ kalUse, kalFails }), T_KAL, T_KAL_ALT,
   // makes every current run of failures look sustained (old enough, enough runs): the next failing run then marks its source as failing
   age: (ms = 120000) => { for (const o of [...Object.values(SRC), ...Object.values(espnBad)]) if (o.failAt) { o.failAt -= ms; o.fails += 3; } },
@@ -459,6 +460,87 @@ test('config: when both files are unreadable the defaults load and one banner me
   fs.rmSync(f, { force: true }); fs.rmSync(f + '.bak', { force: true });
   M.loadCfg(); s = await M.buildSnapshot(); assert.ok(!s.errors.some(e => /Settings file/.test(e)), 'a missing file is a first run, not a failure');
   set({ leagueId: 100, teamId: 0 });
+});
+
+// ---------- BR-05: Sign out leaves no cookie in config.json or config.json.bak, and the backup never signs anyone in ----------
+test('BR-05: a legacy cookie is gone from config.json and config.json.bak after Sign out', async () => {
+  const f = path.join(userData, 'config.json'), legacy = { leagueId: 100, season: 0, espn_s2: 'LEGACY-S2-COOKIE', swid: '{LEGACY-SWID}' };
+  const onDisk = () => ['config.json', 'config.json.bak', 'config.json.tmp'].filter(n => fs.existsSync(path.join(userData, n))).map(n => fs.readFileSync(path.join(userData, n), 'utf8')).join('\n');
+  // a backup written by an older version is a plain copy, cookie included
+  fs.writeFileSync(f, JSON.stringify(legacy)); fs.writeFileSync(f + '.bak', JSON.stringify(legacy));
+  M.loadCfg(); assert.strictEqual(M.getCfg().espn_s2, 'LEGACY-S2-COOKIE', 'the legacy cookie still signs the user in from config.json');
+  await M.saveCfg(); await M.saveCfg();
+  assert.ok(!/LEGACY/.test(fs.readFileSync(f + '.bak', 'utf8')), 'a settings save never copies a cookie into the backup');
+  assert.strictEqual(JSON.parse(fs.readFileSync(f + '.bak', 'utf8')).leagueId, 100, 'the backup still holds the settings');
+  fs.writeFileSync(f + '.bak', JSON.stringify(legacy));   // the old-version backup again, then Sign out
+  await handlers.logout();
+  assert.ok(!/LEGACY/.test(onDisk()), 'no cookie left in any settings file');
+  assert.strictEqual(M.getCfg().espn_s2, ''); assert.strictEqual(JSON.parse(fs.readFileSync(f, 'utf8')).leagueId, 100, 'settings survive Sign out');
+  // a backup that cannot be parsed does not keep whatever it holds: Sign out replaces it (or deletes it when config.json is unreadable too)
+  fs.writeFileSync(f + '.bak', '{"espn_s2":"LEGACY-S2-COOKIE", "swid": "{LEG');
+  await handlers.logout();
+  assert.ok(!/LEGACY/.test(onDisk())); JSON.parse(fs.readFileSync(f + '.bak', 'utf8'));
+});
+
+test('BR-05: the config.json.bak fallback never brings a cookie back', async () => {
+  const f = path.join(userData, 'config.json');
+  fs.writeFileSync(f, '{"leagueId": 77, "espn_s2": "LEGA');   // unreadable
+  fs.writeFileSync(f + '.bak', JSON.stringify({ leagueId: 4242, season: 0, espn_s2: 'LEGACY-S2-COOKIE', swid: '{LEGACY-SWID}' }));
+  M.loadCfg();
+  assert.strictEqual(M.getCfg().leagueId, 4242, 'settings come from the backup');
+  assert.strictEqual(M.getCfg().espn_s2, ''); assert.strictEqual(M.getCfg().swid, '');
+  fresh(F, null); const s = await M.buildSnapshot();
+  assert.strictEqual(s.auth, 'signedOut', 'the backup did not sign the user in');
+  fs.rmSync(f, { force: true }); fs.rmSync(f + '.bak', { force: true }); M.loadCfg(); set({ leagueId: 100, teamId: 0 });
+});
+
+// ---------- BR-09: ids from the renderer are checked before they reach a URL, a cache or the system browser ----------
+test('BR-09: mhist, player, gamelog, drive, history and open refuse a malformed argument without a request', async () => {
+  const realFetch = globalThis.fetch, urls = []; globalThis.fetch = async (u, o) => { urls.push(String(u)); return realFetch(u, o); };
+  const opened = []; electron.shell.openExternal = u => { opened.push(u); };
+  try {
+    for (const t of ['../../../portfolio/balance?x=', 'KXNFLGAME-..', '__proto__', '', null, 7]) assert.deepStrictEqual(await handlers.mhist({}, t), []);
+    for (let i = 0; i < 500; i++) await handlers.mhist({}, 'junk-' + i);
+    assert.deepStrictEqual(await handlers.player({}, '12/../../x'), { error: 'bad id' });
+    assert.deepStrictEqual(await handlers.player({}, 1e21), { error: 'bad id' });
+    assert.deepStrictEqual(await handlers.gamelog({}, '5?x=1'), { error: 'bad id', rows: [] });
+    assert.strictEqual(urls.length, 0, 'nothing was requested: ' + urls[0]);
+    assert.strictEqual(await handlers.drive({}, '__proto__', 1), null); assert.strictEqual(await handlers.drive({}, { a: 1 }, 1), null); assert.strictEqual(await handlers.drive({}, 'nope', 1), null);
+    assert.strictEqual(await handlers.history({}, '__proto__'), null); assert.strictEqual(await handlers.history({}, null), null);
+    for (const u of ['https://user:pass@espn.com/', 'https://example.com/', 'http://espn.com/', 'file:///etc/passwd', 'ms-settings:', null, {}]) await handlers.open({}, u);
+    assert.deepStrictEqual(opened, [], 'no link outside the allow-list was opened');
+    await handlers.open({}, 'https://www.espn.com/nfl/'); assert.deepStrictEqual(opened, ['https://www.espn.com/nfl/']);
+    // a well-formed ticker is fetched, with the ticker in the path as given
+    await handlers.mhist({}, 'KXNFLGAME-26DEC13AAABBB-AAA');
+    assert.ok(urls.length > 0 && urls.every(u => u.startsWith('https://api.elections.kalshi.com/trade-api/v2/series/KXNFLGAME/markets/KXNFLGAME-26DEC13AAABBB-AAA/candlesticks?')), urls[0]);
+  } finally { globalThis.fetch = realFetch; delete electron.shell.openExternal; }
+});
+
+test('BR-09: the candle cache stays bounded however many tickers are asked for', async () => {
+  const realFetch = globalThis.fetch; globalThis.fetch = async () => ({ ok: true, status: 200, headers: { get: () => null }, json: async () => ({ candlesticks: [] }) });
+  try {
+    net.reset();
+    await Promise.all(Array.from({ length: 700 }, (_, i) => handlers.mhist({}, 'KXNFLGAME-26DEC13AAABBB-T' + i)));
+    for (let i = 0; i < 50; i++) await handlers.mhist({}, 'KXNFLGAME-26DEC13AAABBB-U' + i);
+    assert.ok(M.mhSize() <= 301, 'cache entries: ' + M.mhSize());
+  } finally { globalThis.fetch = realFetch; net.reset(); }
+});
+
+// ---------- BR-10: a crashed renderer is reloaded, but not in a loop ----------
+test('BR-10: render-process-gone reloads the window, at most 3 times in a minute, and never after a clean exit', async () => {
+  let reloads = 0; M.setWin({ isDestroyed: () => false, webContents: { reload: () => { reloads++; }, send: noop } });
+  try {
+    const gone = wcOn['render-process-gone']; assert.strictEqual(typeof gone, 'function');
+    gone({}, { reason: 'clean-exit' }); await sleep(650); assert.strictEqual(reloads, 0);
+    gone({}, { reason: 'crashed' }); await sleep(650); assert.strictEqual(reloads, 1);
+    for (let i = 0; i < 5; i++) gone({}, { reason: 'oom' });
+    await sleep(650); assert.strictEqual(reloads, 3, 'the fourth and later crashes within a minute are not reloaded');
+  } finally { M.setWin(null); }
+});
+
+test('cfg:set refuses a league id that is not a safe integer (BR-09)', () => {
+  const before = M.getCfg().leagueId;
+  for (const v of [1e21, 1e12, -5, 1.5, '1e21']) assert.strictEqual(set({ leagueId: v }).leagueId, before, String(v));
 });
 
 test('NFL scores: a 403 from one ESPN host falls back to the other and is never called a sign-in problem', async () => {

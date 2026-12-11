@@ -10,6 +10,7 @@ const FA = require('./freeagents');
 const DST = require('./dstproj');
 const LP = require('./liveproj');
 const { logFile } = require('./logfile');
+const G = require('./guards');
 const fs = require('fs'), fsp = fs.promises;
 
 // Keep the data folder stable (a packaged build named "Fantasy Live" would otherwise use a different one).
@@ -53,7 +54,7 @@ function cfgPatch(c) {
   const o = {};
   if (!c || typeof c !== 'object') return o;
   const leagueId = asNum(c.leagueId), season = asNum(c.season), teamId = asNum(c.teamId), refresh = asNum(c.refresh);
-  if (Number.isInteger(leagueId) && leagueId > 0) o.leagueId = leagueId;
+  if (Number.isSafeInteger(leagueId) && leagueId > 0 && leagueId < 1e12) o.leagueId = leagueId;
   if (Number.isInteger(season) && (season === 0 || (season >= 2018 && season <= new Date().getFullYear() + 1))) o.season = season;
   if (Number.isInteger(teamId) && teamId >= 0) o.teamId = teamId;
   if (typeof refresh === 'number' && Number.isFinite(refresh)) o.refresh = Math.min(60, Math.max(1, Math.round(refresh)));
@@ -80,6 +81,7 @@ function applyCfg(p) {
   else if (tid > 0) { cfg.pick = { leagueId: cfg.leagueId, season: cfg.season, swid: curSwidN(), teamId: tid }; delete cfg.teamId; }
 }
 let cfgNotice = '';   // shown once in snap.errors
+const CK_KEYS = ['espn_s2', 'swid'];   // legacy manual cookies of old versions: read from config.json only, never copied into config.json.bak
 function readCfgFile(f) {
   const j = JSON.parse(fs.readFileSync(ud(f), 'utf8'));
   if (!j || typeof j !== 'object' || Array.isArray(j)) throw new Error('not an object');
@@ -89,12 +91,12 @@ function loadCfg() {
   cfg = { ...DEF }; seasonSetting = 0;
   let j = null, seen = false;
   for (const f of ['config.json', 'config.json.bak']) {
-    try { j = readCfgFile(f); break; }
+    try { j = readCfgFile(f); if (f !== 'config.json') for (const k of CK_KEYS) delete j[k]; break; }   // the backup never brings a cookie back
     catch (e) { if (!(e && e.code === 'ENOENT')) seen = true; }
   }
   if (j) {
     applyCfg(cfgPatch({ ...j, teamId: undefined }));
-    for (const k of ['espn_s2', 'swid']) if (typeof j[k] === 'string') cfg[k] = j[k];   // legacy manual cookies, never sent to the renderer
+    for (const k of CK_KEYS) if (typeof j[k] === 'string') cfg[k] = j[k];   // legacy manual cookies, never sent to the renderer
     const pk = j.pick;
     if (pk && Number.isInteger(pk.leagueId) && Number.isInteger(pk.season) && Number.isInteger(pk.teamId) && pk.teamId > 0 && typeof pk.swid === 'string') cfg.pick = { leagueId: pk.leagueId, season: pk.season, swid: pk.swid, teamId: pk.teamId };
     const legacy = Number(j.teamId); if (!cfg.pick && Number.isInteger(legacy) && legacy > 0) cfg.teamId = legacy;
@@ -104,15 +106,33 @@ function loadCfg() {
 }
 const pubCfg = () => ({ leagueId: cfg.leagueId, season: seasonSetting, seasonEffective: cfg.season, teamId: pickTeam(stCache && stCache.v && stCache.v.teams && Object.fromEntries(stCache.v.teams.map(t => [t.id, 1]))), refresh: cfg.refresh, notify: cfg.notify });
 let cfgIO = Promise.resolve();
-// Atomic write: temp file, then rename over config.json; the previous good file is kept as config.json.bak first.
+// Atomic write: temp file, then rename over config.json; the previous good file is kept as config.json.bak first, without its cookie
+// fields (the backup is a fallback for settings and must never hold or bring back a sign-in).
 function saveCfg() {
   const body = JSON.stringify({ ...cfg, season: seasonSetting }, null, 2);
   cfgIO = cfgIO.then(async () => {
     const f = ud('config.json'), tmp = f + '.tmp';
     await fsp.writeFile(tmp, body);
-    try { JSON.parse(await fsp.readFile(f, 'utf8')); await fsp.copyFile(f, f + '.bak'); } catch {}
+    try { const old = JSON.parse(await fsp.readFile(f, 'utf8')); for (const k of CK_KEYS) delete old[k]; await fsp.writeFile(f + '.bak', JSON.stringify(old, null, 2)); } catch {}
     await fsp.rename(tmp, f);
   }).catch(() => {});
+  return cfgIO;
+}
+// Sign out: no cookie may stay on disk in either settings file. config.json was just saved with empty cookie fields; a backup written
+// by an older version (a plain copy) is rewritten without them, or deleted when it cannot be read.
+function scrubCfgFiles() {
+  cfgIO = cfgIO.then(async () => {
+    for (const n of ['config.json.bak', 'config.json.tmp']) {
+      const f = ud(n); let txt;
+      try { txt = await fsp.readFile(f, 'utf8'); } catch { continue; }
+      try {
+        const j = JSON.parse(txt);
+        if (n.endsWith('.bak') && j && typeof j === 'object' && !Array.isArray(j)) { if (CK_KEYS.some(k => k in j)) { for (const k of CK_KEYS) delete j[k]; await fsp.writeFile(f, JSON.stringify(j, null, 2)); } continue; }
+      } catch {}
+      await fsp.unlink(f).catch(() => {});
+    }
+  }).catch(() => {});
+  return cfgIO;
 }
 // The point feed is rebuilt from score changes, so persist it (and the last-seen points) per week:
 // a restart keeps the Big Plays ticker and point updates instead of starting empty, and points
@@ -510,6 +530,8 @@ async function gameLog(id) {
 }
 const mhCache = {};
 async function marketCandles(ticker) {
+  if (!G.okTicker(ticker)) return [];   // the ticker goes into the request path: only a well-formed Kalshi ticker is ever fetched or cached
+  if (!mhCache[ticker] && Object.keys(mhCache).length >= CACHE_MAX_N) sweepCaches();
   const c = mhCache[ticker];
   if (c && Date.now() - c.t < 30000) return c.v;
   const series = String(ticker).split('-')[0];
@@ -1493,14 +1515,22 @@ async function tick(force) {
 }
 
 // The sign-in window may only visit ESPN / Disney sign-in hosts; the main window may only show index.html.
-const okLoginUrl = u => { try { const x = new URL(u); return x.protocol === 'https:' && /(^|\.)(espn\.com|go\.com|disney[a-z]*\.com)$/.test(x.hostname); } catch { return false; } };
-const isAppPage = u => { try { const x = new URL(u); return x.protocol === 'file:' && /\/index\.html$/.test(x.pathname); } catch { return false; } };
+// Both rules live in guards.js: exact hosts or sub-domains for sign-in, and exactly this app's own index.html for the main window.
+const okLoginUrl = G.okLoginUrl, isAppPage = G.appPageGuard(__dirname);
+// Nothing the app shows needs a browser permission (camera, microphone, location, notifications, ...): every request is refused, for
+// the app page and for the ESPN sign-in pages and whatever they embed. Desktop notifications come from the main process, not from a page.
+function denyPermissions(ses) {
+  if (!ses || typeof ses.setPermissionRequestHandler !== 'function') return;
+  ses.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
+  ses.setPermissionCheckHandler(() => false);
+  if (typeof ses.setDevicePermissionHandler === 'function') ses.setDevicePermissionHandler(() => false);
+}
 
 function openLogin() {
   if (loginWin && !loginWin.isDestroyed()) { loginWin.focus(); return; }
-  loginWin = new BrowserWindow({ width: 520, height: 760, parent: win, title: 'Sign in to ESPN', backgroundColor: '#ffffff', webPreferences: { partition: PART } });
+  loginWin = new BrowserWindow({ width: 520, height: 760, parent: win, title: 'Sign in to ESPN', backgroundColor: '#ffffff', webPreferences: { partition: PART, contextIsolation: true, nodeIntegration: false, sandbox: true, webviewTag: false } });
   loginWin.setMenuBarVisibility(false);
-  const guard = (e, url) => { if (!okLoginUrl(url)) e.preventDefault(); };
+  const guard = (e, url) => { if (okLoginUrl(url)) return; e.preventDefault(); let h = '?'; try { h = new URL(url).hostname; } catch {} LOGK('login refused ' + h, 'sign-in window: refused to leave ESPN for', h); };
   loginWin.webContents.on('will-navigate', guard);
   loginWin.webContents.on('will-redirect', guard);
   loginWin.webContents.setWindowOpenHandler(({ url }) => { if (okLoginUrl(url) && loginWin) loginWin.loadURL(url); return { action: 'deny' }; });
@@ -1508,6 +1538,11 @@ function openLogin() {
   loginWin.on('closed', () => { loginWin = null; ckDirty(); tick(true); });
 }
 
+// The only way a link leaves the app: https, no credentials, a host on the short list in guards.js. Anything else is dropped and logged.
+function openExternal(u) {
+  if (!G.okExternalUrl(u)) { LOGK('open refused', 'refused to open a link outside the allowed sites'); return false; }
+  shell.openExternal(u); return true;
+}
 let goneAt = [];
 function createWindow() {
   win = new BrowserWindow({
@@ -1518,9 +1553,9 @@ function createWindow() {
   win.loadFile('index.html');
   win.webContents.on('did-finish-load', () => { fresh = true; tick(); });
   win.webContents.on('will-navigate', (e, url) => { if (!isAppPage(url)) e.preventDefault(); });
-  // Electron 33 signature (level, message, line, sourceId); Electron 35+ deprecates it in favour of a single details event.
+  // Electron 35+ form: one event object whose `level` is 'debug' | 'info' | 'warning' | 'error' (the positional arguments are removed in 47).
   // An error that repeats on every snapshot is written once and counted (logfile.js), not appended to renderer.log every second.
-  win.webContents.on('console-message', (_e, level, message, line, src) => { if (level >= 2) rendLog.write(`${message} @${src}:${line}`); });
+  win.webContents.on('console-message', e => { if (e && (e.level === 'warning' || e.level === 'error')) rendLog.write(`${e.message} @${e.sourceId}:${e.lineNumber}`); });
   // A crashed renderer is reloaded (at most 3 times in a minute, then the dead window is left as it is rather than looping).
   win.webContents.on('render-process-gone', (_e, d) => {
     rendLog.write('gone ' + JSON.stringify(d), 'gone ' + Date.now());
@@ -1530,7 +1565,7 @@ function createWindow() {
     goneAt.push(now); LOG('renderer gone (' + d.reason + '): reloading the window');
     setTimeout(() => { if (win && !win.isDestroyed()) win.webContents.reload(); }, 500);
   });
-  win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' }; });
+  win.webContents.setWindowOpenHandler(({ url }) => { openExternal(url); return { action: 'deny' }; });
   win.webContents.on('before-input-event', (e, i) => {
     if (i.type !== 'keyDown') return;
     if (i.key === 'F11') { win.setFullScreen(!win.isFullScreen()); e.preventDefault(); }
@@ -1553,25 +1588,28 @@ else {
       app.on('before-quit', () => { mainLog.flush(); rendLog.flush(); });
     }
     if (powerMonitor && typeof powerMonitor.on === 'function') { powerMonitor.on('resume', () => wake('system resumed')); powerMonitor.on('suspend', () => LOG('system suspending')); }
+    denyPermissions(session.fromPartition(PART)); denyPermissions(session.defaultSession);
     session.fromPartition(PART).cookies.on('changed', (_e, c, _cause, removed) => {
       if (c && (c.name === 'espn_s2' || c.name === 'SWID')) ckDirty();
       if (!removed && c.name === 'espn_s2' && loginWin && !loginWin.isDestroyed()) setTimeout(() => { if (loginWin && !loginWin.isDestroyed()) loginWin.close(); }, 2500);
     });
     ipcMain.handle('refresh', () => { LOOPS.fa.go(); return tick(true); });
-    ipcMain.handle('drive', (_e, gid, id) => { const L = drivesCache[gid] || []; return L.find(x => x.id === id) || null; });
+    // Ids from the renderer are checked before they are used as a cache key or in a request (guards.js); a bad one gets the empty answer.
+    ipcMain.handle('drive', (_e, gid, id) => { const k = G.okKey(gid), L = k && Object.hasOwn(drivesCache, k) && Array.isArray(drivesCache[k]) ? drivesCache[k] : []; return L.find(x => x.id === id) || null; });
     ipcMain.handle('focus', (_e, tid) => { focusTid = Number(tid) || null; tick(true); });
-    ipcMain.handle('gamelog', async (_e, id) => { try { return await gameLog(id); } catch (e) { return { error: e.message, rows: [] }; } });
-    ipcMain.handle('faopen', (_e, id) => { faOpenId = id == null ? null : Number(id) || null; if (!busy) tick(); });
-    ipcMain.handle('mhist', async (_e, t) => { try { return await marketCandles(t); } catch { return []; } });
-    ipcMain.handle('player', async (_e, id) => { try { return await athleteBio(Number(id)); } catch (e) { return { error: e.message }; } });
-    ipcMain.handle('history', async (_e, gid) => { const g = prevSnap && (prevSnap.games || []).find(x => x.id === gid); return g ? marketHistory(g) : null; });
+    ipcMain.handle('gamelog', async (_e, id) => { try { const n = G.intId(id); if (!n) return { error: 'bad id', rows: [] }; return await gameLog(n); } catch (e) { return { error: e.message, rows: [] }; } });
+    ipcMain.handle('faopen', (_e, id) => { faOpenId = id == null ? null : G.intId(id); if (!busy) tick(); });
+    ipcMain.handle('mhist', async (_e, t) => { try { return G.okTicker(t) ? await marketCandles(t) : []; } catch { return []; } });
+    ipcMain.handle('player', async (_e, id) => { try { const n = G.posInt(id); if (!n) return { error: 'bad id' }; return await athleteBio(n); } catch (e) { return { error: e.message }; } });
+    ipcMain.handle('history', async (_e, gid) => { const k = G.okKey(gid), g = k && prevSnap && (prevSnap.games || []).find(x => String(x.id) === k); return g ? marketHistory(g) : null; });
     ipcMain.handle('login', () => openLogin());
     ipcMain.handle('logout', async () => {
       await session.fromPartition(PART).clearStorageData();
-      cfg.espn_s2 = ''; cfg.swid = ''; saveCfg(); curSwid = null; lastCk = { s2: '', swid: '' }; ckDirty();
+      cfg.espn_s2 = ''; cfg.swid = ''; saveCfg(); const scrubbed = scrubCfgFiles(); curSwid = null; lastCk = { s2: '', swid: '' }; ckDirty();
       resetLeagueData('logout');
       fsp.unlink(ud('feed.json')).catch(() => {});
       tick(true);
+      await scrubbed;   // the reply means: no cookie is left in config.json or config.json.bak
     });
     ipcMain.handle('cfg:get', () => pubCfg());
     ipcMain.handle('cfg:set', (_e, c) => {
@@ -1581,7 +1619,7 @@ else {
       saveCfg(); tick(true); return pubCfg();
     });
     ipcMain.handle('fullscreen', () => win && win.setFullScreen(!win.isFullScreen()));
-    ipcMain.handle('open', (_e, u) => { if (/^https:\/\//.test(u)) shell.openExternal(u); });
+    ipcMain.handle('open', (_e, u) => openExternal(u));
     createWindow();
     startLoops();
   });
