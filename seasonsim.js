@@ -71,8 +71,14 @@ function simulate({ d, liveMs, proMap, log, rng, sims }) {
     if (typeof m.home.totalPoints === 'number' && typeof m.away.totalPoints === 'number' && teams[m.home.teamId] && teams[m.away.teamId]) { teams[m.home.teamId].scores.push(m.home.totalPoints); teams[m.away.teamId].scores.push(m.away.totalPoints); }
   }
   const sdOf = new Array(n).fill(24);
-  ids.forEach((id, i) => { const s = teams[id].scores; if (s.length >= 6) { const mu = s.reduce((a, b) => a + b, 0) / s.length; sdOf[i] = Math.min(35, Math.max(15, Math.sqrt(s.reduce((a, b) => a + (b - mu) * (b - mu), 0) / (s.length - 1)))); } });
+  ids.forEach((id, i) => { const s = teams[id].scores; if (s.length >= 6) { const mu = s.reduce((a, b) => a + b, 0) / s.length; sdOf[i] = Math.sqrt(s.reduce((a, b) => a + (b - mu) * (b - mu), 0) / (s.length - 1)); } });
   const sdKnown = ids.filter((id, i) => teams[id].scores.length >= 6).length;
+  // A dozen scores say little about one team's own spread (real leagues hit both ends of the 15-35 clamp from noise alone), and the
+  // spread decides upset odds. Each team's sd is pulled halfway to the league's pooled sd before the clamp.
+  if (sdKnown) {
+    const known = ids.map((id, i) => i).filter(i => teams[ids[i]].scores.length >= 6), pooled = Math.sqrt(known.reduce((a, i) => a + sdOf[i] * sdOf[i], 0) / known.length);
+    for (const i of known) sdOf[i] = Math.min(35, Math.max(15, (sdOf[i] + pooled) / 2));
+  }
 
   // weeks: scoring periods of each playoff round. matchupPeriods maps a matchup period id to its scoring periods, so rounds may differ
   // in length; a round it does not list takes the league's playoffMatchupPeriodLength after the previous round.
@@ -107,6 +113,18 @@ function simulate({ d, liveMs, proMap, log, rng, sims }) {
   let beyond = false;
   const playWk = wk => { if (!noGames(wk)) return wk; beyond = true; let k = wk; while (k > 1 && noGames(k)) k--; return k; };
 
+  // A live matchup (main.js side objects: act, live, varr, leftN/liveN/doneN) at its two ends:
+  //   idle  no points scored and no uncertainty left on either side: the week has not started and its games are unknown, not a finished
+  //         week. Treating it as decided made it a coin with one face; it is simulated like any future week instead.
+  //   over  every starter on both sides is final (or on bye) and points were scored: the result is the score.
+  // The mean of a matchup in progress is the app's one "projected" rule (side.live, liveproj.js), ESPN's number only when that is missing or 0.
+  const projOf = s => (s.live > 0 ? s.live : s.espnProj != null ? s.espnProj : s.live);
+  const isIdle = lm => !!lm && !(lm.h.act > 0) && !(lm.a.act > 0) && !(lm.h.varr > 0) && !(lm.a.varr > 0);
+  const sideOver = s => (typeof s.leftN === 'number' && typeof s.liveN === 'number' ? s.leftN === 0 && s.liveN === 0 : !(s.varr > 0));
+  const isOver = lm => !!lm && sideOver(lm.h) && sideOver(lm.a) && (lm.h.act > 0 || lm.a.act > 0);
+  // a matchup period that spans several scoring periods is only over in its last one
+  const lastWeekOf = mp => { const w = mps[mp]; return !(Array.isArray(w) && w.length) || Number(w[w.length - 1]) <= sp; };
+
   // remaining regular-season matchups (none once the regular season is over)
   const future = [];
   if (!postSeason) for (const m of d.schedule) {
@@ -116,8 +134,14 @@ function simulate({ d, liveMs, proMap, log, rng, sims }) {
       const lm = liveMs && liveMs.find(x => x.h && x.a && x.h.id === h && x.a.id === a);
       // A live matchup with no points scored and no uncertainty left is a week that has not started with its games unknown, not a
       // finished one: treating it as decided made the last week a coin with one face. Such a week is simulated like any future week.
-      const idle = lm && !(lm.h.act > 0) && !(lm.a.act > 0) && !(lm.h.varr > 0) && !(lm.a.varr > 0);
-      const mean = (s, id) => { const v = s.espnProj ?? s.live; return idle && !(v > 0) ? weekMean(id, sp) : v; };
+      const idle = isIdle(lm);
+      // The other end: every starter's game is final, so the week is decided by the scores even though ESPN has not rolled the week
+      // over yet. Simulating it (the sd is floored at 1) made a 0.4-point win a 61% chance and un-clinched a clinched team until Tuesday.
+      if (lm && !idle && isOver(lm) && lastWeekOf(cur)) {
+        future.push({ wk: cur, h, a, hm: lm.h.act, am: lm.a.act, hsd: 0, asd: 0, hact: lm.h.act, aact: lm.a.act, espnWP: m.home.winProbability, done: true });
+        continue;
+      }
+      const mean = (s, id) => { const v = projOf(s); return idle && !(v > 0) ? weekMean(id, sp) : v; };
       const sd = (s, id) => idle ? sdOf[ix[id]] : Math.max(1, Math.sqrt(s.varr));
       future.push({ wk: cur, h, a, hm: lm ? mean(lm.h, h) : weekMean(h, sp), am: lm ? mean(lm.a, a) : weekMean(a, sp), hsd: lm ? sd(lm.h, h) : sdOf[ix[h]], asd: lm ? sd(lm.a, a) : sdOf[ix[a]], hact: lm ? lm.h.act : 0, aact: lm ? lm.a.act : 0, espnWP: m.home.winProbability });
     } else {
@@ -125,7 +149,7 @@ function simulate({ d, liveMs, proMap, log, rng, sims }) {
       future.push({ wk: m.matchupPeriodId, h, a, hm: weekMean(h, wk), am: weekMean(a, wk), hsd: sdOf[ix[h]], asd: sdOf[ix[a]] });
     }
   }
-  for (const f of future) f.p = phi((f.hm - f.am) / Math.sqrt(f.hsd * f.hsd + f.asd * f.asd));
+  for (const f of future) f.p = f.done ? (f.hm > f.am ? 1 : f.hm < f.am ? 0 : 0.5) : phi((f.hm - f.am) / Math.sqrt(f.hsd * f.hsd + f.asd * f.asd));
 
   // playoff round means and SDs per team (a multi-week round sums the weekly means and scales the SD by sqrt(weeks))
   const poMean = ids.map(id => Array.from({ length: R }, (_, r) => roundWeeks(r).reduce((s, w) => s + weekMean(id, playWk(w)), 0)));
@@ -145,7 +169,12 @@ function simulate({ d, liveMs, proMap, log, rng, sims }) {
       if (win >= 0) known[r].set(key(a, b), win);
       else {
         const lm = liveMs && liveMs.find(x => x.h && x.a && x.h.id === m.home.teamId && x.a.id === m.away.teamId);
-        if (lm) live[r].set(key(a, b), { [a]: [lm.h.espnProj ?? lm.h.live, Math.max(1, Math.sqrt(lm.h.varr))], [b]: [lm.a.espnProj ?? lm.a.live, Math.max(1, Math.sqrt(lm.a.varr))] });
+        // The same two ends as a regular-season week. An idle round (no points, nothing known) keeps the round's own projection: with
+        // zero means and the floor sd it was a silent coin flip, and the bracket then advanced whichever team was listed first.
+        if (!lm || isIdle(lm)) continue;
+        const rw = roundWeeks(r);
+        if (isOver(lm) && lm.h.act !== lm.a.act && rw[rw.length - 1] <= sp) { known[r].set(key(a, b), lm.h.act > lm.a.act ? a : b); continue; }
+        live[r].set(key(a, b), { [a]: [projOf(lm.h), Math.max(1, Math.sqrt(lm.h.varr))], [b]: [projOf(lm.a), Math.max(1, Math.sqrt(lm.a.varr))] });
       }
     }
   }
@@ -163,7 +192,9 @@ function simulate({ d, liveMs, proMap, log, rng, sims }) {
     return order;
   })();
 
-  const rand = rng || mulberry32(hashStr([cur, ...ids.map(id => `${teams[id].w}-${teams[id].l}-${teams[id].t}-${Math.round(teams[id].pf)}`), ...future.map(f => Math.round(f.hm * 10) + ':' + Math.round(f.am * 10))].join('|')));
+  // One seed per league and week (records only, not the live projections): every rerun during the games draws the same random numbers,
+  // so the odds move only when the inputs do. Seeding from the rounded projections made playoff odds wobble a point or two with no news.
+  const rand = rng || mulberry32(hashStr([cur, ...ids.map(id => `${id}:${teams[id].w}-${teams[id].l}-${teams[id].t}`)].join('|')));
   let spare = null;
   const randn = () => { if (spare !== null) { const s = spare; spare = null; return s; } let u = 0, v = 0; while (!u) u = rand(); while (!v) v = rand(); const r = Math.sqrt(-2 * Math.log(u)); spare = r * Math.sin(2 * Math.PI * v); return r * Math.cos(2 * Math.PI * v); };
 

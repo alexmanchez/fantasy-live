@@ -268,3 +268,50 @@ test('per-game projection spreads the rest-of-season total over the NFL games le
   const y = Y.weeks[7].find(g => g.h === 1 || g.a === 1), my = y.h === 1 ? y.hm : y.am;
   assert.ok(my > mean && my < mean * 1.1, 'bye raises the per-game figure a little: ' + my);
 });
+
+// ---- December 2026 audit ----
+test('AN-05: a week whose games are all final is decided by the scores, even before ESPN rolls the week over', () => {
+  const regN = 10, cur = 10, d = league({ regN, cur });
+  const ms = d.schedule.filter(m => m.matchupPeriodId === cur);
+  // every starter final on both sides; the home team won each game by 0.4
+  const over = ms.map(m => ({ h: { id: m.home.teamId, act: 100.4, live: 100.4, espnProj: 100.4, varr: 0, leftN: 0, liveN: 0, doneN: 9 }, a: { id: m.away.teamId, act: 100, live: 100, espnProj: 100, varr: 0, leftN: 0, liveN: 0, doneN: 9 } }));
+  const Z = sim(d, { liveMs: over });
+  for (const f of Z.weeks[cur]) { assert.strictEqual(f.p, 1, 'a 0.4-point win is a win, not 61%'); assert.strictEqual(f.done, true); assert.strictEqual(f.hsd, 0); }
+  for (const m of ms) {
+    const h = Z.standings.find(r => r.id === m.home.teamId), a = Z.standings.find(r => r.id === m.away.teamId);
+    assert.ok(Math.abs(h.projW - (h.w + 1)) < 1e-9 && Math.abs(a.projL - (a.l + 1)) < 1e-9, 'the result is in every simulated season');
+  }
+  // a tie on the scoreboard is a tie
+  const tie = sim(d, { liveMs: over.map(x => ({ h: { ...x.h, act: 100, live: 100 }, a: x.a })) });
+  for (const f of tie.weeks[cur]) assert.strictEqual(f.p, 0.5);
+  // one starter still playing: simulated as before
+  const live = sim(d, { liveMs: over.map(x => ({ h: { ...x.h, liveN: 1, doneN: 8, varr: 9 }, a: x.a })) });
+  for (const f of live.weeks[cur]) { assert.ok(!f.done); assert.ok(f.p < 1 && f.p > 0.5); }
+  // sides without the player counts (older callers): no variance left and points on the board is over
+  const bare = sim(d, { liveMs: ms.map(m => ({ h: { id: m.home.teamId, act: 90, live: 90, varr: 0 }, a: { id: m.away.teamId, act: 91, live: 91, varr: 0 } })) });
+  for (const f of bare.weeks[cur]) assert.strictEqual(f.p, 0);
+});
+test('FT-08: a playoff round with no points and no projections is not a silent coin flip; a finished round is decided', () => {
+  const regN = 10, cur = 11;
+  const po = [{ matchupPeriodId: 11, playoffTierType: 'WINNERS_BRACKET', winner: 'UNDECIDED', home: { teamId: 3 }, away: { teamId: 6 } }, { matchupPeriodId: 11, playoffTierType: 'WINNERS_BRACKET', winner: 'UNDECIDED', home: { teamId: 5 }, away: { teamId: 4 } }];
+  const d = () => league({ nPO: 6, regN, cur, playoff: po });
+  const none = sim(d(), { liveMs: null });
+  // what the live model hands over before the round has started with nothing known: zeros everywhere
+  const idle = sim(d(), { liveMs: [{ h: { id: 3, live: 0, act: 0, varr: 0 }, a: { id: 6, live: 0, act: 0, varr: 0 } }, { h: { id: 5, live: 0, act: 0, varr: 0 }, a: { id: 4, live: 0, act: 0, varr: 0 } }] });
+  const g = Z => Z.bracket.rounds[0].games.map(x => [x.a, x.b, Math.round(x.p * 1000), Math.round(x.am), Math.round(x.bm)]);
+  assert.deepStrictEqual(g(idle), g(none), 'the idle round uses the round\'s own projection, exactly as with no live data');
+  for (const x of idle.bracket.rounds[0].games) assert.ok(x.am > 50 && x.bm > 50, 'means are projections, not 0 v 0');
+  // every starter final: the round is decided by the score (a 1-point win is a win)
+  const over = sim(d(), { liveMs: [{ h: { id: 3, live: 101, act: 101, varr: 0, leftN: 0, liveN: 0, doneN: 9 }, a: { id: 6, live: 100, act: 100, varr: 0, leftN: 0, liveN: 0, doneN: 9 } }, { h: { id: 5, live: 90, act: 90, varr: 0, leftN: 0, liveN: 0, doneN: 9 }, a: { id: 4, live: 120, act: 120, varr: 0, leftN: 0, liveN: 0, doneN: 9 } }] });
+  const g36 = over.bracket.rounds[0].games.find(x => [x.a, x.b].includes(3) && [x.a, x.b].includes(6));
+  assert.strictEqual(g36.done, true); assert.strictEqual(g36.p, g36.a === 3 ? 1 : 0);
+  assert.strictEqual(over.standings.find(r => r.id === 6).champ, 0); assert.strictEqual(over.standings.find(r => r.id === 5).champ, 0);
+});
+test('AN-09: the odds only move with the inputs: a 0.1-point projection change does not redraw the random numbers', () => {
+  const regN = 10, cur = 9, d = league({ regN, cur });
+  const ms = d.schedule.filter(m => m.matchupPeriodId === cur);
+  const lm = bump => ms.map((m, i) => ({ h: { id: m.home.teamId, act: 40, live: 110 + (i === 0 ? bump : 0), varr: 400 }, a: { id: m.away.teamId, act: 40, live: 108, varr: 400 } }));
+  const A = sim(d, { liveMs: lm(0) }), B = sim(d, { liveMs: lm(0.1) });
+  const diff = Math.max(...A.standings.map(r => Math.abs(r.po - B.standings.find(x => x.id === r.id).po)));
+  assert.ok(diff < 0.006, `playoff odds moved ${diff} on a 0.1-point change`);
+});
