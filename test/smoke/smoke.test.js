@@ -38,10 +38,11 @@ const TABS = [
   { click: '#nMatch' }, { exists: '#hero' },
   { click: '#nPlayers' }, { count: { sel: '.pcard', min: 1 } },
   { click: '#nMarket' }, { text: { sel: '#vMarket', re: '\\S', notRe: 'error|failed|undefined|NaN' } },
-  { click: '#nSeason' }, { count: { sel: '#vSeason table.stbl tbody tr', min: 1 } }
+  { click: '#nSeason' }, { count: { sel: '#vSeason table.stbl tbody tr', min: 1 } },
+  { click: '#nFA' }, { text: { sel: '#vFA', re: '\\S', notRe: 'error|failed|undefined|NaN' } }
 ];
 // signed out there is no league to show: the tabs only have to render without errors
-const CLICK_ALL = [{ click: '#nPlayers' }, { click: '#nMarket' }, { click: '#nSeason' }, { click: '#nMatch' }, { exists: '#hero' }];
+const CLICK_ALL = [{ click: '#nPlayers' }, { click: '#nMarket' }, { click: '#nSeason' }, { click: '#nFA' }, { click: '#nMatch' }, { exists: '#hero' }];
 
 test('live: matchup hero, lineups and sidebar game cards or final rows render', () => {
   const res = run([
@@ -72,6 +73,61 @@ test('live: market tab renders without error text', () => {
     { send: 'snapshot-live.json' },
     { click: '#nMarket' },
     { text: { sel: '#vMarket', re: '\\S', notRe: 'error|failed|undefined|NaN' } }
+  ]);
+  expectClean(res);
+});
+
+test('live: free agents tab ranks available players and labels each number', () => {
+  const res = run([
+    { send: 'snapshot-live.json' },
+    { click: '#nFA' },
+    { count: { sel: '#vFA tr.fa-r', min: 8 } },
+    { text: { sel: '#vFA', includes: ['Player A', 'vs your starter'], re: 'Market[\\s\\S]*ESPN', notRe: 'undefined|NaN|null' } },
+    { absent: '#vFA tr.fa-r.taken' },
+    { click: '#vFA [data-fapos="D/ST"]' },
+    { count: { sel: '#vFA tr.fa-r', min: 4 } },
+    { absent: '#vFA tr.fa-r.taken' },
+    { click: '#vFA [data-faavail]' },
+    { count: { sel: '#vFA tr.fa-r.taken', min: 2 } },
+    { click: '#vFA [data-fasort="own"]' },
+    { exists: '#vFA .fa-th.on[data-fasort="own"]' },
+    { click: '#vFA [data-fapos="K"]' },
+    { count: { sel: '#vFA tr.fa-r', min: 2 } }
+  ]);
+  expectClean(res);
+});
+
+test('live: a free agent opens the full player page with the market math next to ESPN, and back returns to the list', () => {
+  const res = run([
+    { send: 'snapshot-live.json' },
+    { click: '#nFA' },
+    { click: '#vFA [data-fa="101"]' },
+    { visible: '#vPlayers' },
+    { text: { sel: '#vPlayers', includes: ['Market vs ESPN', 'Rec yds', 'Everything else', 'Kalshi props', 'Game log', 'Free agents'], notRe: 'undefined|NaN|Loading player' } },
+    { exists: '#glog table.glog' },
+    { send: 'snapshot-live.json' },
+    { text: { sel: '#vPlayers', includes: ['Market vs ESPN'] } },
+    { click: '#nMarket' },
+    { text: { sel: '#vMarket', includes: ['Free agent', 'P. A'], notRe: 'undefined|NaN' } },
+    { click: '#nFA' },
+    { click: '#vFA [data-fa="101"]' },
+    { click: '#pBack' },
+    { visible: '#vFA' },
+    { count: { sel: '#vFA tr.fa-r', min: 8 } }
+  ]);
+  expectClean(res);
+});
+
+test('live: a defense opens a player page with the D/ST model, the points-allowed chances and the Kalshi over/under prices', () => {
+  const res = run([
+    { send: 'snapshot-live.json' },
+    { click: '#nFA' },
+    { click: '#vFA [data-fapos="D/ST"]' },
+    { click: '#vFA [data-fa="-16001"]' },
+    { visible: '#vPlayers' },
+    { text: { sel: '#vPlayers', includes: ['Aaa D/ST', 'D/ST model', 'Points allowed', 'Sacks', 'model output', 'Over 17.5', 'team total', 'touchdown', '22%'], notRe: 'undefined|NaN' } },
+    { click: '#pBack' },
+    { visible: '#vFA' }
   ]);
   expectClean(res);
 });

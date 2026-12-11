@@ -4,6 +4,7 @@ import { $ } from './core.js';
 import { renderMarket } from './markets.js';
 import { renderPlayers } from './players.js';
 import { renderSeason } from './season.js';
+import { renderFA } from './freeagents.js';
 
 export let S = null;
 export function setS(v) { S = v; }
@@ -11,16 +12,21 @@ export function setS(v) { S = v; }
 export let view = 'match', selPlayer = null;
 export function setSelPlayer(v) { selPlayer = v; }
 
-const TABS = [['match', 'nMatch', 'vMatch'], ['players', 'nPlayers', 'vPlayers'], ['market', 'nMarket', 'vMarket'], ['season', 'nSeason', 'vSeason']];
+const TABS = [['match', 'nMatch', 'vMatch'], ['players', 'nPlayers', 'vPlayers'], ['market', 'nMarket', 'vMarket'], ['fa', 'nFA', 'vFA'], ['season', 'nSeason', 'vSeason']];
 export function setView(v) {
   view = v;
   for (const [k, n, b] of TABS) { const nb = $(n), vb = $(b); if (vb) vb.classList.toggle('hid', v !== k); if (nb) { nb.classList.toggle('on', v === k); nb.setAttribute('aria-selected', v === k ? 'true' : 'false'); } }
   if (v === 'market' && S && window.mktView) window.mktView.render();
   if (v === 'players' && S) renderPlayers();
   if (v === 'season' && S) renderSeason();
+  if (v === 'fa') renderFA();
   window.scrollTo(0, 0);
   if (v === 'match' && S) renderMarket();
 }
+
+/* the free agent whose player page is open (his full data then arrives as S.faPlayer); null when none */
+export let faSel = null;
+export function setFaSel(v) { faSel = v; }
 
 export let selGame = null;
 export function setSelGame(v) { selGame = v; }

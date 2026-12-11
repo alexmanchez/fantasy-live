@@ -1,7 +1,8 @@
 /* Players page: list, player page, bios and game log. */
 
 import { setH, $, C, esc, f1, RB, PR } from './core.js';
-import { S, view, selPlayer, setSelPlayer } from './state.js';
+import { S, view, selPlayer, setSelPlayer, faSel, setFaSel, setView } from './state.js';
+import { dstModelH } from './freeagents.js';
 import { mktTip, pts, stat } from './matchup.js';
 import { gamecast } from './gamecast.js';
 import { emptyMsg } from './onboarding.js';
@@ -12,12 +13,34 @@ import { propChip } from './props.js';
 /* ---------- players page ---------- */
 export const bios = {};
 const pf = { who: 'all', q: '' };
+const closeFa = () => { if (faSel != null) { setFaSel(null); window.fl.faopen(null); } };
+// Why the market number differs from ESPN's, stat by stat (before kickoff only: once a game is live the two are no longer like for like).
+function vsEspnH(p) {
+  const m = p.mkt, d = m && m.det;
+  if (!d || p.g.state !== 'PRE' || !d.stats.length || d.stats.some(s => s.espn == null)) return '';
+  const sg = x => (x > 0 ? '+' : x < 0 ? '−' : '') + f1(Math.abs(x));
+  const dl = x => (Math.abs(x) < 0.05 ? '<span class="dim">–</span>' : `<span class="${x > 0 ? 'up' : 'dn'}">${sg(x)}</span>`);
+  const amt = (s, v) => (v == null ? '–' : s.kind === 'cont' ? Math.round(v) : Number(v).toFixed(s.key === 'td' || s.key === 'passTd' ? 2 : 1));
+  const other = d.rest.pts, mTot = m.mean, eTot = d.stats.reduce((a, s) => a + s.espn, 0) + other;   // the headline is the total: the rounded parts can be 0.1 off it
+  const top = d.stats.map(s => ({ l: s.label, v: s.pts - s.espn })).filter(x => Math.abs(x.v) >= 0.05).sort((a, b) => Math.abs(b.v) - Math.abs(a.v));
+  const px = s => s.rungs.filter(r => r.fair != null && r.src !== 'settled' && r.src !== 'hit').map(r => `<span class="fa-px" title="${esc(r.venue || 'Kalshi')}: chance of ${esc(r.line)}, from the ${esc(r.src === 'mid' ? 'bid/ask midpoint' : r.src)}">${esc(r.line)} <b>${Math.round(r.raw * 100)}%</b></span>`).join('');
+  return `<h2 class="side-h pv-sec">Market vs ESPN <span class="mut sm">· where ${f1(m.mean)} comes from</span></h2>
+    <div class="card"><table class="fa-parts"><thead><tr class="mut sm"><th class="l">Stat</th><th class="l">Kalshi prices used <span class="dim">(chance of each line)</span></th><th class="r">Market expects</th><th class="r">ESPN expects</th><th class="r">Pts each</th><th class="r">Market pts</th><th class="r">ESPN pts</th><th class="r">Difference</th></tr></thead><tbody>
+    ${d.stats.map(s => `<tr><td><b>${esc(s.label)}</b></td><td>${px(s)}</td><td class="r">${amt(s, s.exp)}</td><td class="r mut">${amt(s, s.espnN)}</td><td class="r mut">× ${s.unit}</td><td class="r"><b>${f1(s.pts)}</b></td><td class="r mut">${f1(s.espn)}</td><td class="r">${dl(s.pts - s.espn)}</td></tr>`).join('')}
+    <tr><td><b>Everything else</b></td><td class="mut">not priced by Kalshi: ESPN's projection${d.espnStats && d.espnStats.length ? ` (incl. ${esc(d.espnStats.map(e => e.label).join(', '))})` : ''}</td><td></td><td></td><td></td><td class="r"><b>${f1(other)}</b></td><td class="r mut">${f1(other)}</td><td class="r">${dl(0)}</td></tr>
+    <tr class="fa-tot"><td><b>Total</b></td><td></td><td></td><td></td><td></td><td class="r"><b class="cmk">${f1(mTot)}</b></td><td class="r mut">${f1(eTot)}</td><td class="r">${dl(mTot - eTot)}</td></tr></tbody></table>
+    <div class="sm mut" style="margin-top:8px">${top.length ? `The gap to ESPN is ${top.map(x => `${esc(x.l)} ${sg(x.v)}`).join(', ')}.` : 'The market agrees with ESPN on every stat it prices.'} "Market expects" is the average of ${d.sims.toLocaleString('en-US')} simulated games drawn from the prices; a touchdown price of 30% means about 0.35 touchdowns, since some games have two.</div></div>`;
+}
+
 export function allPlayers() {
   if (!S || !S.me) return [];
   const tag = (arr, who, bench) => arr.map(x => ({ ...x, who, bench }));
   const base = [...tag(S.me.S, 'me', false), ...tag(S.me.bn || [], 'me', true), ...tag(S.op.S, 'op', false), ...tag(S.op.bn || [], 'op', true)];
   const seen = new Set(base.map(x => x.id));
   for (const m of S.league || []) for (const sd of [m.h, m.a]) for (const [arr, bn] of [[sd.S, false], [sd.bn || [], true]]) for (const x of arr) if (!seen.has(x.id)) { seen.add(x.id); base.push({ ...x, who: 'lg', team: sd.name, bench: bn }); }
+  // the free agent whose page is open (S.faPlayer) is a player like any other, marked who 'fa'
+  const fp = S.faPlayer;
+  if (fp && !seen.has(fp.id)) base.push({ ...fp, who: 'fa', bench: false, team: fp.fa && fp.fa.status === 'T' ? fp.fa.owner || 'Rostered' : fp.fa && fp.fa.status === 'W' ? 'On waivers' : 'Free agent' });
   return base;
 }
 const STATKEY = { TD: o => o.td, 'Rec yds': o => o.recYds, 'Rush yds': o => o.rushYds, 'Pass yds': o => o.passYds, Catches: o => o.rec, 'Pass TD': o => o.passTd };
@@ -28,10 +51,16 @@ export function renderPlayers() {
   if (selPlayer != null) {
     const p = P.find(x => x.id === selPlayer);
     if (p) return renderPlayer(el, p);
+    if (faSel === selPlayer) {   // a free agent was just opened: his full data arrives with the next snapshot
+      setH(el, `<div style="margin:2px 0 12px"><button id="pBack">← Free agents</button></div><div class="card empty">Loading player…</div>`);
+      $('pBack').onclick = () => { closeFa(); setSelPlayer(null); setView('fa'); };
+      return;
+    }
     setH(el, `<div class="card empty gone"><div>This player is no longer on a roster in this league.</div><div style="margin-top:12px"><button id="pBack">← All players</button></div></div>`);
     $('pBack').onclick = () => { setSelPlayer(null); renderPlayers(); window.scrollTo(0, 0); };
     return;
   }
+  closeFa();
   const card = x => {
     const it = (S.propsById || {})[x.id] || [];
     const mini = it.filter(i => i.main).slice(0, 3).map(i => propChip(x, i).replace('class="prop clk2"', 'class="prop sm2 clk2"')).join('');
@@ -78,7 +107,8 @@ async function renderPlayer(el, p) {
         return `<tr class="${m.hit && !sl ? 'hitrow' : m.miss ? 'missrow' : ''} ${tk ? 'clk2' : ''}" ${tk}><td><b>${esc(m.line)}</b>${pm ? ' <span class="chip venue" title="A Polymarket price: there is no Kalshi chart for it">Polymarket</span>' : ''}</td><td class="r ct"><span class="pct">${m.hit && !sl ? '✓' : chanceH(m)}</span></td><td class="r">${chgH(m, { off })}</td><td class="r">${yesH(m, off)}</td><td class="r">${noH(m, off)}</td><td class="r">${sl ? `<span class="mut sm">${volH(m)}</span>` : prog != null ? `<span class="pbar"><i style="width:${Math.round(prog * 100)}%"></i></span> <span class="sm mut">${cur}/${need}</span>` : m.hit ? '<span class="hit">Hit</span>' : ''}</td></tr>`; }).join('')}
       </tbody></table></div>`;
   };
-  setH(el, `<div style="margin:2px 0 12px"><button id="pBack">← All players</button></div>
+  const isFa = p.who === 'fa', isDst = p.pos === 'D/ST';
+  setH(el, `<div style="margin:2px 0 12px"><button id="pBack">${isFa ? '← Free agents' : '← All players'}</button></div>
     <div class="card bio" style="border-top:4px solid ${esc(col)}">
       <div class="bio-top">${b.head || p.head ? `<img class="bhs" src="${esc(b.head || p.head)}" alt="${esc(b.name || p.full || p.n)}">` : ''}
         <div style="min-width:0"><div class="mut">${esc([b.jersey, b.pos || p.pos, b.team || p.g.ab].filter(Boolean).join(' · '))}</div><h1 style="margin:2px 0 6px;font-size:30px">${esc(b.name || p.full || p.n)}</h1>
@@ -97,6 +127,8 @@ async function renderPlayer(el, p) {
       </div>
       <div class="twr">${g ? gamecast(g, 'p') : '<div class="mut">No game this week.</div>'}</div>
     </div>
+    ${isDst && (isFa || p.model) ? `<h2 class="side-h pv-sec">D/ST model <span class="mut sm">· this week's projection and the Kalshi prices behind it</span></h2>${dstModelH(p)}` : ''}
+    ${vsEspnH(p)}
     <h2 class="side-h pv-sec">Kalshi props <span class="mut sm">· select a line for its price chart</span></h2>
     ${skipLine(p)}
     ${items.length ? `<div class="two">${items.map(ladder).join('')}</div>` : `<div class="card mut">Kalshi has no props listed for ${esc(p.n)} right now.</div>`}
@@ -104,7 +136,7 @@ async function renderPlayer(el, p) {
     <div class="card" id="glog">${glogHtml(id, p)}</div>`);
   if (!logs[id] || stale(logs[id])) loadLog(id, p);
   el.onclick = e => { const r = e.target.closest && e.target.closest('[data-retry]'); if (!r) return; if (r.dataset.retry === 'bio') delete bios[id]; else delete logs[id]; renderPlayers(); };
-  $('pBack').onclick = () => { setSelPlayer(null); renderPlayers(); window.scrollTo(0, 0); };
+  $('pBack').onclick = () => { if (isFa) { closeFa(); setSelPlayer(null); setView('fa'); return; } setSelPlayer(null); renderPlayers(); window.scrollTo(0, 0); };
 }
 
 /* ---------- game log ---------- */

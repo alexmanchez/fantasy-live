@@ -12,6 +12,7 @@ import { initLayout } from './layout.js';
 import { openSettings, initTheme } from './settings.js';
 import { initOnboarding, refreshLive } from './onboarding.js';
 import { initMktView } from './mktview.js';
+import { initFreeAgents } from './freeagents.js';
 import { renderStatus, initStatus, noteArrival } from './status.js';
 import { refreshAgeLabels } from './feed.js';
 import { closeDialog } from './dialog.js';
@@ -54,6 +55,7 @@ $('nMatch').onclick = () => setView('match');
 $('nPlayers').onclick = () => { setSelPlayer(null); setView('players'); };
 $('nSeason').onclick = () => setView('season');
 $('nMarket').onclick = () => setView('market');
+$('nFA').onclick = () => setView('fa');
 document.addEventListener('click', e => {
   const mu = e.target.closest('[data-mu]'); if (mu) { focusTeam(Number(mu.dataset.mu)); return; }
   const tk = e.target.closest('[data-tk]'); if (tk) { e.stopPropagation(); openMarket(tk.dataset.tk, tk.dataset.lbl || ''); return; }
@@ -79,5 +81,6 @@ initGames();
 initGamecast();
 initLayout();
 initMktView();
+initFreeAgents();
 initMatchup();
 initStatus();

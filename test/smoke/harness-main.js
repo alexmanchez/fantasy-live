@@ -24,9 +24,12 @@ let blocked = 0;
 const now = Date.now();
 const series = (n, f) => Array.from({ length: n }, (_, i) => [now - (n - i) * 120000, f(i)]);
 const cfg = { leagueId: 1330096, season: 2026, teamId: 9, refresh: 20, espn_s2: '', swid: '', notify: false };
+// like the app, opening a free agent (IPC faopen) adds him to the following snapshots as faPlayer, with his props
+const fa = { open: null, last: null, win: null }, FAP = JSON.parse(fs.readFileSync(path.join(FIX, 'fa-players.json'), 'utf8'));
+const withFa = s => { const x = fa.open != null && FAP[fa.open]; return x ? { ...s, faPlayer: x.p, propsById: { ...s.propsById, [x.p.id]: x.items } } : s; };
 const canned = {
   refresh: () => null, focus: () => null, login: () => null, logout: () => null, fullscreen: () => null, open: () => null,
-  drive: () => null,
+  drive: () => null, faopen: id => { fa.open = id == null ? null : Number(id); if (fa.win && fa.last) fa.win.webContents.send('data', withFa(fa.last)); return null; },
   gamelog: () => ({ pos: 'WR', total: 12.3, avg: 6.1, owned: 90, rows: [
     { wk: 1, opp: 'DAL', played: true, fpts: 12.3, proj: 10.1, rec: 4, recYds: 50, recTd: 0, tgt: 6, car: 0, rushYds: 0, rushTd: 0 },
     { wk: 2, opp: 'NYG', played: false, fpts: null, proj: 11.2 } ] }),
@@ -58,7 +61,8 @@ async function step(win, st) {
   if (st.send) {
     const s = JSON.parse(fs.readFileSync(path.resolve(FIX, st.send), 'utf8'));
     s.t = Date.now();
-    win.webContents.send('data', s);
+    fa.last = s; fa.win = win;
+    win.webContents.send('data', withFa(s));
     await sleep(250);
     return null;
   }
