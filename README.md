@@ -2,31 +2,41 @@
 
 A live, Kalshi-style desktop viewer for ESPN fantasy football: live scores and projections, ESPN win odds,
 Kalshi and Polymarket game prices, Kalshi player props, a GameCast field with every play of the drive,
-season simulations and playoff odds.
+free agents, season simulations and playoff odds.
 
-## For leaguemates
-Download the installer from the Releases page (see **Install (Windows)** below), sign in to ESPN, and you are done.
-If your ESPN login does not own a team in the league, the app asks which team is yours.
+## For leaguemates: install (Windows only)
+The app runs on **Windows 10 or 11, 64-bit**. There is no Mac, Linux or phone version.
+
+1. Open the [Releases page](../../releases/latest) and download `Fantasy-Live-Setup-<version>.exe` (under **Assets**).
+2. Run it. The installer is not code-signed, so Windows shows a blue "Windows protected your PC" box (SmartScreen):
+   click **More info**, then **Run anyway**. Your browser may also ask whether to keep the download: keep it.
+   If Windows offers no "Run anyway" at all, Smart App Control (Windows 11) or your antivirus is blocking unsigned apps,
+   and the app cannot be installed on that PC without changing that setting.
+3. The app installs for your user only (no admin prompt), adds a desktop shortcut and a Start-menu shortcut named
+   "Fantasy Live", and starts.
+4. Click **Sign in to ESPN** and log in with your own ESPN account, in the app's own sign-in window.
+5. Pick the league. The app opens on the league ID it was built for; for another league click **Edit** next to
+   "League ID" on the welcome panel (or open Settings) and enter the number after `leagueId=` in your league's ESPN address.
+6. If your ESPN login owns a team in that league, the app finds it. If not, it asks which team is yours.
+
+The app does not update itself: for a newer version, download the latest installer from the Releases page and run it over the old one.
+
+Your ESPN login is stored only on your own computer, in `%APPDATA%\fantasy-live` with your settings and logs. Nothing is sent
+anywhere except ESPN, Kalshi and Polymarket. **Sign out** in the app removes the ESPN session. To uninstall, use Windows
+Settings > Apps > Installed apps > Fantasy Live > Uninstall; delete `%APPDATA%\fantasy-live` too if you also want to remove
+your sign-in and settings.
 
 ## Run from source (development)
-1. Install [Node.js](https://nodejs.org) 22 or newer.
+1. Install [Node.js](https://nodejs.org) 22.12 or newer.
 2. `npm install`
-3. `npm start`
-4. `npm test` runs the unit tests and the Electron smoke tests. `CLAUDE.md` describes the code layout.
-
-Your ESPN login is stored only on your own computer. Nothing is sent anywhere except ESPN, Kalshi and Polymarket.
-
-## Install (Windows)
-1. Open the repo's **Releases** page on GitHub and download `Fantasy-Live-Setup-<version>.exe` from the latest release.
-2. Run it. Windows may show "Windows protected your PC" because the installer is not code-signed: click **More info**, then **Run anyway**.
-3. The app installs for your user only (no admin prompt), adds a desktop shortcut and a Start-menu shortcut named "Fantasy Live", and starts.
-4. Click **Sign in to ESPN** and log in with your own ESPN account.
-
-Your data (ESPN login session, settings, logs) is stored in `%APPDATA%\fantasy-live`. To uninstall, use Windows Settings > Apps > Installed apps > Fantasy Live > Uninstall; delete `%APPDATA%\fantasy-live` too if you also want to remove your sign-in and settings.
+3. `npm start` (the first start downloads the Electron binary; Electron no longer downloads it during `npm install`).
+4. `npm run test:unit` runs the unit tests. `npm test` also runs the Electron smoke tests, which need a display: on Linux
+   without one use `ELECTRON_DISABLE_SANDBOX=1 xvfb-run -a npm test`. `CLAUDE.md` describes the code layout.
 
 ## Release (owner)
 1. Bump `version` in `package.json` and commit it.
 2. `git tag vX.Y.Z && git push origin vX.Y.Z` (the tag must equal the package.json version with a leading `v`, or the build fails).
-3. GitHub Actions runs the unit tests, builds the installer and attaches it to a new Release. Check with `gh release view vX.Y.Z` (or `gh run watch`).
+3. GitHub Actions runs the whole test suite (unit tests and the Electron smoke tests), builds the installer and attaches it to a new Release.
+   To rehearse without publishing, run the Release workflow by hand (Actions > Release > Run workflow): it stops after uploading the installer as a workflow artifact. Check with `gh release view vX.Y.Z` (or `gh run watch`).
 
 To build locally: `npm run dist` writes `dist/Fantasy-Live-Setup-<version>.exe`; `npm run pack` makes an unpacked app in `dist/win-unpacked`.

@@ -6,14 +6,18 @@ detected from their ESPN login or picked from a list (there is no default team).
 Kalshi and Polymarket directly.
 
 ## Run, test, release
+- Electron 45 (`npm start` or the first `npm test` downloads the binary: since Electron 42 `npm ci` alone does not; `node node_modules/electron/install.js` fetches it explicitly). Node 22.12+.
 - `npm start` runs the app. F5 refresh, F11 full screen, F12 devtools. Only one copy runs at a time (single-instance lock).
 - `npm test` = unit tests (`node --test test/*.test.js`) + Electron smoke tests (`test/smoke`, real renderer in a hidden window fed
-  sanitised snapshots from `test/fixtures`; fails on any console error). `npm run test:unit` runs only the unit tests (used in CI).
+  sanitised snapshots from `test/fixtures`; fails on any console error). `npm run test:unit` runs only the unit tests.
+  The smoke tests need a display: on Linux without one, `ELECTRON_DISABLE_SANDBOX=1 xvfb-run -a npm test`.
+- CI: `.github/workflows/ci.yml` runs on pull requests and pushes to main (syntax check, `npm audit --omit=dev`, unit tests, then the full suite under xvfb).
 - `npm run dist` builds the Windows installer (`dist/Fantasy-Live-Setup-<version>.exe`, electron-builder NSIS, unsigned);
-  `npm run pack` builds the unpacked app. Pushing a tag `v<version>` (must match package.json) runs `.github/workflows/release.yml`,
-  which builds the installer and attaches it to a GitHub Release.
+  `npm run pack` builds the unpacked app. Pushing a tag `v<version>` (must match package.json) runs `.github/workflows/release.yml`:
+  full suite on ubuntu, then the installer on windows, then a separate job (the only one with `contents: write`) publishes the GitHub Release with `gh`.
+  Run by hand it stops at the installer artifact (dry run).
 - Logs and data: `%APPDATA%\fantasy-live\` holds `main.log`, `renderer.log` (console errors), `last.json` (last snapshot, every 30 s),
-  `config.json`, `feed.json`, `history\*.jsonl`. The folder name is pinned in main.js so packaged and dev builds share it.
+  `config.json` (+ `config.json.bak`, the previous good settings, never with cookie fields), `feed.json`, `history\*.jsonl`. The folder name is pinned in main.js so packaged and dev builds share it.
   Both logs go through `logfile.js`: a repeated line is counted ("(+41 more since …)") instead of written again, and each file is
   capped at 1 MB with one `.1`. A failed request is logged with its cause code (`ENOTFOUND`, `ECONNRESET`, `UND_ERR_CONNECT_TIMEOUT`,
   `HTTP 403` …), tries and elapsed ms; a minute with failures or retries adds one `net 60s:` line per host (ok / failed / retried, p50, max).
@@ -32,6 +36,10 @@ Main process (repo root):
 - `net.js` — request scheduler behind `getJSON`: per-host concurrency caps, exponential backoff on 429/503 (honours Retry-After),
   in-flight de-duplication, timeout (per attempt), one quick retry of a connection failure or timeout (never of an HTTP answer), and the
   cause code on every error. Pure Node, tested by `test/net.test.js`.
+- `guards.js` — input guards of the main process: the sign-in window's host list (exact host or sub-domain), the one page the main window may
+  show (this app's own `index.html`), the hosts a link may be opened on in the system browser (`open` IPC and `window.open`: https, espn.com,
+  kalshi.com, polymarket.com, github.com), and the shape of ids from the renderer (Kalshi ticker, ESPN ids). Pure, `test/guards.test.js`.
+  main.js also refuses every browser permission request on both sessions and reloads a crashed renderer (at most 3 times a minute).
 - `logfile.js` — the log writer for `main.log` / `renderer.log` (repeat counting, rotation by size). Pure Node, `test/logfile.test.js`.
 - `mktprice.js` — the one pricing rule (`fair()`: mid of a two-sided book, else last trade clamped into the quote, else no price) and the
   pure market helpers (Kalshi event/prop matching, spread/total ladders, Polymarket parsing, candles). Its "MARKET CONTRACT" comment
@@ -46,7 +54,8 @@ Main process (repo root):
 - `seasonsim.js` — season Monte Carlo (any playoff size, ties, real playoff results once played), week-in-progress standings,
   game-log rows, K and D/ST breakdowns. Pure, tested by `test/season.test.js`.
 - `preload.js` — exposes `window.fl` (onData, refresh, focus, login, logout, getCfg, setCfg, player, gamelog, faopen, mhist, history, drive, fullscreen, open).
-  `getCfg` never returns cookies; `setCfg` takes a partial patch and validates it.
+  `getCfg` never returns cookies; `setCfg` takes a partial patch and validates it. Every id or URL argument is validated in the main process (`guards.js`).
+  The preload is sandboxed: it may `require` only `electron` (no Node modules, no `Buffer`).
 
 Renderer (`index.html` loads `theme.js`, `morphdom.js` and one ES-module entry, `src/renderer/main.js`):
 - `core.js` (`setH`, `$`, `esc`, formatters), `state.js` (shared state: `S`, `view`, selections; other modules read the live bindings
