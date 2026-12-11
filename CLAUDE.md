@@ -27,6 +27,8 @@ Main process (repo root):
   changed (or every 5 s as a heartbeat). The "SNAPSHOT CONTRACT" comment above `buildSnapshot` documents the transport, `seq`, `sources`,
   `auth`, `stale`, `teams`, `myId`, `needTeam`, `bye`, `errors`, `hist`. The "source health" section holds the rule for when a source
   counts as failing (`FAIL`), each loop has its own watchdog (`WD.loops`), and "cache bounds" lists every cache and how it is evicted.
+  The point feed (`feedChange`, the play ring, `playMatches`) attaches a play to a point change only when the play fits it, and lists
+  changes seen after a gap in the score readings as quiet catch-up items; tested by `test/feed.test.js`.
 - `net.js` — request scheduler behind `getJSON`: per-host concurrency caps, exponential backoff on 429/503 (honours Retry-After),
   in-flight de-duplication, timeout (per attempt), one quick retry of a connection failure or timeout (never of an HTTP answer), and the
   cause code on every error. Pure Node, tested by `test/net.test.js`.
@@ -50,7 +52,9 @@ Renderer (`index.html` loads `theme.js`, `morphdom.js` and one ES-module entry, 
 - `core.js` (`setH`, `$`, `esc`, formatters), `state.js` (shared state: `S`, `view`, selections; other modules read the live bindings
   and change them through setters), `main.js` (entry: snapshot wiring, document-level listeners, init order).
 - Features: `matchup.js` (render loop, hero, win chart, strip, insights, lineups, league widgets), `games.js` (sidebar game cards, SVG field),
-  `gamecast.js` + `gcengine.js` (animated canvas field: Sky Cam / Cartridge mode, choreographed from play-by-play, not tracking data),
+  `gamecast.js` + `gcengine.js` (animated canvas field: Sky Cam / Cartridge mode, choreographed from play-by-play, not tracking data;
+  it animates only the newest play or a clicked one and its frame loop rests when nothing moves) + `gcplay.js` (pure play reading:
+  `kind()`, yard-line and direction helpers, `test/gcplay.test.js`),
   `markets.js` (game market chart/table, chart modal), `props.js`, `players.js`, `mktview.js` (Projections tab), `freeagents.js` (Free agents tab), `season.js`,
   `feed.js` (point updates + bottom ticker), `celebrations.js`, `layout.js` (drag-and-drop), `settings.js`, `onboarding.js`
   (welcome panel, team picker, banner, tour), `status.js` (per-source status dots), `dialog.js` (shared modal behaviour),
@@ -85,6 +89,9 @@ Renderer (`index.html` loads `theme.js`, `morphdom.js` and one ES-module entry, 
   A source is "failing" only after a sustained period without a success (several runs in a row and 45 to 60 s); one failed request is silent.
 - The app updates and reconnects silently: the UI states what is happening ("Reconnecting to ESPN"), never how old the data is, and has no
   Retry or Refresh buttons.
+- The feed never guesses: no play text unless it names the player and fits the change, no celebration or desktop notification for
+  catch-up items, negative changes or a touchdown that was taken back. One celebration per play.
+- A game card shows one source at a time (`mg()` in `games.js`: Kalshi when fresh, else ESPN) for score, clock, down, possession, red zone.
 - Market numbers say what they are: show the fair price `p` with its `src`, label every change with its baseline, label model output as model output.
 - Never commit secrets or real league data. ESPN cookies live only in Electron's userData. The repo is public: no leaguemates' names
   in code, tests, fixtures or reports (test fixtures use "Team A".."Team L").

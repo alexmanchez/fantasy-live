@@ -2,7 +2,7 @@
 
 import { setH, $, C, esc, f1, fmt1, pc, logOnce, RB, PR, ageWords, PROJ_TIP } from './core.js';
 import { S, view, setView, setSelGame, viewingOther } from './state.js';
-import { renderGames } from './games.js';
+import { renderGames, mg } from './games.js';
 import { renderMarket, refreshModal } from './markets.js';
 import { termH } from './pop.js';
 import { renderProps } from './props.js';
@@ -66,14 +66,15 @@ function renderHero() {
   const me = d.me, op = d.op, mine = !viewingOther(d), all = [...me.S, ...op.S];
   const anyLive = all.some(x => x.g.state === 'LIVE');
   const allDone = all.length > 0 && all.every(x => x.g.state === 'FINAL' || x.g.state === 'BYE');
-  const pill = anyLive ? `<span class="pill"><i></i>LIVE</span>` : allDone ? `<span class="pill off"><i></i>FINAL</span>` : `<span class="pill off"><i></i>UPCOMING</span>`;
+  // between game windows (some starters done, some still to play, none live) the matchup is in progress, not upcoming
+  const begun = all.some(x => x.g.state === 'FINAL');
+  const pill = anyLive ? `<span class="pill"><i></i>LIVE</span>` : allDone ? `<span class="pill off"><i></i>FINAL</span>` : `<span class="pill off"><i></i>${begun ? 'IN PROGRESS' : 'UPCOMING'}</span>`;
   const dots = s => `<div class="dots" role="img" aria-label="${esc(s.name)}: ${s.liveN || 0} playing, ${s.leftN || 0} yet to play, ${s.doneN || 0} done">${[...s.S].sort((a, b) => ord(a) - ord(b)).map(x => { const k = DOT[x.g.state] || DOT.PRE; return `<i class="${k[0]}" title="${esc(x.n)}: ${k[1]}"></i>`; }).join('')}</div>`;
   const logo = t => { const ini = esc((t.name || '?').split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase()); return t.logo ? `<img src="${esc(t.logo)}" alt="" data-ini="${ini}" data-cls="ph ini">` : `<div class="ph ini" aria-hidden="true">${ini}</div>`; };
   const rec = t => `${esc(t.rec)}${t.streak ? ` · <span class="${String(t.streak)[0] === 'W' ? 'up' : 'dn'}">${esc(t.streak)}</span>` : ''}`;
   const lead = me.act >= op.act, diff = me.act - op.act, gap = proj(op) - proj(me);
   const a = esc(me.name), b = esc(op.name);
-  const result = Math.abs(diff) < 0.05 ? 'Final: tied'
-    : mine ? `Final: you ${diff > 0 ? 'won' : 'lost'} by ${f1(Math.abs(diff))}` : `Final: ${diff > 0 ? a : b} beat ${diff > 0 ? b : a} by ${f1(Math.abs(diff))}`;
+  const result = resultText(d);
   const sub = allDone ? `<div class="subrow fin"><span class="res">${result}</span></div>`
     : `<div class="subrow"><div class="pjc">${projCol(me)}</div><div class="pjm">${gap <= 0 ? `${mine ? 'Projected' : a + ' projected'} to win by <b class="up">${f1(-gap)}</b>` : `${mine ? 'Need' : a + ' needs'} <b class="gold">${f1(gap)}</b> more than projected`}</div><div class="pjc r">${projCol(op)}</div></div>`;
   const w = me.winProb != null ? pc(me.winProb) : null, ln = mine ? 'You' : a, lo = mine ? 'Opponent' : b;
@@ -94,6 +95,14 @@ function renderHero() {
 }
 
 const ord = x => ({ LIVE: 0, PRE: 1, FINAL: 2, BYE: 3 }[x.g.state] ?? 4);
+// Every starter of both teams is done (final or on bye): the matchup is decided and nothing is "needed" any more.
+const matchupDone = d => { const all = [...d.me.S, ...d.op.S]; return all.length > 0 && all.every(x => x.g.state === 'FINAL' || x.g.state === 'BYE'); };
+// "Final: you won by 12.3" (escaped html; team names when another matchup is being viewed)
+function resultText(d) {
+  const diff = d.me.act - d.op.act, a = esc(d.me.name), b = esc(d.op.name);
+  return Math.abs(diff) < 0.05 ? 'Final: tied'
+    : !viewingOther(d) ? `Final: you ${diff > 0 ? 'won' : 'lost'} by ${f1(Math.abs(diff))}` : `Final: ${diff > 0 ? a : b} beat ${diff > 0 ? b : a} by ${f1(Math.abs(diff))}`;
+}
 
 function renderInsights() {
   const d = S;
@@ -105,11 +114,15 @@ function renderInsights() {
   const roots = bg.filter(x => x.net > 0).sort((a, b) => b.net - a.net).slice(0, 3);
   const sweats = bg.filter(x => x.net < 0).sort((a, b) => a.net - b.net).slice(0, 3);
   const gap = proj(d.op) - proj(d.me);
-  let html = `<div class="h"><span>${mine ? 'What you need' : 'What this team needs'}</span></div><div class="ins">`;
+  const done = matchupDone(d);
+  let html = `<div class="h"><span>${done ? 'Result' : mine ? 'What you need' : 'What this team needs'}</span></div><div class="ins">`;
   const who = mine ? 'You need' : `${esc(d.me.name)} needs`;
-  html += gap > 0 ? `<div class="al warn">${who} <b>${f1(gap)}</b> more points than projected.</div>` : `<div class="al good">${mine ? 'Projected' : esc(d.me.name) + ' projected'} to win by <b>${f1(-gap)}</b>.</div>`;
-  html += `<div class="al">Players left: ${mine ? 'you' : esc(d.me.name)} <b>${d.me.leftN}</b> to play + <b>${d.me.liveN}</b> playing · ${mine ? 'them' : esc(d.op.name)} <b>${d.op.leftN}</b> + <b>${d.op.liveN}</b> playing.</div>`;
-  if (mine) for (const a of d.alerts || []) html += `<div class="al ${a.lvl}">${a.html}</div>`;   // lineup advice is about my lineup only
+  if (done) html += `<div class="al ${d.me.act - d.op.act > 0.05 ? 'good' : d.op.act - d.me.act > 0.05 ? 'warn' : ''}"><b>${resultText(d)}</b>, ${f1(d.me.act)} to ${f1(d.op.act)}. Every player in this matchup has finished.</div>`;   // nothing is needed once it is over
+  else {
+    html += gap > 0 ? `<div class="al warn">${who} <b>${f1(gap)}</b> more points than projected.</div>` : `<div class="al good">${mine ? 'Projected' : esc(d.me.name) + ' projected'} to win by <b>${f1(-gap)}</b>.</div>`;
+    html += `<div class="al">Players left: ${mine ? 'you' : esc(d.me.name)} <b>${d.me.leftN}</b> to play + <b>${d.me.liveN}</b> playing · ${mine ? 'them' : esc(d.op.name)} <b>${d.op.leftN}</b> + <b>${d.op.liveN}</b> playing.</div>`;
+    if (mine) for (const a of d.alerts || []) html += `<div class="al ${a.lvl}">${a.html}</div>`;   // lineup advice is about my lineup only
+  }
   html += `</div>`;
   if (roots.length || sweats.length) {
     html += `<div class="h" style="margin-top:14px"><span>Games with the most points left</span><span class="sm hsub">${mine ? 'your points left minus theirs' : `${esc(d.me.name)} points left minus ${esc(d.op.name)}'s`}</span></div>`;
@@ -154,7 +167,7 @@ export function pts(x) {
 }
 export function gameOfAb(ab) { return (S.games || []).find(g => g.home.ab === ab || g.away.ab === ab); }
 function phase(x) {
-  const g = gameOfAb(x.g.ab);
+  const g0 = gameOfAb(x.g.ab), g = g0 && mg(g0);   // possession and red zone from the same source as the game card
   if (x.g.state === 'BYE' || !g) return x.g.state === 'BYE' ? { t: 'BYE', c: 'BYE' } : null;
   if (x.out && g.state === 'pre') return { t: 'OUT', c: 'OUT' };
   const sn = g.stName || '';
@@ -223,7 +236,19 @@ function h2hTable(me, op, bench) {
 /* ---------- ESPN win-probability chart ---------- */
 // The crosshair is part of the chart markup and its position is a time, so the same patch that grows the axis moves it:
 // nothing is rebuilt per snapshot and the tooltip stays on the moment the reader is pointing at.
-const WP_GAP = 120000;
+const WP_GAP = 150000, WP_DAY_SPAN = 20 * 3.6e6;
+// Where the line breaks: a real gap (sleep, app closed), never the normal spacing of the samples. Older history is thinned to one point
+// every couple of minutes, so a gap only counts when it is over WP_GAP and over three times the usual spacing of the samples around it.
+export function wpBreaks(h) {
+  const g = h.map((p, i) => (i ? p.t - h[i - 1].t : 0));
+  return h.map((_, i) => {
+    if (!i) return true;
+    if (g[i] <= WP_GAP) return false;
+    const near = []; for (let j = Math.max(1, i - 6); j <= Math.min(h.length - 1, i + 6); j++) if (j !== i) near.push(g[j]);
+    near.sort((a, b) => a - b);
+    return g[i] > 3 * (near.length ? near[near.length >> 1] : 0);
+  });
+}
 let wpRange = 'ALL', wpHover = null, wpGeo = null, wpRaf = 0;
 const wpAt = (pts, t) => { let v = null; for (const p of pts) { if (p[0] <= t) v = p[1]; else break; } return v; };
 const cut = (t, n) => { const x = String(t || ''); return x.length > n ? x.slice(0, n - 1) + '…' : x; };
@@ -237,10 +262,13 @@ function drawWP() {
   const t0 = h.length ? h[0].t : now - 60000, t1 = Math.max(now, t0 + 60000);
   const X = t => pl + iw * (t - t0) / (t1 - t0), Y = p => pt + ih * (1 - p);
   wpGeo = { W, pl, iw, t0, t1 };
-  // a gap of more than two minutes (sleep, app closed) breaks the line instead of drawing a flat stretch across it
-  const step = f => h.map((p, i) => i === 0 || p.t - h[i - 1].t > WP_GAP ? `M${X(p.t)},${Y(f(p))}h.1` : `H${X(p.t)}V${Y(f(p))}`).join('');
+  // a real gap (sleep, app closed) breaks the line instead of drawing a flat stretch across it
+  const brk = wpBreaks(h);
+  const step = f => h.map((p, i) => brk[i] ? `M${X(p.t)},${Y(f(p))}h.1` : `H${X(p.t)}V${Y(f(p))}`).join('');
   const grid = [0, .5, 1].map(p => `<line x1="${pl}" x2="${pl + iw}" y1="${Y(p)}" y2="${Y(p)}" stroke="${C('grid')}" stroke-dasharray="2 4"/><text x="${pl - 5}" y="${Y(p) + 4}" text-anchor="end" font-size="12" fill="${C('axis')}">${p * 100}%</text>`).join('');
-  let ticks = ''; for (let i = 0; i <= 4; i++) { const t = t0 + (t1 - t0) * i / 4; ticks += `<text x="${X(t)}" y="${H - 6}" text-anchor="${i === 0 ? 'start' : i === 4 ? 'end' : 'middle'}" font-size="12" fill="${C('axis')}">${new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</text>`; }
+  // over most of a day the axis names the day: "Thu 8 PM", not a row of clock times that look out of order
+  const days = t1 - t0 > WP_DAY_SPAN, tickLbl = t => days ? new Date(t).toLocaleString([], { weekday: 'short', hour: 'numeric' }).replace(',', '') : new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  let ticks = ''; for (let i = 0; i <= 4; i++) { const t = t0 + (t1 - t0) * i / 4; ticks += `<text x="${X(t)}" y="${H - 6}" text-anchor="${i === 0 ? 'start' : i === 4 ? 'end' : 'middle'}" font-size="12" fill="${C('axis')}">${esc(tickLbl(t))}</text>`; }
   const ptsMe = h.map(p => [p.t, p.wp]), ptsOp = h.map(p => [p.t, 1 - p.wp]);
   // direct labels at the end of each line: who the line is, and where it stands now
   let ends = '';

@@ -47,8 +47,8 @@ const textOf = s => `(() => { const e = document.querySelector(${JSON.stringify(
 const themeNow = `(document.documentElement.dataset.theme === 'light' ? 'light' : 'dark')`;
 
 // poll a condition for up to 4 s
-async function poll(fn) {
-  const end = Date.now() + 4000;
+async function poll(fn, ms = 4000) {
+  const end = Date.now() + ms;
   for (;;) {
     if (await fn()) return true;
     if (Date.now() > end) return false;
@@ -67,6 +67,7 @@ async function step(win, st) {
     for (const [k, v] of Object.entries(st.set || {})) { const ks = k.split('.'), last = ks.pop(); let o = s; for (const x of ks) o = o[x] || (o[x] = {}); const m = /^\$now-(\d+)$/.exec(String(v)); o[last] = m ? s.t - Number(m[1]) : v; }
     for (const x of Object.values(s.sources || {})) if (x && x.lastOk === 'now') x.lastOk = Date.now();
     if (st.propsRow) { const id = Number(Object.keys(s.propsById)[0]), p = [...s.me.S, ...s.op.S, ...s.me.bn, ...s.op.bn].find(x => x.id === id); s.props = { me: [{ id, n: p.n, pos: p.pos, slot: p.slotName, head: '', ab: p.g.ab, state: p.g.state, clock: '', kick: '', act: p.act, box: null }], op: [] }; }
+    if (st.mut) new Function('s', 'now', st.mut)(s, s.t);   // test-only: edit the fixture before it is sent (source text from the plan)
     fa.last = s; fa.win = win;
     win.webContents.send('data', st.as === 'string' ? JSON.stringify(withFa(s)) : withFa(s));
     await sleep(250);
@@ -103,6 +104,10 @@ async function step(win, st) {
     if (!ok) return `${sel} text lacks ${JSON.stringify({ includes, re })}: ${JSON.stringify(t.slice(0, 160))}`;
     if (notRe && new RegExp(notRe, 'i').test(t)) return `${sel} text matches ${notRe}: ${JSON.stringify(t.slice(0, 160))}`;
     return null;
+  }
+  if (st.eval) {   // a page expression that must become deeply equal to `want` (default true) within `ms` (default 4 s)
+    const want = JSON.stringify('want' in st ? st.want : true), get = async () => JSON.stringify(await js(win, st.eval));
+    return (await poll(async () => (await get()) === want, st.ms)) ? null : `${st.eval}: got ${await get()}, wanted ${want}`;
   }
   return `unknown step ${JSON.stringify(st)}`;
 }
