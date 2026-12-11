@@ -255,3 +255,16 @@ test('reseeding leagues re-pair the survivors after each round; others keep the 
   assert.deepStrictEqual(pairs(re), ['1v6', '2v4']); assert.strictEqual(re.reseed, true);
   const tot = re.standings.reduce((s, r) => s + r.champ, 0); assert.ok(Math.abs(tot - 1) < 1e-9);
 });
+
+test('per-game projection spreads the rest-of-season total over the NFL games left, not only the fantasy weeks', () => {
+  // fixture: each player's rest-of-season total is (points per game) x (weeks left through 18); the fantasy season ends earlier
+  const Z = sim(league({ n: 12, nPO: 6, regN: 10, cur: 6 }));
+  const m = Z.weeks[7].find(g => g.h === 1 || g.a === 1), mean = m.h === 1 ? m.hm : m.am;
+  // team 1 best lineup: QB 20, RB 14 + 11, WR 13 + 12, TE 10, FLEX 9, D/ST 9, K 8 = 106, times the fixture's strength factor 1.44
+  assert.ok(Math.abs(mean - 106 * 1.44) < 1e-6, 'weekly mean ' + mean);
+  // a bye still to come is one game fewer to spread over, not a reason to count the total twice
+  const skip = proMap(); delete skip[1].games[12]; delete skip[2].games[12];
+  const Y = SIM.simulate({ d: league({ n: 12, nPO: 6, regN: 10, cur: 6 }), proMap: skip, sims: 500 });
+  const y = Y.weeks[7].find(g => g.h === 1 || g.a === 1), my = y.h === 1 ? y.hm : y.am;
+  assert.ok(my > mean && my < mean * 1.1, 'bye raises the per-game figure a little: ' + my);
+});
