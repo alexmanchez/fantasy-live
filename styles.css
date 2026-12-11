@@ -529,6 +529,8 @@ tr.clk2:hover td{background:var(--row-hov)}
 .cfoot{color:#fff;text-align:center;font-size:14px}
 .cfoot span{opacity:.85}
 .cfoot div{margin-top:4px;font-variant-numeric:tabular-nums}
+.calso{font-size:13px;font-weight:600}
+.celeb-toast .calso{font-size:12px;margin-top:2px}
 .conf{position:absolute;inset:0;overflow:hidden;pointer-events:none}
 .conf i{position:absolute;top:-20px;width:9px;height:14px;border-radius:2px;animation:fall linear forwards}
 .celeb-toast{position:fixed;right:16px;bottom:74px;z-index:50;max-width:340px;padding:10px 14px;border-radius:10px;background:var(--card);border:1px solid var(--ctl);border-left:5px solid var(--up);box-shadow:0 10px 30px var(--shadow);cursor:pointer;font-size:13px}

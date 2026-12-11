@@ -351,3 +351,81 @@ test('gamecast: plays that arrive while the tab is hidden are not replayed one a
   ]);
   expectClean(res);
 });
+
+// ---------- feed and celebrations (SW-02, SW-03, SW-07, SW-11, N-01, N-04) ----------
+// Feed rows for the smoke tests: [player id, name, pos, points, extra fields]; mine unless extra says otherwise; stamped now, or t0 so
+// that a row keeps its identity (time + player) from one snapshot to the next. Row i is 1 ms older than row i - 1.
+const feedRows = (rows, t0) => `const mk = (i, [id, n, pos, d, x]) => ({ t: ${t0 || 'now'} - i, id, n, pos, ab: 'BUF', head: '', d, act: 20, tid: s.me.id, team: s.me.name, tot: 100, oppName: s.op.name, oppTot: 90, mine: true, opp: false, play: '', ...x });
+  s.feed = [...${JSON.stringify(rows)}.map((r, i) => mk(i, r)).map(x => x.opp ? { ...x, mine: false, tid: s.op.id, team: s.op.name, oppName: s.me.name } : x), ...(s.feed || [])];`;
+const WATCH = `(window.__c = [], new MutationObserver(ms => { for (const m of ms) for (const n of m.addedNodes) if (n.classList && (n.classList.contains('celeb') || n.classList.contains('celeb-toast'))) window.__c.push({ at: Date.now(), kind: n.dataset.kind, who: (n.querySelector('.cfoot b') || n.querySelector('span')).textContent.replace(/ [+-].*$/, ''), also: n.querySelectorAll('.calso').length }); }).observe(document.body, { childList: true }), true)`;
+const TDP = 'J.Allen pass short right to K.Shakir for 12 yards, TOUCHDOWN. T.Bass extra point is GOOD.';
+
+test('feed: a catch-up item, a turnover, a defense losing points and a touchdown taken back each say what they are, and none is celebrated', () => {
+  const res = run([
+    { send: 'u2-feed.json' },
+    { eval: WATCH },
+    { send: 'u2-feed.json', mut: feedRows([
+      [11, 'Away Player', 'WR', 15.3, { catchup: true }],
+      [12, 'Pick Player', 'QB', -2, { play: 'P.Player pass deep right intended for X.Other INTERCEPTED by D.Back at MIA 20.', playKey: 'g|1|12', playId: 'g|1' }],
+      [13, 'Bills D/ST', 'D/ST', -3, { allowed: true }],
+      [14, 'Back Player', 'RB', 0.5, { rev: true, play: 'B.Player up the middle for 5 yards, TOUCHDOWN.', playKey: 'g|2|14', playId: 'g|2' }]]) },
+    { text: { sel: '#feed', includes: ['Away Player', 'while you were away', 'INTERCEPTED by D.Back', 'points or yards allowed', 'touchdown taken back', 'stat correction'] } },
+    { eval: `[...document.querySelectorAll('#feed .fi')].find(e => /Pick Player/.test(e.innerText)).innerText.includes('stat correction')`, want: false },
+    { wait: 400 },
+    { eval: 'window.__c.length', want: 0 },
+    { absent: '.celeb' }, { absent: '.celeb-toast' }
+  ]);
+  expectClean(res);
+});
+
+test('celebrations: one per play (the passer joins the scorer\'s card), mine before the opponent\'s, and four at once share about 12 seconds', () => {
+  const td = (id, n, playId, x = {}) => [id, n, 'WR', 7.2, { td: true, scorer: true, play: TDP, playKey: playId + '|' + id, playId, ...x }];
+  const res = run([
+    { send: 'u2-feed.json' },
+    { eval: WATCH },
+    { send: 'u2-feed.json', mut: feedRows([
+      [21, 'Opp Scorer', 'WR', 7.2, { opp: true, td: true, scorer: true, play: TDP, playKey: 'g|1|21', playId: 'g|1' }],
+      [22, 'My Passer', 'QB', 4.4, { td: true, scorer: false, play: TDP, playKey: 'g|2|22', playId: 'g|2' }],
+      td(23, 'My Scorer', 'g|2'),
+      td(24, 'My Second', 'g|3'),
+      [25, 'Opp Big', 'RB', 5.1, { opp: true, play: 'O.Big left end for 51 yards.', playKey: 'g|4|25', playId: 'g|4' }],
+      [26, 'My Kicker', 'K', 3, { play: 'M.Kicker 42 yard field goal is GOOD.', playKey: 'g|5|26', playId: 'g|5' }],
+      [27, 'Opp Low', 'RB', 4.1, { opp: true, play: 'O.Low right end for 41 yards.', playKey: 'g|6|27', playId: 'g|6' }]]) },
+    { eval: `document.querySelectorAll('.celeb, .celeb-toast').length`, want: 1 },
+    { eval: `window.__c.length === 4 && !document.querySelector('.celeb, .celeb-toast')`, ms: 16000 },
+    { eval: `window.__c.map(c => c.who + '/' + c.kind + '/' + c.also)`, want: ['My Second/TOUCHDOWN!/0', 'My Scorer/TOUCHDOWN!/1', 'My Kicker/FIELD GOAL!/0', 'Opp Scorer/TOUCHDOWN!/0'] },   // oldest first within a rank
+    { eval: `(() => { const c = window.__c, gaps = c.slice(1).map((x, i) => x.at - c[i].at); return gaps.every(g => g >= 2400 && g <= 4200) && c[3].at - c[0].at <= 10500; })()` }
+  ]);
+  expectClean(res);
+});
+
+test('celebrations: a touchdown taken back while it waits is dropped, and a late scorer still gets his card after the passer\'s toast', () => {
+  const T0 = Date.now(), first = [31, 'First Scorer', 'WR', 7.2, { td: true, scorer: true, play: TDP, playKey: 'g|1|31', playId: 'g|1' }];
+  const gone = x => [32, 'Gone Scorer', 'RB', x.td ? 6.5 : 0.5, { ...x, play: 'G.Scorer up the middle for 5 yards, TOUCHDOWN.', playKey: 'g|2|32', playId: 'g|2' }];
+  const passer = [33, 'Late Passer', 'QB', 4.4, { td: true, scorer: false, play: TDP, playKey: 'g|3|33', playId: 'g|3' }];
+  const res = run([
+    { send: 'u2-feed.json' },
+    { eval: WATCH },
+    { send: 'u2-feed.json', mut: feedRows([gone({ td: true, scorer: true }), first], T0) },
+    { eval: `window.__c.map(c => c.who)`, want: ['First Scorer'] },
+    // the second touchdown is reversed before its turn: the same row, now half a point and no td
+    { send: 'u2-feed.json', mut: feedRows([gone({ rev: true }), first], T0) },
+    { send: 'u2-feed.json', mut: feedRows([passer, gone({ rev: true }), first], T0 + 1) },
+    { eval: `!document.querySelector('.celeb, .celeb-toast') && window.__c.map(c => c.who + '/' + c.kind).join()`, want: 'First Scorer/TOUCHDOWN!,Late Passer/TD PASS', ms: 12000 },
+    { send: 'u2-feed.json', mut: feedRows([[34, 'Late Scorer', 'WR', 7.2, { td: true, scorer: true, play: TDP, playKey: 'g|3|34', playId: 'g|3' }], passer, gone({ rev: true }), first], T0 + 2) },
+    { eval: `window.__c.map(c => c.who).join()`, want: 'First Scorer,Late Passer,Late Scorer' }
+  ]);
+  expectClean(res);
+});
+
+test('feed: "This matchup" follows the matchup on screen when another one is being viewed', () => {
+  const res = run([
+    { send: 'u2-viewing.json', mut: `const mk = (tid, n) => ({ t: now, id: tid * 100, n, pos: 'WR', ab: 'BUF', head: '', d: 2, act: 9, tid, team: 'T', tot: 1, oppName: 'U', oppTot: 2, mine: tid === s.myId, opp: false, play: '', unmatched: true });
+      const [mine, other] = s.league.flatMap(m => [m.h.id, m.a.id]).filter(id => id !== s.me.id && id !== s.op.id);
+      s.myId = mine; s.focusId = s.me.id;
+      s.feed = [mk(s.me.id, 'Viewed Mine'), mk(s.op.id, 'Viewed Opp'), mk(s.myId, 'Really Mine'), mk(other, 'Somebody Else')];` },
+    { text: { sel: '#feed', includes: ['Viewed Mine', 'Viewed Opp'], notRe: 'Really Mine|Somebody Else' } },
+    { eval: `document.querySelectorAll('#feed .fi.mine').length === 1 && document.querySelectorAll('#feed .fi.opp').length === 1` }
+  ]);
+  expectClean(res);
+});
