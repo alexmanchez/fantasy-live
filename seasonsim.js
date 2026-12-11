@@ -91,10 +91,14 @@ function simulate({ d, liveMs, proMap, log, rng, sims }) {
   const lastWk = (d.status && d.status.finalScoringPeriod) || (R ? roundWeeks(R - 1)[roundWeeks(R - 1).length - 1] : poBase - 1);
 
   const plan = slotPlan(d.settings.rosterSettings && d.settings.rosterSettings.lineupSlotCounts, log);
+  // ESPN's rest-of-season projection covers every NFL week left (through Week 18), not only the weeks the fantasy season uses, so the
+  // per-game figure divides by the games left in the NFL schedule. Dividing by the fantasy weeks alone inflated every player, and most
+  // of all a player whose bye is still to come.
+  const rosEnd = Math.max(lastWk, ...Object.values(proMap).flatMap(t => Object.keys((t && t.games) || {}).filter(w => t.games[w] && t.games[w].length).map(Number)));
   for (const t of d.teams) for (const e of (t.roster && t.roster.entries) || []) {
     const p = e.playerPoolEntry.player, st = p.stats || [];
     const ros = st.find(x => x.seasonId === Number(season || x.seasonId) && x.scoringPeriodId === 0 && x.statSourceId === 1 && x.statSplitTypeId === 0);
-    let games = 0; for (let w = sp; w <= lastWk; w++) if (!byeIn(p.proTeamId, w)) games++;
+    let games = 0; for (let w = sp; w <= rosEnd; w++) if (!byeIn(p.proTeamId, w)) games++;
     teams[t.id].players.push({ pos: p.defaultPositionId, pro: p.proTeamId, per: ros && games ? ros.appliedTotal / games : 0, out: e.lineupSlotId === 21 || OUT_STATUS.has(p.injuryStatus), outNow: OUT_WEEK.has(p.injuryStatus) });
   }
   const weekMean = (id, wk) => lineupSum(teams[id].players.filter(x => !x.out && !(x.outNow && wk === sp)).map(x => ({ pos: x.pos, v: byeIn(x.pro, wk) ? 0 : x.per })), plan);
