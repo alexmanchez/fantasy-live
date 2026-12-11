@@ -111,15 +111,17 @@ function saveCfg() {
 }
 // The point feed is rebuilt from score changes, so persist it (and the last-seen points) per week:
 // a restart keeps the Big Plays ticker and point updates instead of starting empty, and points
-// scored while the app was closed still show up as one update on the next tick.
-let feedWeek = null, feedSaved = 0, feedPrimed = true, feedIO = Promise.resolve(); const FEED_MAX = 500;   // league-wide point updates kept (newest first)
+// scored while the app was closed still show up as one quiet catch-up update on the next tick.
+// feedReadAt: read time of the fantasy scores the feed last compared against; feedFirst: no comparison yet since feedRestore;
+// feedCatchup: the latest comparison was a catch-up (a gap in the readings), so nothing in it is announced.
+let feedWeek = null, feedSaved = 0, feedPrimed = true, feedIO = Promise.resolve(), feedReadAt = null, feedFirst = false, feedCatchup = false; const FEED_MAX = 500;   // league-wide point updates kept (newest first)
 function feedRestore(week) {
   feed.length = 0; for (const k in lastAct) delete lastAct[k];
   try {
     const j = JSON.parse(fs.readFileSync(ud('feed.json'), 'utf8'));
     if (j && j.week === week && j.league === cfg.leagueId && j.season === cfg.season) { feed.push(...(Array.isArray(j.feed) ? j.feed : []).filter(x => x && typeof x === 'object').slice(0, FEED_MAX)); Object.assign(lastAct, j.lastAct && typeof j.lastAct === 'object' ? j.lastAct : {}); }
   } catch {}
-  feedWeek = week;
+  feedWeek = week; feedFirst = true; feedReadAt = null;
 }
 function feedSave() {
   const body = JSON.stringify({ week: feedWeek, league: cfg.leagueId, season: cfg.season, feed, lastAct });
@@ -333,7 +335,7 @@ function propsCached(suffix, live, slow) {
 }
 
 // ---------- live box scores ----------
-const boxCache = {}, boxBusy = {}, driveCache = {}, drivesCache = {};
+const boxCache = {}, boxBusy = {}, driveCache = {}, drivesCache = {}, drivesAt = {};   // drivesAt: when each game's drive list was last read
 async function boxFor(g) {
   const c = boxCache[g.id];
   const ttl = g.state === 'post' ? 600000 : 9000;
@@ -356,7 +358,7 @@ async function boxFor(g) {
       const list = all.map(conv);
       const cur = dv.current ? conv(dv.current) : list[list.length - 1];
       if (cur) driveCache[g.id] = { ...cur, plays: cur.plays.slice(-18), live: !!dv.current && !cur.result };
-      drivesCache[g.id] = list;
+      drivesCache[g.id] = list; drivesAt[g.id] = Date.now();
     } catch {}
     for (const t of (d.boxscore && d.boxscore.players) || []) for (const cat of t.statistics || []) {
       const L = cat.labels || [];
@@ -730,68 +732,157 @@ function assembleFantasy(raw, ck, nflByAb) {
   return { sp, mp, teams, myId, ms, playoff: (st.settings && st.settings.scheduleSettings && st.settings.scheduleSettings.playoffTeamCount) || 6, leagueName: (st.settings && st.settings.name) || '' };
 }
 
-// Does this play text refer to this player? (last name; for a D/ST the team name or abbreviation plus a defensive or special-teams play)
-const reEsc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-function playMatches(p, text, g) {
-  const has = w => !!w && new RegExp('\\b' + reEsc(String(w)) + '\\b', 'i').test(text);
-  if (p.pos === 'D/ST') {
-    const t = g && (g.home.ab === p.g.ab ? g.home : g.away);
-    return [p.full.replace(/\s*D\/ST$/i, '').trim(), t && t.name, t && t.loc, p.g.ab].some(has) && /sack|intercept|fumble|safety|block|punt|kick|return|touchdown|turnover|recover/i.test(text);
-  }
-  const last = p.full.replace(/\s+(jr|sr|ii|iii|iv|v)\.?$/i, '').trim().split(/\s+/).pop();
-  return last.length > 1 && has(last);
-}
-
 // ---------- point-change feed: the play behind a change ----------
-// Per game a ring of the last RING_MAX distinct play texts (Kalshi live, ESPN last play, the latest scoring plays of the drive list) with
-// the time each was first seen. A points change is matched to the newest text within PLAY_WINDOW that is about the player, so it still
-// finds its play after the next snap replaced the "last play".
-const RING_MAX = 12, PLAY_WINDOW = 180000;
-const playRing = {};
-function ringAdd(gid, text, t) {
+const reEsc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// The play itself: the final ruling of a reversed play, without tackler lists "(…)" / "[…]" and "Tackled by …" tails,
+// so a defender who made the tackle is never taken for the ball carrier.
+function playCore(text) {
+  let t = String(text || '');
+  const rv = [...t.matchAll(/\b(?:reversed|overturned)\b[^.]*\.\s*/gi)].pop();
+  if (rv && t.slice(rv.index + rv[0].length).trim().length > 3) t = t.slice(rv.index + rv[0].length);
+  return t.replace(/\([^)]*\)|\[[^\]]*\]/g, ' ').replace(/\btackled by\b[\s\S]*?(?=\b(?:penalty|fumbles?|touchdown|recovered|intercepted)\b|$)/gi, ' ').replace(/\s+/g, ' ').trim();
+}
+// Is this player named in the text? "F.Last" (NFL style) or the full name (Kalshi style); a bare last name only when no other first
+// name or initial stands in front of it ("DaQuan Jones" and "D.Jones" are not "Aaron Jones").
+function nameIn(p, core) {
+  const parts = String(p.full || '').replace(/\s+(jr|sr|ii|iii|iv|v)\.?$/i, '').trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return false;
+  const B = "(?<![A-Za-z.'-])", E = "(?![A-Za-z'-])", last = parts[parts.length - 1];
+  if (parts.length < 2) return last.length > 1 && new RegExp(B + reEsc(last) + E, 'i').test(core);
+  const tail = [...new Set([parts.slice(1).join(' '), last])].map(reEsc).join('|'), f = parts[0];
+  if (new RegExp(`${B}(?:${reEsc(f)}\\s+|${reEsc(f[0])}\\.\\s?)(?:${tail})${E}`, 'i').test(core)) return true;
+  if (last.length < 2) return false;
+  for (const m of core.matchAll(new RegExp(B + reEsc(last) + E, 'g'))) if (!/[A-Z][A-Za-z.'-]*\s+$/.test(core.slice(0, m.index))) return true;
+  return false;
+}
+// What happened on a play, read from its own text (used to fit a play to a point change).
+function playFacts(text) {
+  const c = playCore(text), rec = /\brecovered by ([A-Z]{2,3})-/i.exec(c);
+  return { core: c, inc: /\bincomplete\b/i.test(c), int: /\bintercept/i.test(c), sack: /\bsack/i.test(c), fum: /\bfumble/i.test(c), rec: rec ? rec[1].toUpperCase() : null,
+    still: /\bkneel|\bspike/i.test(c), loss: /\bfor -\d+ yards?\b|\bloss of \d+/i.test(c), td: /\btouchdown\b/i.test(c), safety: /\bsafety\b/i.test(c), block: /\bblock/i.test(c),
+    punt: /\bpunts?\b/i.test(c), kick: /\bkicks\b|\bkickoff\b/i.test(c), kgood: /(?:field goal|extra point)[^.]*\bgood\b/i.test(c) && !/no good/i.test(c), kmiss: /(?:field goal|extra point)[^.]*(?:no good|missed|blocked)/i.test(c),
+    fg: /field goal[^.]*\bgood\b/i.test(c) && !/no good/i.test(c), noPlay: /\bno play\b/i.test(c) };
+}
+// Does this play explain a change of this sign for this player? d = 0 or undefined: only "is the play about him".
+// Offense: no incompletion, interception, sack, kneel or spike for a positive change; a negative change needs a turnover, a loss or a miss.
+// D/ST: its team must be the one acting. A positive change needs a defensive or return play that is not the other team's (off = the team on
+// offense when known; "RECOVERED by BUF-…" names the team); a negative one is the other offense scoring, and only when the offense is known.
+function playMatches(p, text, g, d, off) {
+  const f = playFacts(text);
+  if (p.pos === 'D/ST') {
+    const ab = p.g.ab, def = f.sack || f.int || f.safety || f.block || (f.fum && (f.rec || /recover/i.test(f.core))), ret = f.td && (f.punt || f.kick) && !f.block;
+    if (d < 0) return !!off && off !== ab && (f.td || f.fg) && !f.int && !(f.fum && f.rec === ab) && !f.noPlay;
+    if (!def && !ret) return false;
+    if (f.fum && f.rec) return f.rec === ab;
+    if (!off) return true;
+    return f.kick && !f.punt ? off === ab : off !== ab;   // a kickoff belongs to the receiving team's drive; everything else to the offense's
+  }
+  if (!nameIn(p, f.core)) return false;
+  if (!d) return true;
+  if (p.pos === 'K') return d > 0 ? f.kgood : f.kmiss;
+  return d > 0 ? !(f.inc || f.int || f.sack || f.still) : (f.int || f.fum || f.loss || f.still || f.sack || f.safety);
+}
+// Per game a ring of the last RING_MAX distinct plays (Kalshi live, ESPN last play, the latest scoring plays of the drive list) with the
+// time each was first seen. Kalshi and ESPN word the same play differently: a text from the other source with the same yards and spot
+// within SAME_PLAY_MS is kept as a second wording of that play (`alts`), not as a new play. A points change is matched to the newest play
+// within PLAY_WINDOW that fits it, so it still finds its play after the next snap replaced the "last play".
+const RING_MAX = 12, PLAY_WINDOW = 180000, SAME_PLAY_MS = 120000, FEED_GAP_MS = 90000, OVERTURN_MS = 600000;
+const playRing = {}, ringBox = {}; let ringSeq = 0;
+function playSig(text) {
+  const c = playCore(text);
+  const y = /\bfor (-?\d+) yards?\b/i.exec(c) || (/\bfor no gain\b/i.test(c) ? [0, '0'] : null) || /\bpunts (\d+) yards?\b/i.exec(c) || /\b(\d+)[- ]yard field goal\b/i.exec(c);
+  const at = /\b([A-Z]{2,3}) (\d{1,2})\b/.exec(c) || (/\b(?:the )?50\b/.test(c) ? [0, 'MID', '50'] : null);
+  return y && at ? `${y[1]}@${at[1]}${at[2]}` : null;
+}
+// src: 'k' Kalshi, 'e' ESPN (default). off: abbreviation of the team on offense for that play, when known.
+function ringAdd(gid, text, t, src = 'e', off = null) {
   text = String(text || '').trim(); if (!text) return;
   const r = playRing[gid] || (playRing[gid] = []);
-  if (r.some(x => x.text === text)) return;
-  r.push({ text, t }); if (r.length > RING_MAX) r.shift();
+  if (r.some(x => x.text === text || (x.alts && x.alts.some(a => a.text === text)))) return;
+  const sig = playSig(text);
+  const same = sig && r.find(x => x.sig === sig && x.src !== src && Math.abs(t - x.t) <= SAME_PLAY_MS && !(x.alts && x.alts.some(a => a.src === src)));
+  if (same) { (same.alts || (same.alts = [])).push({ text, src }); if (same.off == null) same.off = off; return; }
+  r.push({ text, t, src, sig, off, k: `${gid}|${t}|${++ringSeq}` }); if (r.length > RING_MAX) r.shift();
+}
+// The offense on a play: the drive that holds this exact text.
+function offOf(gid, text) {
+  const L = drivesCache[gid] || [];
+  for (let i = L.length - 1; i >= 0; i--) if (L[i].ab && L[i].plays.some(pl => pl.t === text)) return L[i].ab;
+  return null;
 }
 function ringUpdate(g, now) {
-  const kl = g.klive;
-  ringAdd(g.id, kl && kl.last, kl && kl.lastTs && kl.lastTs <= now ? kl.lastTs : now);
-  ringAdd(g.id, g.sit && g.sit.last, now);
-  const sc = []; for (const dr of drivesCache[g.id] || []) for (const pl of dr.plays) if (pl.sc) sc.push(pl.t);
-  for (const t of sc.slice(-3)) ringAdd(g.id, t, now);
+  const kl = g.klive, sit = g.sit || {};
+  // possession right after a play is the offense of that play unless the ball changed hands on it
+  const keeps = t => !/intercept|fumble|punt|kick|field goal|touchdown|safety|downs/i.test(t || '');
+  const kOff = kl && kl.last && kl.possHome != null && keeps(kl.last) ? (kl.possHome ? g.home.ab : g.away.ab) : null;
+  const eOff = sit.last && sit.poss != null && keeps(sit.last) && g.home && g.away ? (String(sit.poss) === String(g.home.id) ? g.home.ab : String(sit.poss) === String(g.away.id) ? g.away.ab : null) : null;
+  ringAdd(g.id, kl && kl.last, kl && kl.lastTs && kl.lastTs <= now ? kl.lastTs : now, 'k', kOff);
+  ringAdd(g.id, sit.last, now, 'e', (sit.last && offOf(g.id, String(sit.last).trim())) || eOff);
+  // Scoring plays from the drive list cover a touchdown whose "last play" was replaced before it was seen. Their real time is not known:
+  // only when the list was being read all along (the previous read under FEED_GAP_MS ago) is a new one stamped now; after a gap or on
+  // the first read they are old plays and are kept only so that they are not taken for new ones later.
+  const bt = drivesAt[g.id] || 0, was = ringBox[g.id]; ringBox[g.id] = bt || was;
+  const old = !!bt && (!was || bt - was > FEED_GAP_MS);
+  const sc = []; for (const dr of drivesCache[g.id] || []) for (const pl of dr.plays) if (pl.sc) sc.push([pl.t, dr.ab]);
+  for (const [t, ab] of sc.slice(-3)) ringAdd(g.id, t, old ? now - PLAY_WINDOW - 1 : now, 'e', ab || null);
 }
-function matchPlay(p, g, now) {
+// The newest play within the window that fits this change: { e: ring entry, text: the wording that names the player } or null.
+function matchPlay(p, g, now, d) {
   const r = (g && playRing[g.id]) || [];
-  for (let i = r.length - 1; i >= 0; i--) if (now - r[i].t <= PLAY_WINDOW && playMatches(p, r[i].text, g)) return r[i].text;
-  return '';
+  for (let i = r.length - 1; i >= 0; i--) {
+    const e = r[i]; if (now - e.t > PLAY_WINDOW || now < e.t - 5000) continue;
+    if (e.off == null && p.pos === 'D/ST') e.off = offOf(g.id, e.text) || (e.alts || []).map(a => offOf(g.id, a.text)).find(Boolean) || null;
+    for (const text of [e.text, ...(e.alts || []).map(a => a.text)]) if (playMatches(p, text, g, d, e.off)) return { e, text };
+  }
+  return null;
 }
 // 'scorer' | 'passer' | null: who the player is on a touchdown play ("J.Allen pass short to K.Shakir for 12 yards, TOUCHDOWN. ...extra point...").
-// Only the text before TOUCHDOWN counts, so the kicker named in the extra-point sentence is never a scorer.
-function tdRole(p, text, g) {
-  const i = text.search(/touchdown/i); if (i < 0) return null;
-  if (p.pos === 'D/ST') return playMatches(p, text, g) ? 'scorer' : null;
-  const head = text.slice(0, i), m = /^(.*?)\bpass\b.*?\bto\s+(.+?)\s+for\b/i.exec(head);
-  if (m) return playMatches(p, m[2], g) ? 'scorer' : playMatches(p, m[1], g) ? 'passer' : null;
-  return playMatches(p, head, g) ? 'scorer' : null;
+// Only the final ruling before TOUCHDOWN counts, so the kicker named in the extra-point sentence is never a scorer and a touchdown that
+// was reversed is not one. A D/ST scores on a defensive or return touchdown by its own team.
+function tdRole(p, text, g, off) {
+  const core = playCore(text), i = core.search(/\btouchdown\b/i); if (i < 0) return null;
+  if (p.pos === 'D/ST') return playMatches(p, text, g, 1, off) ? 'scorer' : null;
+  const head = core.slice(0, i), m = /^(.*?)\bpass\b.*?\bto\s+(.+?)\s+for\b/i.exec(head);
+  if (m) return nameIn(p, m[2]) ? 'scorer' : nameIn(p, m[1]) ? 'passer' : null;
+  return nameIn(p, head) ? 'scorer' : null;
 }
 // One league point change -> a feed item (or an update of an earlier one). c: { tid, team, tot, oppName, oppTot, mine, opp }.
-function feedChange(p, d, g, c, now) {
-  const play = matchPlay(p, g, now);
-  const flip = feed.findIndex(x => x.id === p.id && now - x.t <= 60000 && x.d * d < 0);
-  if (flip >= 0) {   // an opposite-sign change within 60 s (stat correction flip-flop) folds into the earlier item
-    const it = feed[flip]; it.d += d; it.act = p.act; it.tot = c.tot; it.oppTot = c.oppTot; it.corr = true;
-    if (Math.abs(it.d) < 0.05) feed.splice(flip, 1);
+// catchup: the change covers a stretch that was not watched (see FEED_GAP_MS): it is listed without a play and never as a touchdown.
+function feedChange(p, d, g, c, now, catchup) {
+  const base = { t: now, id: p.id, n: p.n, pos: p.pos, ab: p.g.ab, head: p.head, d, act: p.act, tid: c.tid, team: c.team, tot: c.tot, oppName: c.oppName, oppTot: c.oppTot, mine: c.mine, opp: c.opp };
+  if (catchup) { feed.unshift({ ...base, play: '', catchup: true }); return; }
+  const upd = (it, add) => { it.d += add; it.act = p.act; it.tot = c.tot; it.oppTot = c.oppTot; };
+  let m = matchPlay(p, g, now, d);
+  // A touchdown taken back (review, stat change): the points leave the touchdown's own row, which stops being a touchdown.
+  const tdRow = d <= -4 ? feed.findIndex(x => x.id === p.id && x.td && now - x.t <= OVERTURN_MS && x.d + d > -0.05) : -1;
+  if (tdRow >= 0 && (!m || m.e.k === feed[tdRow].playId)) {
+    const it = feed[tdRow]; upd(it, d); delete it.td; delete it.scorer; it.rev = true;
+    if (Math.abs(it.d) < 0.05) feed.splice(tdRow, 1);
     return;
   }
-  const key = play ? `${g.id}|${p.id}|${play}` : null;
-  const prior = key && feed.find(x => x.playKey === key && x.td && now - x.t <= PLAY_WINDOW);
-  if (prior) { prior.d += d; prior.act = p.act; prior.tot = c.tot; prior.oppTot = c.oppTot; return; }   // one flag per player per play
-  const isTd = !!play && /touchdown/i.test(play), role = isTd ? tdRole(p, play, g) : null;
+  if (!m) {   // no play of its own: an opposite-sign change within 60 s (stat correction flip-flop) folds into the earlier item
+    const flip = feed.findIndex(x => x.id === p.id && !x.catchup && now - x.t <= 60000 && x.d * d < 0);
+    if (flip >= 0) {
+      const it = feed[flip]; upd(it, d); it.corr = true;
+      if (it.td && it.d < 4) { delete it.td; delete it.scorer; }
+      if (Math.abs(it.d) < 0.05) feed.splice(flip, 1);
+      return;
+    }
+  }
+  const key = m ? `${m.e.k}|${p.id}` : null;
+  const prior = key && feed.find(x => x.playKey === key && now - x.t <= PLAY_WINDOW);
+  if (prior) {   // one row per player per play: later points for the same play join it; long after, the change has no play of its own
+    if (prior.td || now - prior.t <= 60000) { upd(prior, d); if (Math.abs(prior.d) < 0.05) feed.splice(feed.indexOf(prior), 1); return; }
+    m = null;
+  }
+  const play = m ? m.text : '';
+  const isTd = !!m && /\btouchdown\b/i.test(playCore(play)), role = isTd && d > 0 ? tdRole(p, play, g, m.e.off) : null;
   const td = !!role && d >= 4 && p.pos !== 'K';
-  const corr = d < 0 || (!play && Math.abs(d) < 2);
-  feed.unshift({ t: now, id: p.id, n: p.n, pos: p.pos, ab: p.g.ab, head: p.head, d, act: p.act, tid: c.tid, team: c.team, tot: c.tot, oppName: c.oppName, oppTot: c.oppTot, mine: c.mine, opp: c.opp, play,
-    ...(td ? { td: true, scorer: role === 'scorer' } : {}), ...(isTd && p.pos === 'K' ? { kind: 'xp' } : {}), ...(corr ? { corr: true } : play ? {} : { unmatched: true }), ...(key ? { playKey: key } : {}) });
+  const allowed = !m && d < 0 && p.pos === 'D/ST';
+  const corr = !m && !allowed && (d < 0 || Math.abs(d) < 2);
+  feed.unshift({ ...base, play,
+    ...(td ? { td: true, scorer: role === 'scorer' } : {}), ...(isTd && p.pos === 'K' ? { kind: 'xp' } : {}), ...(allowed ? { allowed: true } : corr ? { corr: true } : m ? {} : { unmatched: true }),
+    ...(m ? { playKey: key, playId: m.e.k } : {}) });
 }
 
 // ---------- history ----------
@@ -945,10 +1036,16 @@ function resetLeagueData(why) {
 // Round 2 additions (nothing removed or renamed):
 //   cfg:get teamId   the valid explicit pick's team id or 0 (a pick counts only for the same league, season and signed-in account); cfg:set {teamId: N > 0}
 //              stores a pick for the current league/season/account, {teamId: 0} clears it ("detect from my login").
-//   feed[]     each item: play (matched play text within 3 min, or ''), playKey (when matched), and exactly one of: td:true + scorer:boolean (a touchdown
-//              of at least 4 points for the scorer or the passer of that play; scorer is false for the passer), kind:'xp' (a kicker on a touchdown play,
-//              never td), corr:true (a negative change, or under 2 points with no matched play), unmatched:true (2+ points with no matched play).
-//              A later change to the same player and play updates the flagged item's d / act / tot in place (its t is unchanged).
+//   feed[]     each item: play (the text of the play that fits the change, seen within 3 min, or ''), playKey (that play for that player) and
+//              playId (that play, shared by every player on it; the Kalshi and the ESPN wording of one play are one play), both only when matched.
+//              Flags: td:true + scorer:boolean (a touchdown of at least 4 points for the scorer or the passer of that play; scorer is false for the
+//              passer; a D/ST scores on its own defensive or return touchdown), kind:'xp' (a kicker on a touchdown play, never td).
+//              With no fitting play exactly one of: corr:true (a negative change, or under 2 points), allowed:true (a negative D/ST change: points or
+//              yards allowed), unmatched:true (2+ points), catchup:true (the change covers a gap: the scores were not read for 90 s or more, or it is
+//              the first comparison after a restart; never a play, never td, never announced). A negative change with a fitting play (interception,
+//              lost fumble, loss, missed kick) carries that play and none of these flags. rev:true: a touchdown that was taken back (td removed).
+//              A later change to the same player and play within a minute (any time for a touchdown) updates the item's d / act / tot in place
+//              (its t is unchanged); a row whose points all came off is removed.
 //   player.mktSkip   [{ label, line, p, reason }] priced prop ladders the projection did not use ('only one price point' | 'quote too wide' | 'implausible');
 //              present on a roster player even when player.mkt is absent. See also the MARKET CONTRACT in mktprice.js.
 //   props rung.src   'mid' | 'last' | 'ask' | 'bid' | 'settled' | 'box'; rung.miss also for a final game whose box score did not reach the strike.
@@ -1039,14 +1136,20 @@ async function buildSnapshot() {
     const opId = realM ? (realM.h.id === F.myId ? realM.a.id : realM.h.id) : null;
     if (feedWeek !== F.mp) feedRestore(F.mp);
     const mOf = {}; for (const m of F.ms) if (m.h && m.a) { mOf[m.h.id] = [m.h, m.a]; mOf[m.a.id] = [m.a, m.h]; }
+    // A change seen after a gap in the readings (sleep, outage: more than FEED_GAP_MS between two reads of the scores) or in the first
+    // comparison after a restore covers plays nobody watched: it is a catch-up item, with no play guessed and nothing announced.
+    const readAt = scoreC ? scoreC.t : t0;
+    const catchup = feedFirst || (feedReadAt != null && readAt - feedReadAt > FEED_GAP_MS);
+    feedCatchup = false;
     for (const m of F.ms) for (const sd of [m.h, m.a]) if (sd) for (const p of sd.S) {
       const prev = lastAct[p.id];
       if (prev != null && feedPrimed && Math.abs(p.act - prev) >= 0.05) {
-        feedChange(p, p.act - prev, nflByAb[p.g.ab], { tid: sd.id, team: T[sd.id].name, tot: sd.act, oppName: mOf[sd.id] ? T[mOf[sd.id][1].id].name : '', oppTot: mOf[sd.id] ? mOf[sd.id][1].act : null, mine: sd.id === F.myId, opp: sd.id === opId }, Date.now());
+        feedChange(p, p.act - prev, nflByAb[p.g.ab], { tid: sd.id, team: T[sd.id].name, tot: sd.act, oppName: mOf[sd.id] ? T[mOf[sd.id][1].id].name : '', oppTot: mOf[sd.id] ? mOf[sd.id][1].act : null, mine: sd.id === F.myId, opp: sd.id === opId }, Date.now(), catchup);
+        if (catchup) feedCatchup = true;
       }
       lastAct[p.id] = p.act;
     }
-    feedPrimed = true;
+    feedPrimed = true; feedFirst = false; feedReadAt = readAt;
     if (feed.length > FEED_MAX) feed.length = FEED_MAX;
     snap.feed = feed;
     if (Date.now() - feedSaved > 10000) { feedSaved = Date.now(); feedSave(); }
@@ -1150,18 +1253,32 @@ async function buildSnapshot() {
   return snap;
 }
 
-function notifyChanges(prev, cur) {
+// Desktop notifications for my matchup. Quiet by design: nothing on a catch-up tick (the changes are old news), nothing while the window
+// has the focus (the app itself shows the play), one notification per tick at most (several players are named in one), no more than one
+// every NOTE_GAP_MS, and a lead change at most once every LEAD_GAP_MS.
+const NOTE_GAP_MS = 20000, LEAD_GAP_MS = 300000; let noteAt = 0, leadAt = 0;
+function notifyChanges(prev, cur, now = Date.now()) {
   if (!cfg.notify || cur.myId == null || !prev || !cur.me || !prev.me || !Notification.isSupported()) return;
   if (cur.focusId !== cur.myId || prev.focusId !== cur.myId) return;
+  if (feedCatchup) return;
+  if (win && !win.isDestroyed() && typeof win.isFocused === 'function' && win.isFocused()) return;
   const before = {};
   for (const s of [prev.me, prev.op]) for (const p of s.S) before[p.id] = p.act;
-  const fire = (title, body) => { try { new Notification({ title, body, silent: false }).show(); } catch {} };
+  const ups = [];
   for (const [who, s] of [['me', cur.me], ['op', cur.op]]) for (const p of s.S) {
     const b = before[p.id];
-    if (b != null && p.act - b >= 3.9) fire(who === 'me' ? `🏈 ${p.n} +${(p.act - b).toFixed(1)}` : `⚠️ ${cur.op.name}: ${p.n} +${(p.act - b).toFixed(1)}`, `${cur.me.name} ${cur.me.act.toFixed(1)} – ${cur.op.act.toFixed(1)} ${cur.op.name}`);
+    if (b != null && p.act - b >= 3.9) ups.push({ who, n: p.n, d: p.act - b });
   }
   const pd = prev.me.act - prev.op.act, cd = cur.me.act - cur.op.act;
-  if (pd * cd < 0) fire(cd > 0 ? '📈 You took the lead' : '📉 You fell behind', `${cur.me.name} ${cur.me.act.toFixed(1)} – ${cur.op.act.toFixed(1)} ${cur.op.name}`);
+  const lead = pd * cd < 0 && now - leadAt >= LEAD_GAP_MS ? (cd > 0 ? '📈 You took the lead' : '📉 You fell behind') : '';
+  if ((!ups.length && !lead) || now - noteAt < NOTE_GAP_MS) return;
+  const score = `${cur.me.name} ${cur.me.act.toFixed(1)} – ${cur.op.act.toFixed(1)} ${cur.op.name}`;
+  const name = u => `${u.who === 'me' ? '' : cur.op.name + ': '}${u.n} +${u.d.toFixed(1)}`;
+  const mine = ups.filter(u => u.who === 'me'), first = mine[0] || ups[0];
+  const title = lead || (ups.length === 1 ? `${first.who === 'me' ? '🏈' : '⚠️'} ${name(first)}` : `${mine.length ? '🏈' : '⚠️'} ${ups.length} scoring updates`);
+  const body = (lead && ups.length) || ups.length > 1 ? `${ups.map(name).join(', ')}\n${score}` : score;
+  noteAt = now; if (lead) leadAt = now;
+  try { new Notification({ title, body, silent: false }).show(); } catch {}
 }
 
 // A forced tick (F5, focus change, login closed, settings saved) starts every refresher now and builds a snapshot
