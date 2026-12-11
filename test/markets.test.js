@@ -340,3 +340,18 @@ test('SH-07: one stale or wide rung no longer moves the implied total by a touch
   const few = M.ladderMedian([[40.5, 0.7, true], [43.5, 0.25, false], [46.5, 0.55, true], [49.5, 0.3, false]]);
   assert.ok(Math.abs(few - 42.5) < 1e-9, String(few));   // 0.25 and 0.55 pool to 0.4; the running minimum copied 0.25 down and gave 41.8
 });
+test('SH-09: implied scores add up to the total, and a raised live score takes the spread and total with it', () => {
+  const v = M.linesFromEvents([sm('CLE', 9.5, 0.62), sm('CLE', 10.5, 0.55), sm('CLE', 11.5, 0.42)], [tm(52.5, 0.6), tm(53.5, 0.52), tm(54.5, 0.4)], 'LV', 'CLE', 1);
+  assert.strictEqual(v.home + v.away, v.total);
+  const live = M.applyScore({ margin: -1, total: 47, home: 23, away: 24, kind: 'median', asOf: 1, clamped: false }, { state: 'in', home: { score: 10 }, away: { score: 31 } });
+  assert.deepStrictEqual([live.away, live.home, live.margin, live.total, live.clamped], [31, 23, -8, 54, true]);
+});
+test('SH-12/SH-13/SH-14: touchdown props wait for settlement, a "D. St..." player is not the defense, accents are folded', () => {
+  const mk = [row('A Back', 'DAL', 'KXNFLTD', '1+', 0.5, { bid: 0.02, ask: 0.04 }), row('A Back', 'DAL', 'KXNFLRSHYDS', '90+', 89.5, { bid: 0.02, ask: 0.04 })];
+  const it = M.pickProps(mk, P('A Back', 'DAL', { g: { ab: 'DAL', state: 'FINAL' }, box: { td: 0, rushYds: 40 } }));
+  assert.strictEqual(it.find(i => i.ser === 'KXNFLTD').ladder[0].miss, false, 'a return touchdown is not in the box score line');
+  assert.strictEqual(it.find(i => i.ser === 'KXNFLRSHYDS').ladder[0].miss, true);
+  const dst = [{ ...row('Kansas City', 'KC', 'KXNFLFFPTS', 'Over 6.5', 6.5), seg: 'KCDST', key: 'kansascity' }, { ...row('D Stewart', 'KC', 'KXNFLTD', '1+', 0.5), seg: 'KCDSTEWART9' }];
+  assert.deepStrictEqual(M.marketsOf(dst, { full: 'Chiefs D/ST', pos: 'D/ST', g: { ab: 'KC' } }).map(m => m.seg), ['KCDST']);
+  assert.strictEqual(M.norm('José Ramírez'), 'joseramirez'); assert.strictEqual(M.norm('Jose Ramirez Jr.'), 'joseramirez');
+});

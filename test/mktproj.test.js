@@ -312,3 +312,13 @@ test('AN-07: the mean is exact (remainder + each fitted distribution\'s mean), n
   const rec = r.det.stats.find(s => s.key === 'rec'), d = MP._t.countDist(MP._t.ladderFor(wr[1].ladder, 'count', 'KXNFLREC', 0), 0, 25);
   assert.strictEqual(rec.exp, Math.round(d.mean * 100) / 100);
 });
+test('AN-10: yards priced only at the low end stay with ESPN; a 99c rung is not informative', () => {
+  const deep = [{ ser: 'KXNFLRECYDS', ladder: L([['10+', 0.95], ['15+', 0.92]]) }, { ser: 'KXNFLTD', ladder: L([['1+', 0.4], ['2+', 0.08]]) }];
+  const pr = MP.pickStats({ stats: { 42: 60 }, appliedStats: { 42: 6, 43: 2 } });
+  const { r, skip } = MP.projectFull(deep, { w: W, pos: 'WR', act: 0, proj: 8, frac: 1, pr });
+  assert.deepStrictEqual(r.cov, ['TD']);
+  assert.strictEqual(r.coverage.find(c => c.key === 'recYds').src, 'espn');
+  assert.strictEqual(skip.find(x => x.label === 'Rec yds').reason, 'prices only cover the low end');
+  assert.strictEqual(r.det.rest.proj, 6, 'ESPN\'s 60 yards are kept');
+  assert.strictEqual(MP._t.scan(L([['20+', 0.99], ['30+', 0.99], ['40+', 0.99]]), 'cont', 'KXNFLRECYDS', 0).nInf, 0);
+});

@@ -955,7 +955,7 @@ function resetLeagueData(why) {
 //              of at least 4 points for the scorer or the passer of that play; scorer is false for the passer), kind:'xp' (a kicker on a touchdown play,
 //              never td), corr:true (a negative change, or under 2 points with no matched play), unmatched:true (2+ points with no matched play).
 //              A later change to the same player and play updates the flagged item's d / act / tot in place (its t is unchanged).
-//   player.mktSkip   [{ label, line, p, reason }] priced prop ladders the projection did not use ('only one price point' | 'quote too wide' | 'implausible');
+//   player.mktSkip   [{ label, line, p, reason }] priced prop ladders the projection did not use ('only one price point' | 'quote too wide' | 'implausible' | 'prices only cover the low end');
 //              present on a roster player even when player.mkt is absent. See also the MARKET CONTRACT in mktprice.js.
 //   props rung.src   'mid' | 'last' | 'ask' | 'bid' | 'settled' | 'box'; rung.miss also for a final game whose box score did not reach the strike.
 //   season     adds assumptions (plain sentence on who is left out of the lineup), degraded ('playoff weeks beyond the NFL schedule' when set),

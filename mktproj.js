@@ -47,7 +47,7 @@ const BOUNDS = {
   td: { max: 6, maxMean: 2.5 },
 };
 const MIN_RUNGS = 2;                     // informative rungs needed before a ladder may set a stat's mean
-const INFO_LO = 0.01, INFO_HI = 0.99;    // a rung priced outside this says nothing about the shape
+const INFO_LO = 0.01, INFO_HI = 0.99;    // a rung priced at or outside these says nothing about the shape (a 99c rung is as good as settled)
 const SINGLE_MAX = 0.85;                 // one "1+" rung above this would imply a Poisson mean of 1.9+ TDs from a single price: not trusted
 const WIDE_WEIGHT = 0.4;                 // a quote wider than 10c counts this much against a tight quote at the same strike
 const GOOD_RUNGS = { cont: 3, count: 2 }; // informative rungs per fitted stat for quality 'good'
@@ -149,7 +149,7 @@ function scan(ladder, kind, ser, cur0) {
     e.s += r.p * wt; e.w += wt; if (live) { e.live++; if (wide) e.wide++; if (r.src === 'mid') e.tight++; }
     by.set(r.t, e);
   }
-  const inf = [...by.values()].filter(e => e.t > cur && e.live > 0 && e.s / e.w >= INFO_LO && e.s / e.w <= INFO_HI);
+  const inf = [...by.values()].filter(e => e.t > cur && e.live > 0 && e.s / e.w > INFO_LO && e.s / e.w < INFO_HI);
   const nInf = inf.length, nWide = inf.filter(e => e.wide === e.live).length;
   const single = kind === 'count' && nInf === 1 && inf[0].t === 1 && inf[0].tight > 0 && inf[0].s / inf[0].w <= SINGLE_MAX;
   let rs = [...by.values()].map(e => ({ t: e.t, p: e.s / e.w, w: e.w })).sort((x, y) => x.t - y.t);
@@ -291,7 +291,7 @@ function ptsOf(o, ids, w) {
  */
 function project(items, opt) { return build(items, opt).r; }
 // Plain-English reason a stat's ladder was not used, for mktSkip.
-const SKIP_WORDS = r => (/fewer than/.test(r) ? 'only one price point' : /implausible/.test(r) ? 'implausible' : /no fit/.test(r) ? 'implausible' : r);
+const SKIP_WORDS = r => (/fewer than/.test(r) ? 'only one price point' : /implausible/.test(r) ? 'implausible' : /no fit/.test(r) ? 'implausible' : /low end/.test(r) ? 'prices only cover the low end' : r);
 function build(items, opt) {
   const w = weightsFor(opt.w, opt.slot, opt.pos);
   const dists = [], keys = [], raws = [], fitted = [], espn = [], seen = new Set(), skip = [];
@@ -316,6 +316,9 @@ function build(items, opt) {
     if (!d) { out('no fit'); continue; }
     if (d.mean - sc.cur > B.maxMean) { out('implausible (expects ' + Math.round((d.mean - sc.cur) * 10) / 10 + ' more)'); continue; }
     const lowS = sc.rs.length ? sc.rs[0].p : 1, highS = sc.rs.length ? sc.rs[sc.rs.length - 1].p : 0;
+    // Yards whose highest strike is still very likely reached: the ladder only says "more than that", and the fitted tail undershoots
+    // badly (rungs 10+ at 95% and 15+ at 92% read 22 yards where ESPN says 60). The stat stays with ESPN.
+    if (S.kind === 'cont' && highS > 1 - ONE_SIDED) { out('prices only cover the low end'); continue; }
     const open = lowS < ONE_SIDED || highS > 1 - ONE_SIDED || (S.kind === 'cont' && lowS - highS < MIN_SPAN);   // the bulk is left to the fitted tails
     dists.push(d); keys.push(k); fitted.push({ ...cov, src: 'market', cur: sc.cur, open });
     // what we read off the ladder, for the breakdown view

@@ -27,6 +27,7 @@
 //     (core.js DELAY: Kalshi 30 s live / 2 min before kickoff, Polymarket 2.5 min, ladders 90 s / 8 min, props 2 min / 8 min); it never prints an age.
 //   game.kalshi.lines (December 2026): the medians use only tight rungs (two-sided, at most 10c wide) when at least 3 exist, and the ladder is made
 //     monotone by pool-adjacent-violators, not a running minimum.
+//     away + home always equal total; when the live score raises a side (clamped), margin and total are recomputed from the raised scores.
 //   game.kalshi.lines: margin/total/away/home rounded to 0.5, kind 'median', asOf (ms the ladders were read), clamped (final raised to the live score).
 //   game.pm: away/home are fair prices or null (never 0); fair {away,home}: {p,src,wide,bid,ask}; closed; ch1h null when closed; chg/chgBase '1h';
 //     spread/total rows are null unless open, two-sided (spread <= 10c) and traded; rows add p, bid, ask, vol, line, team.
@@ -43,7 +44,7 @@
 //     include the spread of the ESPN-sourced remainder (det.rest.sd, by position, shrinking with the time left); det.rest.act/proj may be negative
 //     (interceptions, lost fumbles).
 //   player.mktSkip (snapshot player, present even without player.mkt): [{ label, line, p, reason }] one per priced rung set the engine did not use;
-//     reason is plain English ('only one price point', 'quote too wide', 'implausible').
+//     reason is plain English ('only one price point', 'quote too wide', 'implausible', 'prices only cover the low end').
 //   side.mkt (team total): mktN (starters fitted from the market), mktOf (starters still to play or playing), mktAsOf (oldest price time used).
 //   mhist candles: [ts, p, bid, ask, vol, lastTrade, src]; candles[0][7] = { kind: 'first', ts, p, window } is the baseline of the chart.
 
@@ -102,8 +103,9 @@ function withFair(o) {
 const KAL = { JAX: 'JAC', WSH: 'WAS' };
 const kc = ab => KAL[ab] || ab;
 const num = v => n(v);
-const norm = s => String(s || '').toLowerCase().replace(/d\/st/g, 'dst').replace(/\b(jr|sr|ii|iii|iv|v)\b/g, '').replace(/[^a-z]/g, '');
-const letters = s => String(s || '').toLowerCase().replace(/[^a-z]/g, '');   // like norm, but a Jr/III suffix is kept
+const fold = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();   // accents folded first: "José" is "jose", not "jos"
+const norm = s => fold(s).replace(/d\/st/g, 'dst').replace(/\b(jr|sr|ii|iii|iv|v)\b/g, '').replace(/[^a-z]/g, '');
+const letters = s => fold(s).replace(/[^a-z]/g, '');   // like norm, but a Jr/III suffix is kept
 const half = x => Math.round(x * 2) / 2;
 const DAY = 86400000;
 
@@ -186,14 +188,17 @@ function linesFromEvents(spreadMs, totalMs, awayK, homeK, asOf) {
   const t0 = ladderMedian((totalMs || []).map(m => { const f = kfair(m); return [num(m.floor_strike), f.p, isTight(f)]; }));
   const margin = m0 == null ? null : half(m0), total = t0 == null ? null : half(t0);
   const v = { margin, total, away: null, home: null, kind: 'median', asOf: asOf == null ? null : asOf, clamped: false };
-  if (margin != null && total != null) { v.home = half(Math.max(0, (total + margin) / 2)); v.away = half(Math.max(0, (total - margin) / 2)); }
+  // one side is rounded and the other is the rest of the total, so the two always add up to it
+  if (margin != null && total != null) { v.home = Math.min(total, half(Math.max(0, (total + margin) / 2))); v.away = total - v.home; }
   return margin == null && total == null ? null : v;
 }
 // The final score implied by the ladders can never be below the live score; applied when read, since the score moves between fetches.
 function applyScore(v, g) {
   if (!v || g.state !== 'in' || v.home == null || v.away == null) return v;
   const home = Math.max(v.home, Number(g.home.score) || 0), away = Math.max(v.away, Number(g.away.score) || 0);
-  return home === v.home && away === v.away ? v : { ...v, home, away, clamped: true };
+  // once a side is raised, the spread and total shown with it follow the raised scores (they used to stay, so a card could read
+  // "implied spread -1" above "implied final 31 / 23")
+  return home === v.home && away === v.away ? v : { ...v, home, away, margin: half(home - away), total: half(home + away), clamped: true };
 }
 
 // ---------- Kalshi player props ----------
@@ -219,7 +224,8 @@ function strikeOf(m) {   // the stat must reach t
 // Two different players are never merged: when several tickers share the name, only an exact match including Jr/III is kept.
 function marketsOf(markets, p) {
   const team = p.g && p.g.ab ? kc(p.g.ab) : '', key = norm(p.full);
-  if (p.pos === 'D/ST') return markets.filter(m => m.seg.startsWith(team) && (/DST/.test(m.seg) || (key && m.key.endsWith(key))));
+  // the defense's own ticker segment is the team code + DST; a player called "D. Stewart" on the same team (KCDSTEWART9) is not the defense
+  if (p.pos === 'D/ST') return markets.filter(m => m.seg.startsWith(team) && (/^DST\d*$/.test(m.seg.slice(team.length)) || (key && m.key.endsWith(key))));
   let c = markets.filter(m => m.key === key && m.seg.startsWith(team));
   const segs = [...new Set(c.map(m => m.seg))];
   if (segs.length > 1) {
@@ -241,7 +247,8 @@ function pickProps(markets, p) {
     const ladder = ms.map(m => {
       const fin = isFinal(m), f = fair(m), t = strikeOf(m), bs = BOX_STAT[ser];
       const boxHit = !sleeper && started && !!box && !!bs && t != null && box[bs] != null && box[bs] >= t;
-      const boxMiss = !sleeper && !boxHit && p.g && p.g.state === 'FINAL' && !!box && !!bs && t != null && (box[bs] == null ? 0 : box[bs]) < t;   // final game, strike not reached
+      // not for the touchdown prop: the box score counts rushing and receiving touchdowns only, and a return touchdown settles Yes
+      const boxMiss = !sleeper && ser !== 'KXNFLTD' && !boxHit && p.g && p.g.state === 'FINAL' && !!box && !!bs && t != null && (box[bs] == null ? 0 : box[bs]) < t;   // final game, strike not reached
       const hit = (fin && m.result === 'yes') || boxHit, miss = (fin && m.result === 'no') || (boxMiss && !(fin && m.result === 'yes'));
       const r = fin && (m.result === 'yes' || m.result === 'no') ? { p: m.result === 'yes' ? 1 : 0, src: 'settled', wide: false } : boxHit ? { p: 1, src: 'box', wide: false } : boxMiss ? { p: 0, src: 'box', wide: false } : f;
       const c = r === f ? change(m, f) : { chg: null, chgKind: null };   // a settled or box-decided rung has no change
