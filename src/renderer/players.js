@@ -1,6 +1,6 @@
 /* Players page: list, player page, bios and game log. */
 
-import { setH, $, C, esc, f1, RB, PR, liveTip } from './core.js';
+import { setH, $, C, esc, f1, RB, PR, liveTip, pct } from './core.js';
 import { S, view, selPlayer, setSelPlayer, faSel, setFaSel, setView } from './state.js';
 import { dstModelH } from './freeagents.js';
 import { mktTip, pts, stat } from './matchup.js';
@@ -23,7 +23,7 @@ function vsEspnH(p) {
   const amt = (s, v) => (v == null ? '–' : s.kind === 'cont' ? Math.round(v) : Number(v).toFixed(s.key === 'td' || s.key === 'passTd' ? 2 : 1));
   const other = d.rest.pts, mTot = m.mean, eTot = d.stats.reduce((a, s) => a + s.espn, 0) + other;   // the headline is the total: the rounded parts can be 0.1 off it
   const top = d.stats.map(s => ({ l: s.label, v: s.pts - s.espn })).filter(x => Math.abs(x.v) >= 0.05).sort((a, b) => Math.abs(b.v) - Math.abs(a.v));
-  const px = s => s.rungs.filter(r => r.fair != null && r.src !== 'settled' && r.src !== 'hit').map(r => `<span class="fa-px" title="${esc(r.venue || 'Kalshi')}: chance of ${esc(r.line)}, from the ${esc(r.src === 'mid' ? 'bid/ask midpoint' : r.src)}">${esc(r.line)} <b>${Math.round(r.raw * 100)}%</b></span>`).join('');
+  const px = s => s.rungs.filter(r => r.fair != null && r.src !== 'settled' && r.src !== 'hit').map(r => `<span class="fa-px" title="${esc(r.venue || 'Kalshi')}: chance of ${esc(r.line)}, from the ${esc(r.src === 'mid' ? 'bid/ask midpoint' : r.src)}">${esc(r.line)} <b>${pct(r.raw)}</b></span>`).join('');
   return `<h2 class="side-h pv-sec">Market vs ESPN <span class="mut sm">· where ${f1(m.mean)} comes from</span></h2>
     <div class="card"><table class="fa-parts"><thead><tr class="mut sm"><th class="l">Stat</th><th class="l">Kalshi prices used <span class="dim">(chance of each line)</span></th><th class="r">Market expects</th><th class="r">ESPN expects</th><th class="r">Pts each</th><th class="r">Market pts</th><th class="r">ESPN pts</th><th class="r">Difference</th></tr></thead><tbody>
     ${d.stats.map(s => `<tr><td><b>${esc(s.label)}</b></td><td>${px(s)}</td><td class="r">${amt(s, s.exp)}</td><td class="r mut">${amt(s, s.espnN)}</td><td class="r mut">× ${s.unit}</td><td class="r"><b>${f1(s.pts)}</b></td><td class="r mut">${f1(s.espn)}</td><td class="r">${dl(s.pts - s.espn)}</td></tr>`).join('')}
@@ -100,7 +100,7 @@ async function renderPlayer(el, p) {
     const sl = isSleeper(it);
     // the box-score stat is compared with the line only for league-neutral stats, never for Sleeper-scored points
     const cur = !sl && p.box && STATKEY[it.label] ? STATKEY[it.label](p.box) : null;
-    return `<div class="card lad${sl ? ' sleeper' : ''}"><div class="h"><span${sl ? ` title="${esc(itemTitle(it))}"` : ''}>${esc(itemLabel(it))}${sl ? ' <i class="mtag" title="' + esc(itemTitle(it)) + '">not your scoring</i>' : ''}</span><span>${ageH(it.asOf, S.t)}${cur != null ? ` Now <b style="color:var(--tx)">${cur}</b>` : ''}</span></div>
+    return `<div class="card lad${sl ? ' sleeper' : ''}"><div class="h"><span${sl ? ` title="${esc(itemTitle(it))}"` : ''}>${esc(itemLabel(it))}${sl ? ' <i class="mtag" title="' + esc(itemTitle(it)) + '">not your scoring</i>' : ''}</span><span>${ageH(it.asOf, S.t, 'props', p.g && p.g.state === 'LIVE')}${cur != null ? ` Now <b style="color:var(--tx)">${cur}</b>` : ''}</span></div>
       <table><thead><tr><th>Line</th><th class="r" title="Fair price: midpoint of bid and ask, or the last trade where nobody quotes both sides">Chance</th><th class="r" title="Kalshi: vs yesterday's close. Polymarket: vs 1 hour ago.">Change <span class="dim sm">vs close</span></th><th class="r" title="The price to buy Yes now">Yes ask</th><th class="r" title="The price to buy No now">No ask</th><th class="r" style="width:26%">${sl ? 'Volume' : 'Progress'}</th></tr></thead><tbody>
       ${it.ladder.map(m => { const off = settledRung(m), pm = m.venue === 'Polymarket' || !m.ticker; const need = m.strike != null ? m.strike + 0.5 : null; const prog = cur != null && need && !m.hit ? Math.min(1, cur / need) : null;
         const tk = m.ticker ? `role="button" tabindex="0" data-tk="${esc(m.ticker)}" data-lbl="${esc((b.name || p.n) + ' · ' + itemLabel(it) + ' ' + m.line)}"` : '';

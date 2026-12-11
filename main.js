@@ -317,7 +317,7 @@ const pmBusy = {};
 function pmCached(g) {
   const c = pmCache[g.id];
   if ((!c || Date.now() - c.tried > 45000) && Date.now() >= (c ? c.retryAt || 0 : 0) && !pmBusy[g.id]) { pmBusy[g.id] = 1; pmFor(g).catch(() => {}).finally(() => { delete pmBusy[g.id]; }); }
-  return c ? c.v : null;
+  return c && c.v ? { ...c.v, asOf: c.t } : null;   // asOf: when this value was read (a failed refresh keeps the value and its time)
 }
 let propQ = Promise.resolve();
 const propQueued = {};
@@ -986,7 +986,7 @@ async function buildSnapshot() {
   const nfl = (nflC ? nflC.v : []).map(g => ({ ...g })), kal = kalC ? kalC.v : [];
   const nLive = nfl.filter(g => g.state === 'in').length, kliveTtl = Math.max(2500, 500 * nLive);
   const nflByAb = {};
-  for (const g of nfl) { nflByAb[g.home.ab] = g; nflByAb[g.away.ab] = g; g.kalshi = kalshiFor(g, kal); if (g.state === 'in' || (g.state === 'pre' && new Date(g.date) - Date.now() < 900000)) g.klive = kliveCached(g, kliveTtl); }
+  for (const g of nfl) { nflByAb[g.home.ab] = g; nflByAb[g.away.ab] = g; g.kalshi = kalshiFor(g, kal); if (g.kalshi) g.kalshi.asOf = kalC.t; if (g.state === 'in' || (g.state === 'pre' && new Date(g.date) - Date.now() < 900000)) g.klive = kliveCached(g, kliveTtl); }
 
   for (const g of nfl) if (g.state === 'in') { const c = boxCache[g.id]; if ((!c || Date.now() - c.t > 8000) && !boxBusy[g.id]) { boxBusy[g.id] = 1; boxFor(g).catch(() => {}).finally(() => { delete boxBusy[g.id]; }); } if (driveCache[g.id]) g.drive = driveCache[g.id]; if (drivesCache[g.id]) g.drives = drivesCache[g.id].map(x => ({ id: x.id, ab: x.ab, logo: x.logo, away: x.away, desc: x.desc, result: x.result, isScore: x.isScore, q: x.q, startText: x.startText, endText: x.endText, n: x.plays.length })); }
   for (const g of nfl) if (g.state !== 'pre') ringUpdate(g, t0);

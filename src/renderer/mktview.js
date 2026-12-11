@@ -2,11 +2,11 @@
    Publishes window.mktView = { render, select }, which state.js (setView) and main.js (the player click handler) call.
    The numbers come from p.mkt.det, computed by mktproj.js in the main process on every tick. */
 
-import { setH, $, esc, f1, RB, ageWords } from './core.js';
+import { setH, $, esc, f1, RB, ageWords, pct } from './core.js';
 import { S, view } from './state.js';
 import { allPlayers } from './players.js';
 import { emptyMsg } from './onboarding.js';
-import { fairOf, chanceTxt, isSleeper, SLEEPER_LBL, SLEEPER_TIP, skipLine } from './markets.js';
+import { fairOf, chanceTxt, isSleeper, itemLabel, SLEEPER_LBL, SLEEPER_TIP, skipLine } from './markets.js';
 import { termH } from './pop.js';
 
 const PVH = `<div class="pv-h"><h1>Projections</h1><span class="mut">Betting-market point forecasts for the players in this matchup.</span></div>`;
@@ -29,7 +29,7 @@ function recordMkt(d) {
   }
 }
 
-const pctS = x => x == null ? '–' : Math.round(x * 100) + '%';
+const pctS = pct;
 const sgn = x => (x > 0 ? '+' : '') + f1(x);
 
 function mktHist(det, mean, espn, avg) {
@@ -265,7 +265,7 @@ function agePart(p, m) {
 function notProjected() {
   const xs = allPlayers().filter(x => x.who !== 'lg' && !x.mkt && ((Array.isArray(x.mktSkip) && x.mktSkip.length) || ((S.propsById || {})[x.id] || []).some(i => (i.ladder || []).length)));
   if (!xs.length) return '';
-  const row = x => `<div class="np"><b>${esc(x.n)}</b> <span class="mut sm">${esc(x.bench ? 'BN' : x.slotName)} · ${esc(x.g.ab)}</span>${skipLine(x) || `<div class="sm mut mskip">Kalshi lists ${esc(((S.propsById || {})[x.id] || []).map(i => i.label).join(', '))}: too few usable prices to project from</div>`}</div>`;
+  const row = x => `<div class="np"><b>${esc(x.n)}</b> <span class="mut sm">${esc(x.bench ? 'BN' : x.slotName)} · ${esc(x.g.ab)}</span>${skipLine(x) || `<div class="sm mut mskip">Kalshi lists ${esc(((S.propsById || {})[x.id] || []).map(itemLabel).join(', '))}: ${x.pos === 'K' || x.pos === 'D/ST' ? 'kickers and defenses are not projected from props' : 'too few usable prices to project from'}</div>`}</div>`;
   return `<div class="side-h" style="margin:10px 10px 4px">Not projected from markets</div>${xs.map(row).join('')}`;
 }
 

@@ -324,3 +324,32 @@ test('SW-05: a team\'s projected total is one number everywhere, and ESPN\'s is 
   ]);
   expectClean(res);
 });
+
+const K_SIDES = { away: { p: 0.575, src: 'mid', wide: false, bid: 0.57, ask: 0.58, last: 0.57, prev: 0.57, chg: 0.005, chgKind: 'quote', chgBase: 'prevClose' }, home: { p: 0.425, src: 'mid', wide: false, bid: 0.42, ask: 0.43, last: 0.43, prev: 0.43, chg: -0.005, chgKind: 'quote', chgBase: 'prevClose' } };
+test('SH-04/SH-02: a half-cent midpoint prints as 57.5% / 42.5% and a half-point change is no arrow', () => {
+  const res = run([
+    { send: 'd-four-live.json', set: { 'games.1.kalshi': K_SIDES, 'games.1.kalshi.asOf': '$now-1000', 'games.1.pm.asOf': '$now-1000' } },
+    { text: { sel: '#games .gc', includes: ['57.5%', '42.5%'], notRe: 'delayed|▲|▼|min old' } }
+  ]);
+  expectClean(res);
+});
+test('SH-03: a market price that has stopped refreshing is dimmed and tagged "delayed", with no age', () => {
+  const res = run([
+    { send: 'd-four-live.json', set: { 'games.1.kalshi': K_SIDES, 'games.1.kalshi.asOf': '$now-600000', 'games.1.pm.asOf': '$now-600000' } },
+    { text: { sel: '#games .gc', re: 'KALSHI\\s*DELAYED[\\s\\S]*POLY\\s*DELAYED', notRe: '\\d+ ?(s|min|h) (old|ago)' } },
+    { count: { sel: '#games .gc .px.stl', min: 4 } },
+    // fresh again: the tag and the dimming go away on their own
+    { send: 'd-four-live.json', set: { 'games.1.kalshi': K_SIDES, 'games.1.kalshi.asOf': '$now-1000', 'games.1.pm.asOf': '$now-1000' } },
+    { absent: '#games .gc .px.stl' },
+    { absent: '#games .gc .age.delayed' }
+  ]);
+  expectClean(res);
+});
+test('SH-05: Kalshi\'s fantasy-points line always carries the Sleeper label, also under "Not projected from markets"', () => {
+  const res = run([
+    { send: 'snapshot-live.json' },
+    { click: '#nMarket' },
+    { text: { sel: '#vMarket', includes: ['Not projected from markets', 'Kalshi pts (Sleeper PPR)'], notRe: 'lists[^:]*Fantasy pts' } }
+  ]);
+  expectClean(res);
+});

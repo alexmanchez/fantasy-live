@@ -1,7 +1,7 @@
 /* Free agents tab (view #vFA, tab button #nFA): the players available in the league this week, each with one projection and what it
    is based on, plus every D/ST with the D/ST model's breakdown. The rows come from snap.fa (freeagents.js / dstproj.js in the main process). */
 
-import { setH, $, esc, f1, RB, PR, ageWords } from './core.js';
+import { setH, $, esc, f1, RB, PR, ageWords, pct } from './core.js';
 import { S, view, setFaSel, setSelPlayer, setView } from './state.js';
 import { termH } from './pop.js';
 
@@ -68,12 +68,12 @@ export function dstModelH(p) {
   const tiers = m.tiers.filter(t => t.p >= 0.005 || (t.espn || 0) >= 0.005);
   const tierC = `<div class="card"><div class="h"><span>Points allowed: chance ${esc(m.opp)} scores…</span><span class="sm hsub">${m.ladder ? 'from Kalshi team-total prices' : 'from the Kalshi spread and total'}</span></div>
     <table class="fa-parts"><thead><tr class="mut sm"><th class="l">${esc(m.opp)} points</th><th class="r">Your league</th><th class="r">Kalshi chance</th><th class="r">ESPN chance</th></tr></thead><tbody>
-    ${tiers.map(t => `<tr><td><b>${esc(t.label)}</b></td><td class="r ${t.pts > 0 ? 'up' : t.pts < 0 ? 'dn' : 'dim'}">${sgn(t.pts)}</td><td class="r"><b>${Math.round(t.p * 100)}%</b></td><td class="r mut">${t.espn == null ? '–' : Math.round(t.espn * 100) + '%'}</td></tr>`).join('')}</tbody></table></div>`;
+    ${tiers.map(t => `<tr><td><b>${esc(t.label)}</b></td><td class="r ${t.pts > 0 ? 'up' : t.pts < 0 ? 'dn' : 'dim'}">${sgn(t.pts)}</td><td class="r"><b>${pct(t.p)}</b></td><td class="r mut">${pct(t.espn)}</td></tr>`).join('')}</tbody></table></div>`;
   const lad = m.ladder && m.ladder.length ? `<div class="card"><div class="h"><span>${esc(m.opp)} team total: Kalshi over/under prices</span><span class="sm hsub">chance ${esc(m.opp)} scores more than each line</span></div>
-    <div class="fa-tiers">${m.ladder.map(r => `<div class="fa-tier"><div class="sm mut">Over ${f1(r.x)}</div><b>${Math.round(r.p * 100)}%</b></div>`).join('')}</div>
+    <div class="fa-tiers">${m.ladder.map(r => `<div class="fa-tier"><div class="sm mut">Over ${f1(r.x)}</div><b>${pct(r.p)}</b></div>`).join('')}</div>
     <div class="sm mut" style="margin-top:8px">These prices give the chance of every final score for ${esc(m.opp)}. Each score falls in one of your league's points-allowed tiers, which is where the table on the left comes from.</div></div>`
     : `<div class="card"><div class="h"><span>${esc(m.opp)} implied score</span></div><div class="sm mut">Kalshi has no team-total prices for this game yet. The spread and total imply ${esc(m.opp)} scores about <b style="color:var(--tx)">${f1(m.implied ?? m.oppPts)}</b>; a typical NFL spread of scores around that number is used.</div></div>`;
-  const td = `<div class="card"><div class="h"><span>Defensive or special-teams touchdown</span></div><div class="sm">${m.tdP != null ? `Kalshi: <b>${Math.round(m.tdP * 100)}%</b> that either team scores one in this game. The model splits that between the two defenses in ESPN's proportion.` : '<span class="mut">Kalshi has no usable price for a D/ST touchdown in this game right now, so the touchdown part is ESPN\'s.</span>'}${m.asOf && S.t - m.asOf > 900000 ? ` <span class="mut">Kalshi prices read ${ageWords(S.t - m.asOf)} ago.</span>` : ''}</div></div>`;
+  const td = `<div class="card"><div class="h"><span>Defensive or special-teams touchdown</span></div><div class="sm">${m.tdP != null ? `Kalshi: <b>${pct(m.tdP)}</b> that either team scores one in this game. The model splits that between the two defenses in ESPN's proportion.` : '<span class="mut">Kalshi has no usable price for a D/ST touchdown in this game right now, so the touchdown part is ESPN\'s.</span>'}${m.asOf && S.t - m.asOf > 900000 ? ` <span class="mut">Kalshi prices read ${ageWords(S.t - m.asOf)} ago.</span>` : ''}</div></div>`;
   return `${parts}<div class="two" style="margin-top:14px">${tierC}<div style="display:grid;gap:14px;align-content:start">${lad}${td}</div></div>`;
 }
 

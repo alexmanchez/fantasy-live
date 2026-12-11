@@ -1,6 +1,6 @@
 /* Matchup market panel: Kalshi/Polymarket price history, the market chart, hover crosshair and the any-market modal. */
 
-import { setH, $, C, esc, f1, money, half, sgn, PR, ageWords } from './core.js';
+import { setH, $, C, esc, f1, money, half, sgn, PR, pct, chgRound, isDelayed, delayedH } from './core.js';
 import { S, selGame, setSelGame, viewingOther } from './state.js';
 import { gamecast } from './gamecast.js';
 import { openDialog } from './dialog.js';
@@ -25,24 +25,22 @@ export function chanceH(o) {
   if (o && o.miss && o.src === 'box') return '<span class="mut">missed</span>';   // a finished game decided from the box score
   if (q.p == null) return '<span class="mut">–</span>';
   const tg = SRC_TAG[q.src];
-  return `<span class="mkp${tg ? ' mlast' : ''}"${tg ? ` title="${esc(tg[1])}"` : ''}>${Math.round(q.p * 100)}%</span>${tg ? termH(tg[0], tg[1], 'mtag', tg[1]) : ''}${q.wide ? termH('wide spread', TIP_WIDE, 'mtag mwide', TIP_WIDE) : ''}`;
+  return `<span class="mkp${tg ? ' mlast' : ''}"${tg ? ` title="${esc(tg[1])}"` : ''}>${pct(q.p)}</span>${tg ? termH(tg[0], tg[1], 'mtag', tg[1]) : ''}${q.wide ? termH('wide spread', TIP_WIDE, 'mtag mwide', TIP_WIDE) : ''}`;
 }
-export const chanceTxt = o => { const q = fairOf(o); return q.p == null ? '–' : Math.round(q.p * 100) + '%' + (SRC_TAG[q.src] ? ` (${SRC_TAG[q.src][0]})` : '') + (q.wide ? ' (wide spread)' : ''); };
-// Change in points and its baseline. Old snapshots have no chg: last minus prev, which is yesterday's close for Kalshi.
-const CHG_BASE = { prevClose: ["yesterday's close", 'vs yesterday', "The change in points since yesterday's close"], '1h': ['1 hour ago', '1h', 'The change in points in the last hour'] };
-export function chgPts(o) {
-  if (!o) return null;
-  if (o.chg !== undefined) return fin(o.chg) ? Math.round(o.chg * 100) : null;
-  return fin(o.last) && fin(o.prev) ? Math.round((o.last - o.prev) * 100) : null;
-}
+export const chanceTxt = o => { const q = fairOf(o); return q.p == null ? '–' : pct(q.p) + (SRC_TAG[q.src] ? ` (${SRC_TAG[q.src][0]})` : '') + (q.wide ? ' (wide spread)' : ''); };
+// Change in points and its baseline: always the snapshot's chg (the one change rule, mktprice.change), never recomputed here, so a chip
+// and its ladder row can not disagree. Kalshi's baseline (chgBase 'prevClose') is its price of 24 hours ago.
+const CHG_BASE = { prevClose: ['24 hours ago', 'vs 24h ago', 'The change in points over the last 24 hours'], '1h': ['1 hour ago', '1h', 'The change in points in the last hour'] };
+const CHG_KIND = { quote: ' (midpoint vs midpoint)', trade: ' (last trade vs last trade)' };
+export function chgPts(o) { return o ? chgRound(o.chg) : null; }
 export function chgH(o, opt = {}) {
   if (opt.off) return '';
   const d = chgPts(o), b = CHG_BASE[(o && o.chgBase) || opt.base || 'prevClose'] || CHG_BASE.prevClose;
   if (d == null || d === 0) return `<span class="chg mut" title="${d === 0 ? 'No change' : 'No baseline to compare with'} vs ${b[0]}">–</span>`;
-  const t = `${d > 0 ? '+' : '−'}${Math.abs(d)} pts vs ${b[0]}`;
+  const t = `${d > 0 ? '+' : '−'}${Math.abs(d)} pts vs ${b[0]}${CHG_KIND[o.chgKind] || ''}`;
   return `<span class="chg ${d > 0 ? 'up' : 'dn'}" title="${t}">${d > 0 ? '▲' : '▼'}${Math.abs(d)}${opt.sfx ? termH(b[1], b[2], 'cb') : ''}</span>`;
 }
-export const chgName = o => ((o && o.chgBase) === '1h' ? '1 hour ago' : "yesterday's close");
+export const chgName = o => ((o && o.chgBase) === '1h' ? '1 hour ago' : '24 hours ago');
 // Tradeable prices are asks in cents: Yes ask is the book's ask; No ask is the No book's ask (1 minus the Yes bid). No ask or no bid: none.
 export function yesCents(o) {
   const a = o && o.ask;
@@ -64,15 +62,18 @@ export function volH(o) {
   return (o.volUnit || 'contracts') === 'usd' ? money(v) : cnt(v) + ' contracts';
 }
 export const SLEEPER_LBL = 'Kalshi pts (Sleeper PPR)', SLEEPER_TIP = "Kalshi settles this on Sleeper full-PPR scoring, not your league's";
-export const isSleeper = it => !!it && it.scoring === 'sleeper-ppr';
+export const isSleeper = it => !!it && (it.scoring === 'sleeper-ppr' || it.ser === 'KXNFLFFPTS');   // the series itself is Sleeper-scored, whatever the snapshot's age
 export const itemLabel = it => isSleeper(it) ? SLEEPER_LBL : it.label;
 export const itemTitle = it => isSleeper(it) ? SLEEPER_TIP : '';
 export const settledRung = m => !!m && (m.hit || m.miss || (m.status && m.status !== 'active'));
-export const ageH = (asOf, now, ms = 120000) => { const a = fin(asOf) && fin(now) ? now - asOf : 0; return a > ms ? `<span class="age" title="Read ${ageWords(a)} ago">${ageWords(a)} old</span>` : ''; };
+// The "delayed" tag of a market number that has stopped refreshing (kind: 'kalshi' | 'pm' | 'lines' | 'props'; thresholds in core.js). No age is printed.
+export const ageH = (asOf, now, kind = 'props', live = false) => delayedH(isDelayed(asOf, now, kind, live));
+// ' stl' (dimmed) for a delayed value's own element
+export const stl = (asOf, now, kind, live) => (isDelayed(asOf, now, kind, live) ? ' stl' : '');
 // The line under a player when Kalshi lists prices that were not used for the projection (main process: mktSkip), with the plain reason.
 export function skipLine(p) {
   const sk = p && Array.isArray(p.mktSkip) ? p.mktSkip.filter(x => x && (x.label || x.line)) : [];
-  const pc = v => !fin(v) ? '' : ` at ${v < 0.1 ? (v * 100).toFixed(1) : Math.round(v * 100)}%`;
+  const pc = v => !fin(v) ? '' : ` at ${pct(v)}`;
   return sk.length ? `<div class="sm mut mskip">Kalshi lists ${sk.map(x => `${esc([x.label, x.line].filter(Boolean).join(' '))}${pc(x.p)}${x.reason ? ` (${esc(x.reason)})` : ''}`).join(', ')}: not used</div>` : '';
 }
 const liveH = {}, remoteH = {}, histReq = {};
@@ -121,12 +122,14 @@ export function renderMarket() {
   const closed = !!pm.closed, pmCh = pm.chg !== undefined ? pm.chg : pm.ch1h;
   const pmSide = sd => { const f = pm.fair && pm.fair[sd]; return f || { p: pm[sd] }; };
   const pmChg = sd => ({ chg: pmCh == null ? null : sd === 'away' ? pmCh : -pmCh, chgBase: '1h' });
-  const leg = (t, sd, col, pmS) => { const q = sd && fairOf(sd).p != null ? sd : pmS; return `<div class="it"><span class="k"><i style="background:${col}"></i>${esc(t.loc ? t.loc + ' ' : '')}${esc(t.name)}</span><span class="v" style="color:${col}">${chanceH(q)}<span class="d">${sd ? chgH(sd, { sfx: 1 }) : ''}</span></span></div>`; };
-  const L = k.lines, now = S.t;
-  const lineAge = L ? ageH(L.asOf, now) : '';
+  const L = k.lines, now = S.t, live = g.state === 'in';
+  // a venue that has stopped refreshing: its numbers are dimmed and tagged "delayed" (never an age)
+  const kOld = isDelayed(k.asOf, now, 'kalshi', live), pOld = isDelayed(pm.asOf, now, 'pm', live), kS = kOld ? ' stl' : '', pS = pOld ? ' stl' : '';
+  const leg = (t, sd, col, pmS) => { const useK = sd && fairOf(sd).p != null, q = useK ? sd : pmS, old = useK ? kOld : pOld; return `<div class="it"><span class="k"><i style="background:${col}"></i>${esc(t.loc ? t.loc + ' ' : '')}${esc(t.name)}</span><span class="v${old ? ' stl' : ''}" style="color:${col}">${chanceH(q)}${useK ? '' : fairOf(q).p != null ? '<i class="mtag" title="Polymarket price: Kalshi has no usable price for this side right now">Polymarket</i>' : ''}${delayedH(old)}<span class="d">${sd ? chgH(sd, { sfx: 1 }) : ''}</span></span></div>`; };
+  const lineAge = L ? ageH(L.asOf, now, 'lines', live) : '';
   const IMPL = 'Median of the Kalshi spread and total ladders, rounded to half a point. A market-implied number, not a posted line.';
   const pmRow = r => { if (!r || !Array.isArray(r.px)) return ''; const p0 = fin(r.p) ? r.p : fin(r.px[0]) ? r.px[0] : null; if (p0 == null) return ''; const p1 = fin(r.p) ? 1 - r.p : fin(r.px[1]) ? r.px[1] : null; const s0 = `${chanceTxt({ p: p0 })}`, s1 = p1 == null ? '–' : chanceTxt({ p: p1 });
-    return `<tr><td><b>${esc(r.q)}</b> <span class="chip venue">Polymarket</span></td><td class="r ct"><span class="pct">${s0}</span></td><td></td><td></td><td></td><td class="r mut sm">${esc(r.outs[0] || '')} ${s0} · ${esc(r.outs[1] || '')} ${s1}</td><td class="r mut sm">${fin(r.vol) ? money(r.vol) : ''}</td></tr>`; };
+    return `<tr class="${pS.trim()}"><td><b>${esc(r.q)}</b> <span class="chip venue">Polymarket</span>${delayedH(pOld)}</td><td class="r ct"><span class="pct">${s0}</span></td><td></td><td></td><td></td><td class="r mut sm">${esc(r.outs[0] || '')} ${s0} · ${esc(r.outs[1] || '')} ${s1}</td><td class="r mut sm">${fin(r.vol) ? money(r.vol) : ''}</td></tr>`; };
   setH(el, `<div class="segs tabs">${tabs}</div>
     <div class="hero-top" style="margin-top:12px"><div class="tile" style="background:transparent"><img src="${esc(g.away.logo)}" alt="" style="width:40px;height:40px"></div><div><div class="kick">Pro football · ${esc(g.tv || 'NFL')}</div><h1>${esc(g.away.name)} at ${esc(g.home.name)} <span class="mut" style="font-weight:600">${g.state === 'pre' ? '' : g.away.score + '–' + g.home.score}</span></h1></div>${pill}</div>
     ${gamecast(g)}
@@ -134,8 +137,8 @@ export function renderMarket() {
       <div class="segs">${['1H', '3H', 'ALL'].map(r => `<button class="seg rg ${r === range ? 'on' : ''}" data-r="${r}"${PR(r === range)}>${r}</button>`).join('')}</div></div>
     <div id="cv" class="hvw"></div>
     <div class="mut sm" style="display:flex;gap:14px;margin:2px 0 10px"><span>━ Kalshi</span><span>┅ Polymarket</span>${g.state === 'in' && g.sit.dd ? `<span style="margin-left:auto">${esc(g.sit.dd)}</span>` : ''}</div>
-    <table><thead><tr><th>Team</th><th class="r" title="Fair price: the midpoint of the bid and ask. Only a last trade when nobody quotes both sides (tagged last).">Chance</th><th class="r" title="Kalshi: change vs yesterday's close. Polymarket: change vs 1 hour ago.">Change <span class="dim sm">vs close</span></th><th class="r" title="The price to buy Yes right now">Yes ask</th><th class="r" title="The price to buy No right now">No ask</th><th class="r">Polymarket <span class="dim sm">1h</span></th><th class="r" title="Kalshi volume is in contracts">Volume</th></tr></thead><tbody>
-    ${[['away', g.away, CA], ['home', g.home, CH]].map(([sd, t, col]) => { const x = k[sd]; const ps = pmSide(sd); return `<tr><td><img class="tav" src="${esc(t.logo)}" alt=""><b>${esc(t.name)}</b> <span class="mut sm">${esc(t.rec)}</span></td><td class="r ct"><span class="pct" style="color:${col}">${x ? chanceH(x) : '–'}</span></td><td class="r">${x ? chgH(x) : '–'}</td><td class="r">${yesH(x)}</td><td class="r">${noH(x)}</td><td class="r"><b>${chanceH(ps)}</b>${closed ? ' <i class="mtag" title="This Polymarket market is closed">closed</i>' : ` <span class="sm">${chgH(pmChg(sd), { base: '1h', sfx: 1 })}</span>`}</td><td class="r mut">${volH(x)}</td></tr>`; }).join('')}
+    <table><thead><tr><th>Team</th><th class="r" title="Fair price: the midpoint of the bid and ask. Only a last trade when nobody quotes both sides (tagged last).">Chance</th><th class="r" title="Kalshi: change vs 24 hours ago. Polymarket: change vs 1 hour ago.">Change <span class="dim sm">vs 24h ago</span></th><th class="r" title="The price to buy Yes right now">Yes ask</th><th class="r" title="The price to buy No right now">No ask</th><th class="r">Polymarket <span class="dim sm">1h</span></th><th class="r" title="Kalshi volume is in contracts">Volume</th></tr></thead><tbody>
+    ${[['away', g.away, CA], ['home', g.home, CH]].map(([sd, t, col]) => { const x = k[sd]; const ps = pmSide(sd); return `<tr><td><img class="tav" src="${esc(t.logo)}" alt=""><b>${esc(t.name)}</b> <span class="mut sm">${esc(t.rec)}</span></td><td class="r ct"><span class="pct${kS}" style="color:${col}">${x ? chanceH(x) : '–'}</span>${x ? delayedH(kOld) : ''}</td><td class="r${kS}">${x ? chgH(x) : '–'}</td><td class="r${kS}">${yesH(x)}</td><td class="r${kS}">${noH(x)}</td><td class="r"><b class="${pS.trim()}">${chanceH(ps)}</b>${delayedH(pOld && fairOf(ps).p != null)}${closed ? ' <i class="mtag" title="This Polymarket market is closed">closed</i>' : ` <span class="sm">${chgH(pmChg(sd), { base: '1h', sfx: 1 })}</span>`}</td><td class="r mut">${volH(x)}</td></tr>`; }).join('')}
     ${L && L.margin != null ? `<tr><td><b>Spread: ${esc(L.margin >= 0 ? g.home.name : g.away.name)} ${sgn(-Math.abs(L.margin))}</b> ${termH('Kalshi-implied median', IMPL, 'mut sm')} ${lineAge}</td><td></td><td></td><td></td><td></td><td class="r mut sm">${L.away != null ? `implied ${esc(g.away.ab)} ${half(L.away)} · ${esc(g.home.ab)} ${half(L.home)}${L.clamped ? ' (raised to the live score)' : ''}` : ''}</td><td></td></tr>` : ''}
     ${L && L.total != null ? `<tr><td><b>Total points: O/U ${half(L.total)}</b> ${termH('Kalshi-implied median', IMPL, 'mut sm')} ${lineAge}</td><td></td><td></td><td></td><td></td><td></td><td></td></tr>` : ''}
     ${pmRow(pm.spread)}${pmRow(pm.total)}
@@ -187,7 +190,7 @@ function crosshair(id) {
   for (const l of c.lines) {
     const v = at(l.pts || [], t); if (v == null) continue;
     dots += `<circle class="hvx" cx="${x}" cy="${geo.pt + geo.ih * (1 - v)}" r="${l.dash ? 3 : 4.5}" fill="${l.col}" stroke="${C('ring')}" stroke-width="1.5"/>`;
-    rows += `<div><i style="background:${l.col};${l.dash ? 'opacity:.6' : ''}"></i>${esc(l.name)} <b>${Math.round(v * 100)}%</b></div>`;
+    rows += `<div><i style="background:${l.col};${l.dash ? 'opacity:.6' : ''}"></i>${esc(l.name)} <b>${pct(v)}</b></div>`;
   }
   const pos = x / geo.W > 0.6 ? `right:${((1 - x / geo.W) * 100).toFixed(2)}%;margin-right:12px` : `left:${(x / geo.W * 100).toFixed(2)}%;margin-left:12px`;
   return { svg: `<line class="hvx" x1="${x}" x2="${x}" y1="${geo.pt}" y2="${geo.pt + geo.ih}" stroke="${C('mut')}" stroke-dasharray="3 3"/>${dots}`, tip: `<div class="ctip" style="${pos};top:10px"><div class="mut">${new Date(t).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}</div>${rows}</div>` };
@@ -216,7 +219,7 @@ function ladderOf(tk) {
 function ladderTable(it, tk) {
   const sl = isSleeper(it);
   return `<div class="mlad"><div class="sm mut" style="margin:10px 0 4px"><b${sl ? ` title="${SLEEPER_TIP}"` : ''}>${esc(itemLabel(it))}</b> ladder · ${sl ? esc(SLEEPER_TIP) : 'chance and the price to buy Yes or No now'} ${ageH(it.asOf, S && S.t)}</div>
-    <table class="sm ladt"><thead><tr><th>Line</th><th class="r">Chance</th><th class="r" title="vs yesterday's close for Kalshi, 1 hour ago for Polymarket">Change</th><th class="r">Yes ask</th><th class="r">No ask</th><th class="r">Venue</th></tr></thead><tbody>
+    <table class="sm ladt"><thead><tr><th>Line</th><th class="r">Chance</th><th class="r" title="vs 24 hours ago for Kalshi, 1 hour ago for Polymarket">Change</th><th class="r">Yes ask</th><th class="r">No ask</th><th class="r">Venue</th></tr></thead><tbody>
     ${it.ladder.map(m => { const off = settledRung(m); return `<tr class="${m.ticker === tk ? 'cur' : ''}"><td><b>${esc(m.line)}</b></td><td class="r">${chanceH(m)}</td><td class="r">${chgH(m, { off })}</td><td class="r">${yesH(m, off)}</td><td class="r">${noH(m, off)}</td><td class="r mut">${esc(m.venue || 'Kalshi')}</td></tr>`; }).join('')}
     </tbody></table></div>`;
 }
@@ -224,10 +227,10 @@ function ladderTable(it, tk) {
 let mtk = null, mHist = null;   // ticker of the open chart modal; its first price, its start time and its last candle once the history has loaded
 function modalHead() {
   const { first, since, lb } = mHist, it = ladderOf(mtk), rung = it && it.ladder.find(r => r.ticker === mtk);
-  const off = settledRung(rung), fp = rung ? fairOf(rung).p : lb[1], d = fp == null ? null : Math.round((fp - first) * 100);
+  const off = settledRung(rung), fp = rung ? fairOf(rung).p : lb[1], d = fp == null ? null : chgRound(fp - first);
   const bid = rung && fin(rung.bid) ? rung.bid : fin(lb[2]) ? lb[2] : null, ask = rung && fin(rung.ask) ? rung.ask : fin(lb[3]) ? lb[3] : null;
   const dh = d === 0 ? `<span class="chg mut" title="No change since ${esc(since)}">–</span>` : d == null ? '' : `<span class="chg ${d > 0 ? 'up' : 'dn'}" title="${d > 0 ? '+' : '−'}${Math.abs(d)} pts since ${esc(since)}">${d > 0 ? '▲' : '▼'}${Math.abs(d)}</span>`;
-  return `<div class="it"><span class="k"><i style="background:var(--mkt)"></i>Yes chance</span><span class="v cmk">${rung ? chanceH(rung) : fp == null ? '–' : Math.round(fp * 100) + '%'}${off || d == null ? '' : `<span class="d">${dh}</span><span class="mut sm" style="margin-left:6px">since ${esc(since)}</span>`}</span></div>${bid != null && ask != null ? `<div class="it"><span class="k">Bid / Ask</span><span class="v" style="font-size:22px">${Math.round(bid * 100)}¢ / ${Math.round(ask * 100)}¢</span></div>` : ''}`;
+  return `<div class="it"><span class="k"><i style="background:var(--mkt)"></i>Yes chance</span><span class="v cmk">${rung ? chanceH(rung) : pct(fp)}${off || d == null ? '' : `<span class="d">${dh}</span><span class="mut sm" style="margin-left:6px">since ${esc(since)}</span>`}</span></div>${bid != null && ask != null ? `<div class="it"><span class="k">Bid / Ask</span><span class="v" style="font-size:22px">${Math.round(bid * 100)}¢ / ${Math.round(ask * 100)}¢</span></div>` : ''}`;
 }
 export function refreshModal() {
   if (mtk == null) return;
