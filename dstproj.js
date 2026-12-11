@@ -14,7 +14,7 @@
 // the score now and the time left, and ESPN's sacks and takeaways for the time left.
 //
 // Pure module: no Electron, no network. Used by liveproj.js / freeagents.js / main.js; tested by test/freeagents.test.js.
-const { fair } = require('./mktprice');
+const { fair, isotone } = require('./mktprice');
 
 const SLOT_DST = 16;
 // ESPN stat ids. Points-allowed tiers: [statId, lowest score, highest score].
@@ -80,7 +80,8 @@ const meanOf = pm => pm.reduce((a, p, k) => a + p * k, 0);
 function pmfFromLadder(ladder) {
   const rs = (ladder || []).filter(r => r && r.x != null && r.p != null).map(r => ({ x: r.x, p: clamp(r.p, 0, 1) })).sort((a, b) => a.x - b.x);
   if (rs.filter(r => r.p > 0.02 && r.p < 0.98).length < MIN_RUNGS) return null;
-  let lo = 1; for (const r of rs) { lo = Math.min(lo, r.p); r.p = lo; }   // survival can only fall as the strike rises
+  // survival can only fall as the strike rises: pool-adjacent-violators (a running minimum let one low rung zero a whole tier)
+  const iso = isotone(rs.map(r => r.p)); rs.forEach((r, i) => { r.p = iso[i]; });
   const pm = new Array(MAXS + 1).fill(0);
   let prevX = -1, prevS = 1;
   const spread = (a, b, mass) => {   // put `mass` on the integer scores in (a, b], in proportion to how often they happen

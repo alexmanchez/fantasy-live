@@ -25,6 +25,8 @@
 //   game.kalshi.asOf / game.pm.asOf (December 2026): ms timestamp of the last successful read behind these numbers (the Kalshi game-events read; the
 //     Polymarket event read, kept with the old value when a refresh fails). The renderer dims a value older than its threshold and tags it "delayed"
 //     (core.js DELAY: Kalshi 30 s live / 2 min before kickoff, Polymarket 2.5 min, ladders 90 s / 8 min, props 2 min / 8 min); it never prints an age.
+//   game.kalshi.lines (December 2026): the medians use only tight rungs (two-sided, at most 10c wide) when at least 3 exist, and the ladder is made
+//     monotone by pool-adjacent-violators, not a running minimum.
 //   game.kalshi.lines: margin/total/away/home rounded to 0.5, kind 'median', asOf (ms the ladders were read), clamped (final raised to the live score).
 //   game.pm: away/home are fair prices or null (never 0); fair {away,home}: {p,src,wide,bid,ask}; closed; ch1h null when closed; chg/chgBase '1h';
 //     spread/total rows are null unless open, two-sided (spread <= 10c) and traded; rows add p, bid, ask, vol, line, team.
@@ -142,12 +144,29 @@ function kalshiFor(g, events) {
 
 // ---------- Kalshi spread / total ladders -> market line + implied final score ----------
 // Each strike is a yes/no market ("CLE wins by over 7.5", "Over 41.5 points"); the 50% crossing of the ladder is the market's median.
-const kmid = m => fair({ bid: num(m.yes_bid_dollars), ask: num(m.yes_ask_dollars), last: num(m.last_price_dollars) }).p;
-// pts: [[x, P(value > x)]] -> x where P crosses 50% (null if the ladder never brackets it)
+const kfair = m => fair({ bid: num(m.yes_bid_dollars), ask: num(m.yes_ask_dollars), last: num(m.last_price_dollars) });
+const kmid = m => kfair(m).p;
+const isTight = f => f.src === 'mid' && !f.wide;   // a two-sided book at most 10c wide; a wide mid or a last trade can be badly off
+// Pool-adjacent-violators: the closest non-increasing sequence to ys (survival can only fall as the strike rises). One rung that is out
+// of line is averaged with its neighbours; a running minimum instead dragged every later rung down to it.
+function isotone(ys) {
+  const blocks = [];
+  for (const y of ys) {
+    blocks.push({ s: y, n: 1 });
+    while (blocks.length > 1 && blocks[blocks.length - 2].s / blocks[blocks.length - 2].n < blocks[blocks.length - 1].s / blocks[blocks.length - 1].n) { const b = blocks.pop(), a = blocks[blocks.length - 1]; a.s += b.s; a.n += b.n; }
+  }
+  return blocks.flatMap(b => new Array(b.n).fill(b.s / b.n));
+}
+const MIN_TIGHT = 3;
+// pts: [[x, P(value > x), tight?]] -> x where P crosses 50% (null if the ladder never brackets it). Wide and last-trade rungs (tight
+// === false) are dropped BEFORE the ladder is made monotone whenever at least MIN_TIGHT tight rungs remain: one stale rung used to move
+// the implied total by a touchdown.
 function ladderMedian(pts) {
   pts = pts.filter(p => p[0] != null && p[1] != null).sort((a, b) => a[0] - b[0]);
-  let lo = 1;
-  for (const p of pts) { lo = Math.min(lo, p[1]); p[1] = lo; }
+  const tight = pts.filter(p => p[2] !== false);
+  if (tight.length >= MIN_TIGHT) pts = tight;
+  const iso = isotone(pts.map(p => p[1]));
+  pts = pts.map((p, i) => [p[0], iso[i]]);
   for (let i = 1; i < pts.length; i++) {
     const [x0, p0] = pts[i - 1], [x1, p1] = pts[i];
     if (p0 >= 0.5 && p1 < 0.5) return x0 + (x1 - x0) * (p0 - 0.5) / (p0 - p1);
@@ -158,13 +177,13 @@ function ladderMedian(pts) {
 function linesFromEvents(spreadMs, totalMs, awayK, homeK, asOf) {
   const sp = [];
   for (const m of spreadMs || []) {
-    const team = (String(m.ticker).split('-').pop().match(/^[A-Z]+/) || [''])[0], x = num(m.floor_strike), p = kmid(m);
+    const team = (String(m.ticker).split('-').pop().match(/^[A-Z]+/) || [''])[0], x = num(m.floor_strike), f = kfair(m), p = f.p;
     if (x == null || p == null) continue;
-    if (team === homeK) sp.push([x, p]);            // P(home margin > x)
-    else if (team === awayK) sp.push([-x, 1 - p]);  // P(home margin > -x) ~ 1 - P(away wins by more than x)
+    if (team === homeK) sp.push([x, p, isTight(f)]);            // P(home margin > x)
+    else if (team === awayK) sp.push([-x, 1 - p, isTight(f)]);  // P(home margin > -x) ~ 1 - P(away wins by more than x)
   }
   const m0 = ladderMedian(sp);
-  const t0 = ladderMedian((totalMs || []).map(m => [num(m.floor_strike), kmid(m)]));
+  const t0 = ladderMedian((totalMs || []).map(m => { const f = kfair(m); return [num(m.floor_strike), f.p, isTight(f)]; }));
   const margin = m0 == null ? null : half(m0), total = t0 == null ? null : half(t0);
   const v = { margin, total, away: null, home: null, kind: 'median', asOf: asOf == null ? null : asOf, clamped: false };
   if (margin != null && total != null) { v.home = half(Math.max(0, (total + margin) / 2)); v.away = half(Math.max(0, (total - margin) / 2)); }
@@ -328,5 +347,5 @@ function candle(x) {
   return !isFinite(ts) || f.p == null || !isFinite(f.p) ? null : [ts, f.p, bid, ask, num(x.volume_fp), last, f.src];
 }
 
-module.exports = { fair, change, withFair, WIDE, WIDE_MAX, kc, num, norm, tickerDay, etDay, kalshiFor, kalshiSide, kmid, ladderMedian, linesFromEvents, applyScore,
+module.exports = { fair, change, withFair, WIDE, WIDE_MAX, kc, num, norm, tickerDay, etDay, kalshiFor, kalshiSide, kmid, isotone, ladderMedian, linesFromEvents, applyScore,
   PROP_SERIES, propRow, pickProps, marketsOf, outcomeIdx, mapOutcomes, pmGame, pmPick, pmTdFrom, pmTdRung, candle };

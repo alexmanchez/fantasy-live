@@ -325,3 +325,18 @@ test('SH-01: a prop chip (item.main) is its ladder row: same price, change and b
   assert.strictEqual(it.ladder.find(x => x.line === '75+').chg, null);  // never traded: no baseline of the same kind
   assert.strictEqual(it.ladder.find(x => x.line === '35+').chg, null);  // settled: no change
 });
+test('SH-07: one stale or wide rung no longer moves the implied total by a touchdown', () => {
+  const tot = (x, bid, ask, last) => ({ ticker: 'KXNFLTOTAL-X-' + x, floor_strike: x, yes_bid_dollars: bid == null ? null : String(bid), yes_ask_dollars: ask == null ? null : String(ask), last_price_dollars: last == null ? null : String(last) });
+  const clean = [[38.5, 0.82], [41.5, 0.7], [44.5, 0.6], [47.5, 0.48], [50.5, 0.36], [53.5, 0.25]];
+  const mk = over => clean.map(([x, p]) => (over[x] ? tot(x, ...over[x]) : tot(x, p - 0.01, p + 0.01, p)));
+  const total = ms => M.linesFromEvents([], ms, 'AAA', 'BBB', 1).total;
+  const base = total(mk({}));
+  assert.strictEqual(base, 47);
+  assert.strictEqual(total(mk({ 41.5: [0.2, 0.6, 0.25] })), base, 'a 40c-wide book priced by its stale last trade is ignored');
+  assert.strictEqual(total(mk({ 41.5: [0.35, 0.62, 0.3] })), base, 'a 27c-wide midpoint is ignored');
+  // with too few tight rungs everything is used, and an out-of-line rung is averaged with its neighbours, not copied down the ladder
+  assert.deepStrictEqual(M.isotone([0.8, 0.3, 0.6, 0.4]).map(x => Math.round(x * 100) / 100), [0.8, 0.45, 0.45, 0.4]);
+  assert.deepStrictEqual(M.isotone([0.9, 0.7, 0.5]), [0.9, 0.7, 0.5]);
+  const few = M.ladderMedian([[40.5, 0.7, true], [43.5, 0.25, false], [46.5, 0.55, true], [49.5, 0.3, false]]);
+  assert.ok(Math.abs(few - 42.5) < 1e-9, String(few));   // 0.25 and 0.55 pool to 0.4; the running minimum copied 0.25 down and gave 41.8
+});
