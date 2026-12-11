@@ -312,3 +312,62 @@ test('d: all games final collapses into one-line rows with a Final group', () =>
   ]);
   expectClean(res);
 });
+
+// ---------- package C: transport, silent status ----------
+const SRC_OK = { ok: true, lastOk: 'now', err: null, backoff: false };   // 'now': the harness fills in the time of sending
+const SOURCES = { espn: SRC_OK, nfl: SRC_OK, kalshi: SRC_OK, pm: SRC_OK };
+
+test('RL-03: a snapshot sent as one JSON string renders like an object; prop chips come from propsById', () => {
+  const res = run([
+    { send: 'snapshot-live.json', as: 'string', propsRow: true, set: { seq: 10, sources: SOURCES } },
+    { text: { sel: '#hero h1', includes: [ME, OP] } },
+    { count: { sel: '#props table.pr tr', min: 1 } },
+    { count: { sel: '#props .prop', min: 1 } },
+    { text: { sel: '#props', notRe: 'undefined|NaN' } },
+    ...TABS
+  ]);
+  expectClean(res);
+});
+
+test('RL-01 / DS-08: a failing ESPN shows "Reconnecting" with no age counter and no retry button; it clears by itself', () => {
+  const bad = { ok: false, lastOk: 1, err: 'ESPN did not answer', backoff: false };
+  const res = run([
+    { send: 'snapshot-live.json', as: 'string', set: { seq: 10, sources: SOURCES } },
+    { absent: '#banner .bn' },
+    { send: 'snapshot-live.json', as: 'string', set: { seq: 11, stale: true, errors: ['ESPN did not answer'], sources: { ...SOURCES, espn: bad } } },
+    { text: { sel: '#banner', includes: ['Reconnecting to ESPN', 'ESPN did not answer'], notRe: '\\bago\\b|seconds?|minutes?|retry|refresh|F5' } },
+    { absent: '#banner button' },
+    { exists: '#srcBtn.bad' },
+    { click: '#srcBtn' },
+    { text: { sel: '#srcPop', includes: ['Reconnecting. ESPN did not answer.', 'Up to date'], notRe: '\\bago\\b|last updated|\\d+ ?(s|m|h)\\b|retry|refresh' } },
+    { wait: 1200 },
+    { text: { sel: '#banner', includes: ['Reconnecting to ESPN'], notRe: '\\bago\\b|seconds?' } },
+    { absent: '#upd:not(:empty)' },
+    { send: 'snapshot-live.json', as: 'string', set: { seq: 12, sources: SOURCES } },
+    { absent: '#banner .bn' },
+    { exists: '#srcBtn.ok' }
+  ]);
+  expectClean(res);
+});
+
+test('DS-08: the error banner has no retry button', () => {
+  const res = run([
+    { send: 'snapshot-error.json' },
+    { text: { sel: '#banner', includes: ['ESPN returned an error'], notRe: 'retry|refresh|\\bago\\b' } },
+    { absent: '#banner button' }
+  ]);
+  expectClean(res);
+});
+
+test('BR2-09: a late duplicate (slightly lower seq) is dropped, a much lower seq is a new run and is shown', () => {
+  const res = run([
+    { send: 'snapshot-live.json', set: { seq: 1000 } },
+    { absent: '#banner .bn' },
+    { send: 'snapshot-live.json', set: { seq: 998, stale: true } },
+    { wait: 300 },
+    { absent: '#banner .bn' },
+    { send: 'snapshot-live.json', set: { seq: 3, stale: true } },
+    { text: { sel: '#banner', includes: ['Reconnecting to ESPN'] } }
+  ]);
+  expectClean(res);
+});

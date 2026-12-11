@@ -61,8 +61,13 @@ async function step(win, st) {
   if (st.send) {
     const s = JSON.parse(fs.readFileSync(path.resolve(FIX, st.send), 'utf8'));
     s.t = Date.now();
+    // set: { 'a.b': value } overrides fields of the fixture; propsRow: adds a Player-props row (without items, as the app sends it:
+    // the items are propsById[id]) for the first player who has props; as: 'string' sends one JSON string like the app's main process.
+    for (const [k, v] of Object.entries(st.set || {})) { const ks = k.split('.'); let o = s; for (const x of ks.slice(0, -1)) o = o[x] || (o[x] = {}); o[ks[ks.length - 1]] = v; }
+    for (const x of Object.values(s.sources || {})) if (x && x.lastOk === 'now') x.lastOk = Date.now();
+    if (st.propsRow) { const id = Number(Object.keys(s.propsById)[0]), p = [...s.me.S, ...s.op.S, ...s.me.bn, ...s.op.bn].find(x => x.id === id); s.props = { me: [{ id, n: p.n, pos: p.pos, slot: p.slotName, head: '', ab: p.g.ab, state: p.g.state, clock: '', kick: '', act: p.act, box: null }], op: [] }; }
     fa.last = s; fa.win = win;
-    win.webContents.send('data', withFa(s));
+    win.webContents.send('data', st.as === 'string' ? JSON.stringify(withFa(s)) : withFa(s));
     await sleep(250);
     return null;
   }
