@@ -6,22 +6,29 @@ const Module = require('module'), fs = require('fs'), os = require('os'), path =
 const net = require('../net');
 
 const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'fl-main-'));
-let cookies = [], readyCb = null; const handlers = {};
+let readyCb = null; const handlers = {};
+// The app reads the cookie jar once and again only after a cookie change (RL-12): assigning `cookies` here counts as that change.
+let jar = [], ckReads = 0, ckChanged = null, sysOnline = true;
+Object.defineProperty(globalThis, 'cookies', { configurable: true, get: () => jar, set: v => { jar = v; try { M.ckDirty(); } catch {} } });
 const noop = () => {};
 const electron = {
   app: { whenReady: () => ({ then: cb => { readyCb = cb; } }), on: noop, quit: noop, getPath: () => userData, setPath: noop, setAppUserModelId: noop, requestSingleInstanceLock: () => true },
   BrowserWindow: function () { this.webContents = { on: noop, setWindowOpenHandler: noop, send: noop }; this.setMenuBarVisibility = noop; this.loadFile = noop; this.isDestroyed = () => false; },
   ipcMain: { handle: (n, f) => { handlers[n] = f; } },
-  session: { fromPartition: () => ({ cookies: { get: async () => cookies, on: noop }, clearStorageData: async () => {} }) },
-  Notification: { isSupported: () => false }, shell: {}, Menu: { setApplicationMenu: noop }
+  session: { fromPartition: () => ({ cookies: { get: async () => { ckReads++; return cookies; }, on: (ev, f) => { if (ev === 'changed') ckChanged = f; } }, clearStorageData: async () => {} }) },
+  Notification: { isSupported: () => false }, shell: {}, Menu: { setApplicationMenu: noop }, net: { isOnline: () => sysOnline }
 };
 const orig = Module.prototype.require;
 Module.prototype.require = function (n) { return n === 'electron' ? electron : orig.apply(this, arguments); };
 const file = path.join(__dirname, '..', 'main.js');
 const src = fs.readFileSync(file, 'utf8') + `
-module.exports = { buildSnapshot, kickAll, loadCfg, resetLeagueData, SRC, faGo: () => LOOPS.fa.go(), faFlush: () => { faView = null; }, lineIdle: () => lineQ,
-  focus: v => { focusTid = v; },
-  hardReset: () => { resetLeagueData('test'); nflC = null; kalC = null; for (const k in SRC) Object.assign(SRC[k], { ok: true, lastOk: null, err: null }); curSwid = null; feedPrimed = true; },
+module.exports = { ckDirty, espnBad, espnSettle, sweepCaches, sendSnap, FAIL, buildSnapshot, kickAll, loadCfg, resetLeagueData, SRC, faGo: () => LOOPS.fa.go(), faFlush: () => { faView = null; }, lineIdle: () => lineQ,
+  focus: v => { focusTid = v; }, plain, readHist, histPath,
+  // makes every current run of failures look sustained (old enough, enough runs): the next failing run then marks its source as failing
+  age: (ms = 120000) => { for (const o of [...Object.values(SRC), ...Object.values(espnBad)]) if (o.failAt) { o.failAt -= ms; o.fails += 3; } },
+  caches: () => ({ boxCache, driveCache, playRing, propCache, bioCache, logCache, setNfl: v => { nflC = v && { t: Date.now(), v }; } }),
+  faIdle: () => LOOPS.fa.p,
+  hardReset: () => { resetLeagueData('test'); nflC = null; kalC = null; for (const k in SRC) Object.assign(SRC[k], { ok: true, lastOk: null, err: null, fails: 0, failAt: 0 }); kalUse = 0; kalFails = 0; ckDirty(); curSwid = null; feedPrimed = true; },
   stop: () => { loopsOn = false; clearTimeout(timer); tick = async () => {}; for (const k in LOOPS) clearTimeout(LOOPS[k].timer); } };`;
 const m = new Module(file); m.filename = file; m.paths = Module._nodeModulePaths(path.dirname(file)); m._compile(src, file);
 const M = m.exports;
@@ -79,12 +86,20 @@ test('ESPN failing after one good load keeps me/op/league and marks the snapshot
   fresh(league());
   await load();
   mode.fantasy = 500;
-  const s = await load();
+  let s = await load();
+  // RL-01: one failed run (or a few in a short time) is silent
+  assert.ok(s.me && s.op && s.league.length === 2);
+  assert.strictEqual(s.stale, false, 'a single failure is not stale'); assert.strictEqual(s.sources.espn.ok, true); assert.strictEqual(s.sources.espn.err, null);
+  assert.deepStrictEqual(s.errors, [], 'and shows no banner');
+  for (let i = 0; i < 4; i++) s = await load();
+  assert.strictEqual(s.stale, false, 'five failed runs within a second are still not a sustained failure');
+  // sustained: three or more runs in a row AND 45 s since the first of them
+  M.age(); s = await load();
   assert.ok(s.me && s.op && s.league.length === 2 && s.standings.length === 4 && s.teams.length === 4);
   assert.strictEqual(s.stale, true); assert.strictEqual(s.sources.espn.ok, false);
   assert.ok(s.sources.espn.lastOk > 0); assert.ok(/ESPN/.test(s.sources.espn.err) && !/http|lm-api/i.test(s.sources.espn.err));
   assert.strictEqual(s.auth, 'ok');
-  assert.deepStrictEqual(s.errors, [], 'a failure under 30 s is stale, not a banner');
+  assert.deepStrictEqual(s.errors, [s.sources.espn.err], 'the banner carries the reason once the failure is sustained');
   mode.fantasy = league(); const r = await load();
   assert.strictEqual(r.stale, false); assert.strictEqual(r.sources.espn.ok, true);
 });
@@ -95,7 +110,8 @@ test('401 is notMember, 404 is leagueNotFound, other failure with no data is err
   fresh(403); assert.strictEqual((await load()).auth, 'notMember');
   fresh(404); s = await load();
   assert.strictEqual(s.auth, 'leagueNotFound'); assert.ok(s.errors.some(e => /not found/.test(e)));
-  fresh(500); assert.strictEqual((await load()).auth, 'error');
+  fresh(500); assert.strictEqual((await load()).auth, 'ok', 'one failed first load is still loading, not an error');
+  M.age(); assert.strictEqual((await load()).auth, 'error');
 });
 
 test('no cookies is signedOut and needLogin', async () => {
@@ -190,7 +206,10 @@ test('changing the league drops last-good data', async () => {
 test('Kalshi rejecting forever does not block or blank the rest', async () => {
   fresh(league());
   mode.kalshi = 429;
-  const s = await load();
+  let s = await load();
+  assert.ok(s.me && s.league.length === 2);
+  assert.strictEqual(s.sources.kalshi.ok, true, 'not failing yet'); assert.strictEqual(s.sources.kalshi.backoff, true);
+  M.age(); s = await load();
   assert.ok(s.me && s.league.length === 2);
   assert.strictEqual(s.sources.kalshi.ok, false); assert.strictEqual(s.sources.kalshi.backoff, true);
   assert.ok(/Kalshi is limiting requests/.test(s.sources.kalshi.err)); assert.strictEqual(s.sources.espn.ok, true);
@@ -286,4 +305,84 @@ test('free agents: early in the week the D/ST model finds its Kalshi game from t
   assert.strictEqual(d.src, 'model'); assert.strictEqual(d.model.src, 'team total'); assert.strictEqual(d.model.opp, 'WSH'); assert.strictEqual(d.model.tdSrc, 'espn');
   assert.ok(d.model.oppPts > 12 && d.model.oppPts < 22, String(d.model.oppPts));
   assert.strictEqual(d.best, d.model.mean); assert.strictEqual(d.vs, 'vs WSH');
+});
+
+// ---------- package C: reliability ----------
+test('RL-01: a failed league-meta request while scores keep refreshing is not stale; it only counts once it is sustained', async () => {
+  fresh(league()); await load();
+  const good = mode.fantasy;
+  mode.fantasy = { status: { messages: ['maintenance'] }, score: good.score };   // meta fails (no teams), the scoreboard still answers
+  await M.kickAll(); await M.kickAll();
+  let s = await M.buildSnapshot();
+  assert.strictEqual(s.stale, false); assert.strictEqual(s.sources.espn.ok, true); assert.deepStrictEqual(s.errors, []);
+  assert.ok(Date.now() - s.sources.espn.lastOk < 2000, 'lastOk follows the scoreboard that is still answering');
+  M.age(); s = await load();
+  assert.strictEqual(s.stale, true, 'a league payload that stays bad is not hidden by a good scoreboard'); assert.strictEqual(s.sources.espn.err, 'ESPN returned incomplete data');
+  mode.fantasy = good; s = await load();
+  assert.strictEqual(s.stale, false); assert.strictEqual(s.sources.espn.ok, true);
+});
+
+test('RL-04: a failed connection is described by what is known, never as "No internet connection" while the system is online', () => {
+  const e = code => ({ net: true, code });
+  assert.strictEqual(M.plain('nfl', e('UND_ERR_CONNECT_TIMEOUT')), 'ESPN scores did not answer');
+  assert.strictEqual(M.plain('espn', e('ENOTFOUND')), 'ESPN could not be found (DNS lookup failed)');
+  assert.strictEqual(M.plain('kalshi', e('ECONNRESET')), 'The connection to Kalshi was dropped');
+  assert.strictEqual(M.plain('kalshi', e('ECONNREFUSED')), 'Kalshi refused the connection');
+  assert.strictEqual(M.plain('pm', e('UNKNOWN')), 'Could not connect to Polymarket');
+  assert.strictEqual(M.plain('espn', { unreadable: true }), 'ESPN sent data that could not be read');
+  assert.strictEqual(M.plain('nfl', { status: 403 }), 'ESPN scores blocked the request (403)');
+  for (const n of ['espn', 'nfl', 'kalshi', 'pm']) assert.ok(!/internet/i.test(M.plain(n, e('ECONNRESET'))));
+  sysOnline = false;
+  try { assert.strictEqual(M.plain('espn', e('ENOTFOUND')), 'No internet connection', 'only when the system itself says it is offline'); } finally { sysOnline = true; }
+});
+
+test('RL-12: the cookie jar is read once, not on every build or loop run; a cookie change reads it again', async () => {
+  fresh(league()); await load();
+  const n = ckReads;
+  for (let i = 0; i < 5; i++) await load();
+  assert.strictEqual(ckReads, n, 'no further reads');
+  assert.strictEqual(typeof ckChanged, 'function', 'the app listens for cookie changes');
+  jar = ck('{NOT-A-MEMBER}');   // behind the app's back, then the event Electron would send
+  assert.strictEqual((await load()).myId, 1, 'still the cached account');
+  ckChanged({}, { name: 'SWID' }, 'explicit', false);
+  await load(); const s = await load();   // the first build notices the new account and forgets the old league
+  assert.strictEqual(ckReads, n + 1); assert.strictEqual(s.myId, null, 'the new account is picked up');
+  ckChanged({}, { name: 'some_ad_cookie' }, 'explicit', false); await load();
+  assert.strictEqual(ckReads, n + 1, 'other cookies do not matter');
+});
+
+test('BR2-07: a null or broken line in a history file is skipped', () => {
+  const key = 'test-null-line';
+  fs.mkdirSync(path.dirname(M.histPath(key)), { recursive: true });
+  fs.writeFileSync(M.histPath(key), '{"t":1,"wp":0.5,"me":1,"op":2}\nnull\n7\n"x"\n{broken\n{"wp":0.4}\n{"t":2,"wp":0.6,"me":3,"op":2}\n');
+  assert.deepStrictEqual(M.readHist(key).map(p => p.t), [1, 2]);
+});
+
+test('RL-11: caches are bounded (games off the scoreboard, idle market entries, opened players)', async () => {
+  fresh(league());
+  mode.nfl = { events: [] };
+  const C = M.caches();
+  C.boxCache.g1 = { t: Date.now(), v: {} }; C.driveCache.g1 = {}; C.playRing.g1 = [];
+  C.propCache.old = { t: 1, tried: Date.now() - 7 * 3600000, v: [] }; C.propCache.cur = { t: 1, tried: Date.now(), v: [] };
+  for (let i = 0; i < 400; i++) C.bioCache[i] = { t: Date.now() - i, v: {} };
+  C.logCache.p = { t: Date.now() - 3600000, v: {} };
+  M.sweepCaches();
+  assert.ok(C.boxCache.g1, 'no scoreboard yet: nothing is known to be gone');
+  C.setNfl([{ id: 'g2', state: 'pre' }]);
+  M.sweepCaches();
+  assert.ok(!C.boxCache.g1 && !C.driveCache.g1 && !C.playRing.g1, 'a game that left the scoreboard is dropped');
+  assert.ok(!C.propCache.old && C.propCache.cur, 'idle market entries go, used ones stay');
+  assert.strictEqual(Object.keys(C.bioCache).length, 300); assert.ok(C.bioCache[0] && !C.bioCache[399], 'the newest are kept');
+  assert.ok(!C.logCache.p);
+  C.setNfl(null); for (const k in C.bioCache) delete C.bioCache[k]; delete C.propCache.cur;
+});
+
+test('RL-09: when the fantasy week rolls over the free-agent list is fetched again at once', async () => {
+  fresh(league()); mode.fa = faPool();
+  await load(); await M.faGo();
+  const n = mode.faCalls.length;
+  await M.kickAll(); assert.strictEqual(mode.faCalls.length, n, 'same week: nothing to do');
+  mode.fantasy = { ...mode.fantasy, status: { ...mode.fantasy.status, scoringPeriodId: 6 } };
+  await M.kickAll(); await M.faIdle();
+  assert.ok(mode.faCalls.length > n, 'the list for the new week was requested');
 });

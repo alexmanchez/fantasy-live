@@ -14,16 +14,23 @@ Kalshi and Polymarket directly.
   which builds the installer and attaches it to a GitHub Release.
 - Logs and data: `%APPDATA%\fantasy-live\` holds `main.log`, `renderer.log` (console errors), `last.json` (last snapshot, every 30 s),
   `config.json`, `feed.json`, `history\*.jsonl`. The folder name is pinned in main.js so packaged and dev builds share it.
+  Both logs go through `logfile.js`: a repeated line is counted ("(+41 more since …)") instead of written again, and each file is
+  capped at 1 MB with one `.1`. A failed request is logged with its cause code (`ENOTFOUND`, `ECONNRESET`, `UND_ERR_CONNECT_TIMEOUT`,
+  `HTTP 403` …), tries and elapsed ms; a minute with failures or retries adds one `net 60s:` line per host (ok / failed / retried, p50, max).
 - QA: `qa/harness/run.js` replays mocked snapshots through the real renderer and takes screenshots (see `qa/harness/README.md`);
   `qa/TRIAGE.md` and `qa/<persona>.md` are the test-panel reports. `qa/fixtures/` and `qa/shots/` are gitignored (real league names).
 
 ## Files
 Main process (repo root):
 - `main.js` — Electron main. Background loops refresh each source into caches; `tick` (every 1 s) → `buildSnapshot` only assembles
-  cached values (it never awaits the network) and sends the snapshot to the renderer over IPC `data`. The "SNAPSHOT CONTRACT" comment
-  above `buildSnapshot` documents `seq`, `sources`, `auth`, `stale`, `teams`, `myId`, `needTeam`, `bye`, `errors`, `hist`.
+  cached values (it never awaits the network) and sends the snapshot to the renderer over IPC `data` as one JSON string, only when it
+  changed (or every 5 s as a heartbeat). The "SNAPSHOT CONTRACT" comment above `buildSnapshot` documents the transport, `seq`, `sources`,
+  `auth`, `stale`, `teams`, `myId`, `needTeam`, `bye`, `errors`, `hist`. The "source health" section holds the rule for when a source
+  counts as failing (`FAIL`), each loop has its own watchdog (`WD.loops`), and "cache bounds" lists every cache and how it is evicted.
 - `net.js` — request scheduler behind `getJSON`: per-host concurrency caps, exponential backoff on 429/503 (honours Retry-After),
-  in-flight de-duplication, timeout. Pure Node, tested by `test/net.test.js`.
+  in-flight de-duplication, timeout (per attempt), one quick retry of a connection failure or timeout (never of an HTTP answer), and the
+  cause code on every error. Pure Node, tested by `test/net.test.js`.
+- `logfile.js` — the log writer for `main.log` / `renderer.log` (repeat counting, rotation by size). Pure Node, `test/logfile.test.js`.
 - `mktprice.js` — the one pricing rule (`fair()`: mid of a two-sided book, else last trade clamped into the quote, else no price) and the
   pure market helpers (Kalshi event/prop matching, spread/total ladders, Polymarket parsing, candles). Its "MARKET CONTRACT" comment
   documents the price fields (`p`, `src`, `wide`, `chg`, `chgBase`, `venue`, …). Tested by `test/markets.test.js`.
@@ -60,7 +67,10 @@ Renderer (`index.html` loads `theme.js`, `morphdom.js` and one ES-module entry, 
   Side fields: `totalProjectedPointsLive` (ESPN proj), `winProbability` (ESPN chance to win). Season 0 in config = current season (auto).
 - ESPN NFL (public): scoreboard `site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard`; summary `.../summary?event=ID` (box score + drives).
 - ESPN athlete bio: `site.web.api.espn.com/apis/common/v3/sports/football/nfl/athletes/{id}`.
-- Kalshi (public, no CORS → main only): `api.elections.kalshi.com/trade-api/v2`
+- Kalshi (public, no CORS → main only): `api.elections.kalshi.com/trade-api/v2`. The game list alone has a second host,
+  `external-api.kalshi.com/trade-api/v2`. It is UNVERIFIED: nobody has confirmed it serves this API and it never rescued a run in the
+  owner's logs. It is tried only after the primary failed to connect three runs in a row, with one 4 s attempt and no retry, its answer
+  must have an `events` array, and main.log says when it is used ("game list now from …") or did not help. Remove it if that line never appears.
   games `events?series_ticker=KXNFLGAME&status=open&with_nested_markets=true`; props `events/{SERIES}-{datepair}` for
   KXNFLTD, KXNFLRECYDS, KXNFLRSHYDS, KXNFLPASSYDS, KXNFLREC, KXNFLPASSTDS, KXNFLFFPTS (fantasy points on Sleeper full-PPR scoring, not the
   league's: always labelled as such); spread/total `KXNFLSPREAD`, `KXNFLTOTAL`; D/ST model `KXNFLTEAMTOTAL` (per-team ladder), `KXNFLDSTTD` (one market per game, either team); candlesticks `series/{S}/markets/{T}/candlesticks`;
@@ -72,6 +82,9 @@ Renderer (`index.html` loads `theme.js`, `morphdom.js` and one ES-module entry, 
 - All network calls go through `net.getJSON` in the main process, so rate limits and backoff apply. Never fetch from the renderer.
 - Every renderer DOM write goes through `setH(el, html)` (morphdom patching = no flicker). Never assign `innerHTML`. Escape with `esc()`.
 - A failing source must not blank the UI: serve last good data and report it through `snap.sources` / `snap.stale`.
+  A source is "failing" only after a sustained period without a success (several runs in a row and 45 to 60 s); one failed request is silent.
+- The app updates and reconnects silently: the UI states what is happening ("Reconnecting to ESPN"), never how old the data is, and has no
+  Retry or Refresh buttons.
 - Market numbers say what they are: show the fair price `p` with its `src`, label every change with its baseline, label model output as model output.
 - Never commit secrets or real league data. ESPN cookies live only in Electron's userData. The repo is public: no leaguemates' names
   in code, tests, fixtures or reports (test fixtures use "Team A".."Team L").

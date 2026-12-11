@@ -9,8 +9,6 @@ const LOADING_SLOW_MS = 15000;
 const bootAt = Date.now();
 
 export const authOf = d => !d ? 'ok' : d.needLogin ? 'signedOut' : d.auth || 'ok';
-const plural = (n, u) => `${n} ${u}${n === 1 ? '' : 's'}`;
-const ago = t => { const s = Math.max(1, Math.round((Date.now() - t) / 1000)); return s < 60 ? plural(s, 'second') : s < 3600 ? plural(Math.round(s / 60), 'minute') : plural(Math.round(s / 3600), 'hour'); };
 const teamName = (d, id) => { const t = (d.teams || []).find(x => x.id === id) || (d.standings || []).find(x => x.id === id); return t ? t.name : null; };
 const inits = n => esc((n || '?').split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase());
 const btn = (k, label, cls = '') => `<button${cls ? ` class="${cls}"` : ''} data-fl="${k}">${label}</button>`;
@@ -29,12 +27,11 @@ function bannerOf(d, a) {
   if (a === 'signedOut') return { cls: '', html: '' };
   if (a === 'notMember') return { cls: 'err', html: wrap(`You're signed in to ESPN, but this account isn't in league ${esc(d.leagueId)}. Sign in with a different account or change the league.`, btn('switch', 'Switch account') + btn('league', 'Change league')) };
   if (a === 'leagueNotFound') return { cls: 'err', html: wrap(`League ${esc(d.leagueId)} wasn't found for ${esc(d.seasonYear)}. Check the league ID.`, btn('league', 'Change league')) };
-  if (a === 'error') return { cls: 'err', html: wrap(`${E.length ? plainErrs(E.slice(0, 1)) : "ESPN couldn't be reached."} Retrying automatically.`, btn('retry', 'Retry now')) };
-  if (d.stale) {
-    const t = d.sources && d.sources.espn && d.sources.espn.lastOk;
-    return { cls: 'note', html: wrap(`ESPN isn't responding. Showing ${t ? 'data from ' + ago(t) + ' ago' : 'the last data we had'}.${E.length ? ' ' + plainErrs(E) : ''}`, btn('retry', 'Retry now')) };
-  }
-  if (E.length) return { cls: 'err', html: wrap(`${plainErrs(E)} Showing the last data we have. Retrying automatically.`, btn('retry', 'Retry now')) };
+  // The banner states what is happening, never how old the data is, and offers no retry button: the app reconnects by itself.
+  // main only reports a source as failing (stale, errors) after a sustained period without a success, so a short blip never shows here.
+  if (a === 'error') return { cls: 'err', html: wrap(`${E.length ? plainErrs(E.slice(0, 1)) : "ESPN couldn't be reached."} Reconnecting.`) };
+  if (d.stale) return { cls: 'note', html: wrap(`Reconnecting to ESPN.${E.length ? ' ' + plainErrs(E) : ''}`) };
+  if (E.length) return { cls: 'err', html: wrap(`${plainErrs(E)}${Object.values(d.sources || {}).some(x => x && x.ok === false) ? ' Reconnecting.' : ''}`) };
   if (d.needTeam && d.me) return { cls: 'note', html: wrap(`You haven't picked your team yet, so nothing here is marked as yours.`, btn('teamset', 'Pick your team')) };
   return { cls: '', html: '' };
 }
@@ -108,7 +105,7 @@ export function emptyMsg(kind) {
 
 function paintHero() { if (S && !S.me) setH($('hero'), emptyHero(S)); }
 
-/* called once a second: keeps "N seconds ago" and the slow-loading message current */
+/* called once a second while there is no matchup on screen: keeps the start-up and slow-loading messages current */
 export function refreshLive() {
   if (!S) { setH($('hero'), `<div class="empty">${Date.now() - bootAt > LOADING_SLOW_MS ? 'No data has arrived yet. Press F5 to reload the app.' : 'Starting up…'}</div>`); return; }
   paintBanner(S, authOf(S));
@@ -153,7 +150,6 @@ async function act(k, b) {
   try {
     if (k === 'login') await window.fl.login();
     else if (k === 'switch') { await window.fl.logout(); await window.fl.login(); }
-    else if (k === 'retry') await window.fl.refresh();
     else if (k === 'league') openSettings('sLeague');
     else if (k === 'teamset') openSettings('sTeam');
     else if (k === 'pick') { pick = { id: Number(b.dataset.id), t: Date.now() }; paintHero(); await window.fl.setCfg({ teamId: pick.id }); }

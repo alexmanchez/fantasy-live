@@ -11,6 +11,7 @@
 //   snaps()                array of file paths of all captured live snapshots, oldest first
 //   load(file)             read + parse a snapshot file
 //   send(snap)             push a snapshot to the renderer (IPC 'data'), then wait ~150 ms
+//                          (as an object; the app itself sends one JSON string, the renderer accepts both: sendStr(snap) sends the string)
 //   shot(name, opts)       save PNG to <out>/<name>.png ; opts.full = whole page
 //   js(code)               run JS in the page, returns the (JSON-serialisable) result
 //   click(sel) / text(sel) / count(sel) / exists(sel)
@@ -79,6 +80,7 @@ app.whenReady().then(async () => {
     win, errors, calls, mock, sleep, snaps, load,
     base: () => { const f = arg('snap') ? path.resolve(QA_ROOT, arg('snap')) : snaps().pop(); if (!f) throw new Error('no snapshot fixtures in qa/fixtures/live'); return load(f); },
     send: async s => { fa.last = s; win.webContents.send('data', withFa(s)); await sleep(150); },
+    sendStr: async s => { fa.last = s; win.webContents.send('data', JSON.stringify(withFa(s))); await sleep(150); },
     js,
     shot: async (name, o = {}) => {
       const file = path.join(OUT, name + '.png');
