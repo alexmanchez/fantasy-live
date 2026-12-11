@@ -3,6 +3,7 @@
 import { setH, $, C, esc, f1, money, half, sgn, PR, ageWords } from './core.js';
 import { S, selGame, setSelGame, viewingOther } from './state.js';
 import { gamecast } from './gamecast.js';
+import { mg } from './games.js';
 import { openDialog } from './dialog.js';
 import { termH } from './pop.js';
 
@@ -103,7 +104,11 @@ function myGames() {
   let gs = (S.games || []).filter(g => g.mine);
   if (!gs.length) gs = (S.games || []).filter(g => g.state === 'in');
   if (!gs.length) gs = (S.games || []).filter(g => g.state === 'pre');
-  return gs.filter(g => g.kalshi || g.pm).sort((a, b) => so(a) - so(b));
+  gs = gs.filter(g => g.kalshi || g.pm).sort((a, b) => so(a) - so(b));
+  // a game opened from "Around the NFL" stays reachable (its GameCast and drives) although none of this matchup's players is in it
+  const sel = selGame != null && (S.games || []).find(g => g.id === selGame);
+  if (sel && !gs.includes(sel)) gs.push(sel);
+  return gs;
 }
 function clk(g) { return g.state === 'in' ? g.detail : g.state === 'post' ? 'Final' : new Date(g.date).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }); }
 
@@ -115,7 +120,7 @@ export function renderMarket() {
   const g = gs.find(x => x.id === selGame);
   loadHist(g.id);
   const k = g.kalshi || {}, pm = g.pm || {};
-  const tabs = gs.map(x => `<button class="seg ${x.id === selGame ? 'on' : ''}" data-g="${esc(x.id)}"${PR(x.id === selGame)}>${x.away.logo ? `<img class="nlg" src="${esc(x.away.logo)}" alt="">` : ''}${esc(x.away.ab)} @ ${x.home.logo ? `<img class="nlg" src="${esc(x.home.logo)}" alt="">` : ''}${esc(x.home.ab)} <span class="dim">${esc(x.state === 'in' ? x.detail.replace(/ - /, ' ') : x.state === 'post' ? 'F' : new Date(x.date).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))}</span></button>`).join('');
+  const tabs = gs.map(x => `<button class="seg ${x.id === selGame ? 'on' : ''}" data-g="${esc(x.id)}"${PR(x.id === selGame)}>${x.away.logo ? `<img class="nlg" src="${esc(x.away.logo)}" alt="">` : ''}${esc(x.away.ab)} @ ${x.home.logo ? `<img class="nlg" src="${esc(x.home.logo)}" alt="">` : ''}${esc(x.home.ab)} <span class="dim">${esc(x.state === 'in' ? mg(x).detail.replace(/ - /, ' ') : x.state === 'post' ? 'F' : new Date(x.date).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))}</span>${x.mine || !gs.some(y => y.mine) ? '' : ' <span class="chip" title="None of the players in this matchup is in this game">not in this matchup</span>'}</button>`).join('');
   const pill = g.state === 'in' ? `<span class="pill"><i></i>LIVE</span>` : g.state === 'post' ? `<span class="pill off"><i></i>FINAL</span>` : `<span class="pill off"><i></i>${esc(clk(g))}</span>`;
   const CA = C('chart-a'), CH = C('chart-b');
   const closed = !!pm.closed, pmCh = pm.chg !== undefined ? pm.chg : pm.ch1h;
@@ -128,7 +133,7 @@ export function renderMarket() {
   const pmRow = r => { if (!r || !Array.isArray(r.px)) return ''; const p0 = fin(r.p) ? r.p : fin(r.px[0]) ? r.px[0] : null; if (p0 == null) return ''; const p1 = fin(r.p) ? 1 - r.p : fin(r.px[1]) ? r.px[1] : null; const s0 = `${chanceTxt({ p: p0 })}`, s1 = p1 == null ? '–' : chanceTxt({ p: p1 });
     return `<tr><td><b>${esc(r.q)}</b> <span class="chip venue">Polymarket</span></td><td class="r ct"><span class="pct">${s0}</span></td><td></td><td></td><td></td><td class="r mut sm">${esc(r.outs[0] || '')} ${s0} · ${esc(r.outs[1] || '')} ${s1}</td><td class="r mut sm">${fin(r.vol) ? money(r.vol) : ''}</td></tr>`; };
   setH(el, `<div class="segs tabs">${tabs}</div>
-    <div class="hero-top" style="margin-top:12px"><div class="tile" style="background:transparent"><img src="${esc(g.away.logo)}" alt="" style="width:40px;height:40px"></div><div><div class="kick">Pro football · ${esc(g.tv || 'NFL')}</div><h1>${esc(g.away.name)} at ${esc(g.home.name)} <span class="mut" style="font-weight:600">${g.state === 'pre' ? '' : g.away.score + '–' + g.home.score}</span></h1></div>${pill}</div>
+    <div class="hero-top" style="margin-top:12px"><div class="tile" style="background:transparent"><img src="${esc(g.away.logo)}" alt="" style="width:40px;height:40px"></div><div><div class="kick">Pro football · ${esc(g.tv || 'NFL')}</div><h1>${esc(g.away.name)} at ${esc(g.home.name)} <span class="mut" style="font-weight:600">${g.state === 'pre' ? '' : mg(g).away.score + '–' + mg(g).home.score}</span></h1></div>${pill}</div>
     ${gamecast(g)}
     <div class="chart-head" id="mk-chart" style="margin-top:12px"><div class="leg">${leg(g.away, k.away, CA, pmSide('away'))}${leg(g.home, k.home, CH, pmSide('home'))}</div>
       <div class="segs">${['1H', '3H', 'ALL'].map(r => `<button class="seg rg ${r === range ? 'on' : ''}" data-r="${r}"${PR(r === range)}>${r}</button>`).join('')}</div></div>

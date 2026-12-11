@@ -429,3 +429,47 @@ test('feed: "This matchup" follows the matchup on screen when another one is bei
   ]);
   expectClean(res);
 });
+
+// ---------- game cards: one source per card (SW-06), Around the NFL opens its game (BR-06) ----------
+// Kalshi live data for the first live game of d-four-live.json (NYG at IND; ESPN: 10-7, 4:12 2nd, IND ball, 2nd & 7 at IND 35).
+const KL = over => `const g = s.games.find(x => x.id === '${GC_GAME}'); g.clock = '4:12'; g.clockSec = 252; g.period = 2;
+  g.klive = Object.assign({ away: 10, home: 7, clock: '4:12', quarter: 2, status: 'inprogress', review: false, toA: 3, toH: 2, down: 2, yfd: 7, goal: false, pos: 65, possHome: true, last: 'K last play', lastTs: now - 20000, upd: now - 2000 }, ${JSON.stringify(over)});`;
+const CARD = `(() => { const c = document.querySelector('#games .gc[data-gid="${GC_GAME}"]'), q = x => { const e = c.querySelector(x); return e ? e.innerText.replace(/\\s+/g, ' ').trim() : ''; };
+  return { sc: [...c.querySelectorAll('.sc')].map(e => e.innerText).join('-'), src: c.querySelector('.clk').dataset.clk, dd: q('.dd b'), rz: /RED ZONE/.test(q('.dd')), possA: !!c.querySelector('.t:not(.r) .poss'), possH: !!c.querySelector('.t.r .poss') }; })()`;
+
+test('game card: score, down and distance, possession and red zone come from one source at a time', () => {
+  const res = run([
+    { send: 'd-four-live.json', mut: KL({}) },
+    { eval: CARD, want: { sc: '10-7', src: 'kalshi', dd: '2nd & 7 at IND 35', rz: false, possA: false, possH: true } },
+    // Kalshi has the touchdown first and no down yet: no ESPN down and distance under Kalshi's score
+    { send: 'd-four-live.json', mut: KL({ home: 13, clock: '4:05', down: 0, yfd: 0, pos: null, last: 'TOUCHDOWN' }) },
+    { eval: CARD, want: { sc: '10-13', src: 'kalshi', dd: '', rz: false, possA: false, possH: false } },
+    // ESPN's old red-zone flag and possession never ride on Kalshi's ball at midfield
+    { send: 'd-four-live.json', mut: KL({ home: 13, clock: '3:30', down: 2, yfd: 5, pos: 50, possHome: false }) + ` g.sit.red = true;` },
+    { eval: CARD, want: { sc: '10-13', src: 'kalshi', dd: '2nd & 5 at 50', rz: false, possA: true, possH: false } },
+    // goal to go at the 8 is the red zone although ESPN's flag is still off
+    { send: 'd-four-live.json', mut: KL({ home: 13, clock: '3:10', down: 1, yfd: 8, goal: true, pos: 8, possHome: true }) },
+    { eval: CARD, want: { sc: '10-13', src: 'kalshi', dd: '1st & Goal at NYG 8', rz: true, possA: false, possH: true } },
+    // Kalshi stale: everything is ESPN's again, and its flag is checked against its own spot (IND 35 is not the red zone)
+    { send: 'd-four-live.json', mut: KL({ home: 13, upd: 0, lastTs: 0 }) + ` g.sit.red = true;` },
+    { eval: CARD, want: { sc: '10-7', src: 'espn', dd: '2nd & 7 at IND 35', rz: false, possA: false, possH: true } }
+  ]);
+  expectClean(res);
+});
+
+test('around the NFL: a row opens that game, also when none of my players is in it', () => {
+  const OTHER = '401873094';   // CAR at TB, not mine; made live with a drive here
+  const res = run([
+    { send: 'd-four-live.json', mut: `const g = s.games.find(x => x.id === '${OTHER}'); g.state = 'in'; g.detail = '9:00 - 1st'; g.period = 1; g.away.score = 3; g.home.score = 0;
+      g.drive = { id: 'd9', away: true, start: 25, live: true, desc: '1 play, 5 yards', result: '', plays: [{ s: 25, e: 30, y: 5, t: 'A.Back up the middle to CAR 30 for 5 yards.', ty: 'Rush', dd: '1st & 10', sc: false }] };
+      g.drives = [{ id: 'd9', ab: 'CAR', away: true, desc: '1 play, 5 yards', result: '', isScore: false, q: 1, startText: '', endText: '', n: 1 }];` },
+    { exists: `#ticker .tk[data-gid="${OTHER}"]` },
+    { click: `#ticker .tk[data-gid="${OTHER}"]` },
+    { exists: `#market .gcast[data-gcg="${OTHER}"]` },
+    { text: { sel: '#market .tabs .seg.on', includes: ['CAR', 'TB', 'not in this matchup'] } },
+    { text: { sel: '#market .dlist', includes: ['CAR', '1 play, 5 yards'] } },
+    { send: 'd-four-live.json', mut: `const g = s.games.find(x => x.id === '${OTHER}'); g.state = 'in'; g.detail = '8:30 - 1st';` },
+    { exists: `#market .gcast[data-gcg="${OTHER}"]` }
+  ]);
+  expectClean(res);
+});

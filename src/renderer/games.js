@@ -161,8 +161,32 @@ export function kl(g) {
   const dd = K.down ? `${ORD(K.down)} & ${K.goal ? 'Goal' : K.yfd}` + (K.pos != null ? ` at ${K.pos === 50 ? '50' : K.pos < 50 ? g.away.ab + ' ' + K.pos : g.home.ab + ' ' + (100 - K.pos)}` : '') : '';
   return { ...K, detail: `${K.clock} - ${q}`, dd };
 }
-// The game with Kalshi's score, clock and down-and-distance when its feed is fresh; otherwise ESPN's own values and no Kalshi live data.
-export function mg(g0) { const K = kl(g0); return K && g0.state === 'in' ? { ...g0, detail: g0.half ? g0.detail : K.detail, away: { ...g0.away, score: K.away }, home: { ...g0.home, score: K.home }, sit: { ...g0.sit, dd: K.dd || g0.sit.dd, last: K.last || g0.sit.last } } : g0.klive ? { ...g0, klive: null } : g0; }
+// Inside the 20 of the goal the offense attacks (the ball spot and direction come from one source).
+const redAt = sp => !!sp && !!sp.dir && (sp.dir > 0 ? sp.pos >= 80 : sp.pos <= 20);
+// One source per game per snapshot for everything that describes the moment: score, clock, down and distance, possession and red zone.
+// Kalshi's live feed when it is fresh (kl): then nothing of ESPN's situation is mixed in, so a down Kalshi does not have yet (right after
+// a score) is shown as no down, never as ESPN's old one. Otherwise ESPN's own values and no Kalshi live data. `src` says which.
+// The red zone is derived from the ball spot of that source; ESPN's own flag only counts when ESPN gives no spot or direction to check it.
+const mgC = new WeakMap();
+export function mg(g0) {
+  if (mgC.has(g0)) return mgC.get(g0);
+  let g = g0;
+  if (g0.state === 'in') {
+    const K = kl(g0);
+    if (K) {
+      const poss = K.possHome == null ? null : K.possHome ? g0.home.id : g0.away.id;
+      g = { ...g0, src: 'kalshi', detail: g0.half ? g0.detail : K.detail, away: { ...g0.away, score: K.away }, home: { ...g0.home, score: K.home },
+        sit: { ...g0.sit, dd: K.dd, sdd: '', poss, possText: '', down: K.down || null, dist: K.goal ? null : K.yfd || null, red: false, last: K.last || g0.sit.last } };
+      g.sit.red = redAt(spot(g));
+    } else {
+      g = { ...g0, src: 'espn', klive: null, sit: { ...g0.sit } };
+      const sp = spot(g);
+      g.sit.red = sp && sp.dir ? redAt(sp) : !!g0.sit.red && (!sp || sp.pos <= 20 || sp.pos >= 80);
+    }
+  } else if (g0.klive) g = { ...g0, klive: null };
+  mgC.set(g0, g);
+  return g;
+}
 // my players in one game, as chips: mine solid, the opponent's dashed (shape, not only colour)
 function playerChips(bg) {
   if (!bg) return '';

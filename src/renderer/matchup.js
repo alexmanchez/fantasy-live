@@ -2,7 +2,7 @@
 
 import { setH, $, C, esc, f1, fmt1, pc, logOnce, RB, PR, ageWords } from './core.js';
 import { S, view, setView, setSelGame, viewingOther } from './state.js';
-import { renderGames } from './games.js';
+import { renderGames, mg } from './games.js';
 import { renderMarket, refreshModal } from './markets.js';
 import { termH } from './pop.js';
 import { renderProps } from './props.js';
@@ -153,7 +153,7 @@ export function pts(x) {
 }
 export function gameOfAb(ab) { return (S.games || []).find(g => g.home.ab === ab || g.away.ab === ab); }
 function phase(x) {
-  const g = gameOfAb(x.g.ab);
+  const g0 = gameOfAb(x.g.ab), g = g0 && mg(g0);   // possession and red zone from the same source as the game card
   if (x.g.state === 'BYE' || !g) return x.g.state === 'BYE' ? { t: 'BYE', c: 'BYE' } : null;
   if (x.out && g.state === 'pre') return { t: 'OUT', c: 'OUT' };
   const sn = g.stName || '';
