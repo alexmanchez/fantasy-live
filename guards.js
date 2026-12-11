@@ -23,8 +23,9 @@ const okExternalUrl = u => { const x = httpsUrl(u); return !!x && hostIn(x.hostn
 // The main window shows exactly one page: this app's own index.html (query and hash ignored). Any other file: URL, a remote share
 // included, is refused.
 function appPageGuard(dir) {
-  const own = pathToFileURL(path.join(dir, 'index.html')).href;
-  return u => { try { const x = new URL(String(u)); x.hash = ''; x.search = ''; return x.protocol === 'file:' && x.href === own; } catch { return false; } };
+  const ci = process.platform === 'win32', norm = h => (ci ? h.toLowerCase() : h);   // Windows paths ignore case (drive letter c: or C:)
+  const own = norm(pathToFileURL(path.join(dir, 'index.html')).href);
+  return u => { try { const x = new URL(String(u)); x.hash = ''; x.search = ''; return x.protocol === 'file:' && norm(x.href) === own; } catch { return false; } };
 }
 
 // Ids from the renderer. A Kalshi market ticker is SERIES-rest in upper-case letters, digits and dashes, a dot only inside a number (never a ".." path step); ESPN ids are positive integers.

@@ -118,7 +118,7 @@ app.whenReady().then(async () => {
   win.setMenuBarVisibility(false);
   win.webContents.session.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (_d, cb) => { blocked++; cb({ cancel: true }); });
   win.webContents.on('console-message', (...a) => {
-    // positional args (event, level, message, line, sourceId) as in Electron 33, where level 3 is error; the object form is accepted too
+    // Electron 45 still passes the positional args (event, level, message, line, sourceId; level 3 is error); from 47 only the event object, read here too
     const [level, message] = a.length > 2 ? [a[1], a[2]] : [a[0].level, a[0].message];
     const isErr = level === 3 || level === 'error';
     // a cancelled external request (image, font, stylesheet) is reported as this error; it is not an app error
