@@ -54,17 +54,18 @@ function weights(scoringItems) {
 }
 
 // ---------- Kalshi markets for one game ----------
-// KXNFLTEAMTOTAL + KXNFLDSTTD markets -> { totals: { TEAMCODE: [{ x, p }] } (P(team scores more than x)), td: { p, src, wide } | null }
+// KXNFLTEAMTOTAL + KXNFLDSTTD markets -> { totals: { TEAMCODE: [{ x, p, src, wide }] } (P(team scores more than x); src and wide as in the
+// MARKET CONTRACT, 'settled' for a decided strike), td: { p, src, wide } | null }
 function marketsFrom(totalMs, tdMs) {
   const totals = {};
   for (const m of totalMs || []) {
     const team = (String(m.ticker).split('-').pop().match(/^[A-Z]+/) || [''])[0], x = num(m.floor_strike);
     if (!team || x == null) continue;
-    let p = null;
+    let p = null, src = 'settled', wide = false;
     if (m.status === 'finalized' || m.status === 'settled' || m.status === 'determined') p = m.result === 'yes' ? 1 : m.result === 'no' ? 0 : null;
-    if (p == null) p = fair({ bid: num(m.yes_bid_dollars), ask: num(m.yes_ask_dollars), last: num(m.last_price_dollars) }).p;
+    if (p == null) { const f = fair({ bid: num(m.yes_bid_dollars), ask: num(m.yes_ask_dollars), last: num(m.last_price_dollars) }); p = f.p; src = f.src; wide = !!f.wide; }
     if (p == null) continue;
-    (totals[team] || (totals[team] = [])).push({ x, p });
+    (totals[team] || (totals[team] = [])).push({ x, p, src, wide });
   }
   for (const k in totals) totals[k].sort((a, b) => a.x - b.x);
   let td = null;
@@ -103,6 +104,11 @@ function pmfFromMean(mu) {
   for (let i = 0; i < 40; i++) { const c = (a + b) / 2, pm = at(c); if (!pm || meanOf(pm) < mu) a = c; else b = c; }
   return at((a + b) / 2);
 }
+// The ladder as shown on the D/ST page: each raw price with its source, and the cleaned value where it differs.
+function ladderOut(ladder) {
+  const rs = (ladder || []).filter(r => r && r.x != null && r.p != null).sort((a, b) => a.x - b.x), iso = isotone(rs.map(r => clamp(r.p, 0, 1)));
+  return rs.map((r, i) => ({ x: r.x, p: Math.round(r.p * 1000) / 1000, src: r.src || 'mid', wide: !!r.wide, ...(Math.abs(iso[i] - r.p) >= 0.0005 ? { fit: Math.round(iso[i] * 1000) / 1000 } : {}) }));
+}
 const tierOf = k => PA_TIERS.find(t => k >= t[1] && k <= t[2]);
 const tierLabel = t => (t[1] === t[2] ? String(t[1]) : t[2] === Infinity ? t[1] + '+' : `${t[1]}-${t[2]}`);
 
@@ -130,10 +136,23 @@ function poisCdf(mu) { const pm = [Math.exp(-mu)]; for (let k = 1; k <= 20; k++)
  *            from spread/total (optional), td: { p } chance of a D/ST TD by either team (optional), otherTd: the other D/ST's ESPN TD mean }
  * @returns null when the league weights, ESPN's projected stats or any market view of the opponent's score are missing; else
  *   { mean, floor, ceil, p10, p90, src: 'team total' | 'spread/total', oppPts (expected opponent score), tdSrc: 'market' | 'espn',
- *     parts: [{ key, label, pts, n, src: 'market' | 'espn', espn (ESPN's points for the same part), espnN }], tiers: [{ label, p, pts, espn }], espn, ladder, implied }
+ *     parts: [{ key, label, pts, n, src: 'market' | 'espn', espn (ESPN's points for the same part), espnN }], tiers: [{ label, p, pts, espn }], espn,
+ *     ladder: [{ x, p, src, wide, fit? }] | null, implied }
  *   floor/ceil are the 10th/90th percentiles of the simulation, not bounds.
  */
+// Same inputs, same result: the simulation runs once per change of prices, ESPN stats or league scoring, not on every build of the
+// free-agent view (32 defenses x 4,000 draws took over 100 ms every 4 s). The returned object is shared: callers copy, never change it.
+const memo = new Map(), MEMO_MAX = 160;
 function project(o) {
+  if (!o || !o.w || !o.st) return null;
+  const sig = JSON.stringify([o.name, o.st, o.espn, o.w, (o.ladder || []).map(r => r && [r.x, r.p, r.src, r.wide]), o.implied, o.td ? o.td.p : null, o.otherTd]);
+  if (memo.has(sig)) { const v = memo.get(sig); memo.delete(sig); memo.set(sig, v); return v; }
+  const v = build(o);
+  if (memo.size >= MEMO_MAX) memo.delete(memo.keys().next().value);
+  memo.set(sig, v);
+  return v;
+}
+function build(o) {
   const w = o && o.w, st = o && o.st;
   if (!w || !st || !Object.keys(st).length) return null;
   const fromLadder = pmfFromLadder(o.ladder);
@@ -192,7 +211,8 @@ function project(o) {
   return { mean: r1(mean), floor, ceil, p10: floor, p90: ceil, src: fromLadder ? 'team total' : 'spread/total', oppPts: r1(meanOf(pm)), tdSrc,
     parts: parts.map(p => ({ ...p, pts: Math.round(p.pts * 100) / 100, n: p.n == null ? null : Math.round(p.n * 100) / 100, espn: Math.round((p.espn == null ? p.pts : p.espn) * 100) / 100, espnN: p.espnN == null ? null : Math.round(p.espnN * 100) / 100 })), tiers, espn: r1(espn),
     // the prices the opponent-score distribution was read from: [{ x, p }] = Kalshi's chance the opponent scores more than x (team-total ladder only)
-    ladder: fromLadder ? (o.ladder || []).filter(r => r && r.x != null && r.p != null).map(r => ({ x: r.x, p: Math.round(r.p * 1000) / 1000 })).sort((a, b) => a.x - b.x) : null,
+    // src / wide say what each price is (MARKET CONTRACT); fit is the same chance after the ladder was made to fall with the strike, the value the model used
+    ladder: fromLadder ? ladderOut(o.ladder) : null,
     implied: !fromLadder && o.implied != null ? o.implied : null };
 }
 

@@ -133,7 +133,8 @@ test('view: market projection where Kalshi ladders allow it, ESPN otherwise, eac
   const a = by['Player A'];
   assert.strictEqual(a.src, 'market'); assert.strictEqual(a.best, a.mkt.mean); assert.ok(a.mkt.p10 < a.mkt.mean && a.mkt.mean < a.mkt.p90);
   assert.deepStrictEqual(a.mkt.cov.sort(), ['Catches', 'Rec yds']); assert.strictEqual(a.mkt.asOf, 1000); assert.strictEqual(a.mkt.det, undefined);
-  assert.deepStrictEqual(a.ff, { line: 11.5, p: 0.47, scoring: 'sleeper-ppr' });
+  assert.strictEqual(a.ff, undefined, 'Kalshi\'s Sleeper-scored line is not a row field: it is one of his prop ladders, labelled as Sleeper\'s');
+  assert.strictEqual(a.kickTs, undefined);
   assert.strictEqual(by['Player B'].src, 'espn'); assert.strictEqual(by['Player B'].best, 6); assert.strictEqual(by['Player B'].mkt, undefined);
   assert.strictEqual(by['Player C'].src, 'espn');   // kicker
   assert.strictEqual(by['Player D'].src, 'final'); assert.strictEqual(by['Player D'].best, 14.2);
@@ -271,4 +272,79 @@ test('AN-11: a free agent priced on touchdowns only is not tagged "market"', () 
   assert.strictEqual(t.src, 'partial'); assert.strictEqual(t.mkt.tdOnly, true); assert.strictEqual(t.mkt.quality, 'thin');
   assert.ok(t.mkt.p90 - t.mkt.p10 > 8, 'the range is not touchdown variance alone');
   assert.strictEqual(a.src, 'market');
+});
+
+// ---------- December 2026 audit, package D ----------
+test('RL-07 / NF-02: the D/ST simulation runs once per change of its inputs, not on every build of the view', () => {
+  const o = () => ({ name: 'Memo D/ST', st: { ...PR }, espn: 6.4, w: { ...W }, ladder: ladder(21).map(r => ({ ...r })), td: { p: 0.2 }, otherTd: 0.1 });
+  const a = DST.project(o()), b = DST.project(o());
+  assert.strictEqual(a, b, 'equal inputs (fresh objects) give the very same result object');
+  const moved = o(); moved.ladder[5].p += 0.03;
+  const c = DST.project(moved);
+  assert.notStrictEqual(c, a); assert.notStrictEqual(c.mean, undefined);
+  assert.notStrictEqual(DST.project({ ...o(), td: { p: 0.3 } }), a, 'the touchdown price is an input');
+  assert.notStrictEqual(DST.project({ ...o(), st: { ...PR, 99: 4 } }), a, 'ESPN\'s projected stats are an input');
+  // a full slate: the second build of the same view must be far cheaper than the first
+  const rows = parse(Array.from({ length: 32 }, (_, i) => entry(-17000 - i, `Slate${i} D/ST`, 16, 1 + (i % 2), { prStats: { ...PR, 99: 2 + i / 10 }, proj: 6 })));
+  const t0 = process.hrtime.bigint(); const v1 = viewOf(rows);
+  const t1 = process.hrtime.bigint(); const v2 = viewOf(rows);
+  const t2 = process.hrtime.bigint();
+  assert.deepStrictEqual(v2, v1);
+  assert.ok(Number(t2 - t1) < Number(t1 - t0) / 4, `second build ${Number(t2 - t1) / 1e6} ms vs first ${Number(t1 - t0) / 1e6} ms`);
+});
+
+test('FT-12: list rows carry the short D/ST model; the parts, tiers and ladder travel only with the open page', () => {
+  const rows = parse([entry(-16001, 'Aaa D/ST', 16, 1, { prStats: PR, proj: 6.1 })]);
+  const m = viewOf(rows).dst[0].model;
+  assert.deepStrictEqual(Object.keys(m).sort(), ['asOf', 'mean', 'opp', 'oppPts', 'p10', 'p90', 'src', 'tdP', 'tdSrc']);
+  const full = FA.player(ctxOf(rows), -16001).p.model;
+  assert.strictEqual(full.mean, m.mean); assert.ok(full.parts.length && full.tiers.length && full.ladder.length);
+});
+
+test('SH-10: team-total prices keep their source and wide flag, and an out-of-order price shows the value the model used', () => {
+  const mk = (n, bid, ask, last) => ({ ticker: `KXNFLTEAMTOTAL-26DEC13AAABBB-BBB${n}`, floor_strike: n - 0.5, yes_bid_dollars: bid, yes_ask_dollars: ask, last_price_dollars: last, status: 'active' });
+  const { totals } = DST.marketsFrom([mk(4, '0.90', '0.92'), mk(8, '0.80', '0.82'), mk(11, '0.60', '0.90'), mk(15, '', '', '0.55'), mk(18, '0.40', '0.42'), mk(21, '0.30', '0.32'), mk(25, '0.01', '0.03'), mk(29, '0.08', '0.10')], []);
+  const by = Object.fromEntries(totals.BBB.map(r => [r.x, r]));
+  assert.strictEqual(by[3.5].src, 'mid'); assert.strictEqual(by[3.5].wide, false);
+  assert.strictEqual(by[10.5].wide, true, 'a 30-cent book is flagged');
+  assert.strictEqual(by[14.5].src, 'last', 'no quote: the last trade, said so');
+  const m = DST.project({ name: 'Aaa D/ST', st: PR, espn: 6, w: W, ladder: totals.BBB });
+  const lad = Object.fromEntries(m.ladder.map(r => [r.x, r]));
+  assert.strictEqual(lad[14.5].src, 'last'); assert.strictEqual(lad[10.5].wide, true);
+  assert.strictEqual(lad[3.5].fit, undefined, 'a price in order has no second value');
+  assert.ok(lad[24.5].p < lad[28.5].p, 'the raw prices are out of order here');
+  assert.ok(lad[24.5].fit != null && Math.abs(lad[24.5].fit - lad[28.5].fit) < 1e-9, 'and both show the pooled value the model used');
+});
+
+test('CO-13: positions and player-pool requests follow the league\'s lineup slots', () => {
+  assert.strictEqual(FA.positions(null), null);
+  assert.deepStrictEqual(FA.positions({ 0: 1, 2: 2, 4: 2, 6: 1, 23: 1, 16: 1, 17: 1, 20: 7, 21: 1 }), ['QB', 'RB', 'WR', 'TE', 'K', 'D/ST']);
+  assert.deepStrictEqual(FA.positions({ 0: 1, 2: 2, 4: 2, 6: 1, 23: 1, 16: 0, 17: 0, 20: 7 }), ['QB', 'RB', 'WR', 'TE']);
+  assert.deepStrictEqual(FA.positions({ 7: 1, 20: 7 }), ['QB', 'RB', 'WR', 'TE'], 'an OP slot holds all four');
+  assert.deepStrictEqual(FA.positions({ 3: 2, 17: 1 }), ['RB', 'WR', 'K']);
+  assert.strictEqual(FA.positions({ 20: 7, 21: 1 }), null, 'bench and IR say nothing');
+  assert.strictEqual(FA.requests(null).length, 6);
+  assert.deepStrictEqual(FA.requests({ 0: 1, 2: 2, 4: 2, 6: 1, 16: 0, 17: 0 }).map(q => q.slots[0]), [0, 2, 4, 6]);
+  const dst = FA.requests({ 16: 1 }); assert.deepStrictEqual(dst, [{ slots: [16], limit: 40, avail: false }]);
+});
+
+test('FT-02: my starters are valued inside the view, by the engine and ladders the free agents get', () => {
+  const pr = { stats: { 42: 45, 53: 4, 25: 0, 43: 0.3 } };
+  const calc = (full, o = {}) => ({ full, pos: 'WR', out: false, act: 0, proj: 9.5, slot: 4, a: null, pr: MP.pickStats(pr), g: G[1], ...o });
+  const starters = [{ id: 11, n: 'P. A', pid: 3, slot: 4, slotName: 'WR', state: 'PRE', calc: calc('Player A') }];
+  const v = viewOf(parse([entry(11, 'Player A', 3, 1), entry(41, 'Player Z', 3, 1, { proj: 7 })]), { starters });
+  const a = v.rows.find(x => x.full === 'Player A'), z = v.rows.find(x => x.full === 'Player Z');
+  assert.strictEqual(a.src, 'market');
+  // Player Z has no market number, my starter has: both sides on ESPN's projection, and the row says so
+  assert.deepStrictEqual(z.up, { d: -2.5, n: 'P. A', slot: 'WR', val: 9.5, espn: true });
+  // a second free agent with the same ladders as my starter: market against market, no flag
+  const twin = { ...parse([entry(42, 'Player A', 3, 1)])[0] };
+  const v2 = viewOf([twin], { starters });
+  assert.deepStrictEqual(v2.rows[0].up, { d: 0, n: 'P. A', slot: 'WR', val: a.best });
+  // a starter who is listed out is worth 0 on either yardstick
+  const v3 = viewOf(parse([entry(41, 'Player Z', 3, 1, { proj: 7 })]), { starters: [{ ...starters[0], calc: calc('Player A', { out: true }) }] });
+  assert.deepStrictEqual(v3.rows[0].up, { d: 7, n: 'P. A', slot: 'WR', val: 0 });
+  // the market row against a starter with only ESPN's number: ESPN against ESPN as well
+  const v4 = viewOf(parse([entry(11, 'Player A', 3, 1)]), { starters: [{ id: 9, n: 'S. Nine', pid: 3, slot: 4, slotName: 'WR', state: 'PRE', calc: calc('Nobody Priced', { proj: 8 }) }] });
+  assert.deepStrictEqual(v4.rows[0].up, { d: 1.5, n: 'S. Nine', slot: 'WR', val: 8, espn: true });
 });
