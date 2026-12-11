@@ -10,10 +10,12 @@ export let S = null;
 export function setS(v) { S = v; }
 
 export let view = 'match', selPlayer = null;
-export function setSelPlayer(v) { selPlayer = v; }
+export function setSelPlayer(v) { selPlayer = v; if (faSel != null && v !== faSel) closeFa(); }   // another player's page (or the list) replaces the free agent's
 
 const TABS = [['match', 'nMatch', 'vMatch'], ['players', 'nPlayers', 'vPlayers'], ['market', 'nMarket', 'vMarket'], ['fa', 'nFA', 'vFA'], ['season', 'nSeason', 'vSeason']];
 export function setView(v) {
+  // a free agent's page lives on the Players and Projections tabs: leaving them closes it
+  if (v !== 'players' && v !== 'market' && faSel != null) { if (selPlayer === faSel) selPlayer = null; closeFa(); }
   view = v;
   for (const [k, n, b] of TABS) { const nb = $(n), vb = $(b); if (vb) vb.classList.toggle('hid', v !== k); if (nb) { nb.classList.toggle('on', v === k); nb.setAttribute('aria-selected', v === k ? 'true' : 'false'); } }
   if (v === 'market' && S && window.mktView) window.mktView.render();
@@ -27,6 +29,8 @@ export function setView(v) {
 /* the free agent whose player page is open (his full data then arrives as S.faPlayer); null when none */
 export let faSel = null;
 export function setFaSel(v) { faSel = v; }
+/* closes the open free agent's page for the main process too (IPC faopen(null)): it stops building and sending him */
+export function closeFa() { if (faSel == null) return; faSel = null; try { window.fl.faopen(null); } catch { /* no bridge (tests) */ } }
 
 export let selGame = null;
 export function setSelGame(v) { selGame = v; }

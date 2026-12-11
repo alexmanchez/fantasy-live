@@ -82,8 +82,18 @@ test('live: free agents tab ranks available players and labels each number', () 
     { send: 'snapshot-live.json' },
     { click: '#nFA' },
     { count: { sel: '#vFA tr.fa-r', min: 8 } },
-    { text: { sel: '#vFA', includes: ['Player A', 'vs your starter'], re: 'Market[\\s\\S]*ESPN', notRe: 'undefined|NaN|null' } },
+    { text: { sel: '#vFA', includes: ['Player A', 'Vs my starter', 'WOULD START FOR YOU', 'BENCH DEPTH', 'ALREADY PLAYED OR ON BYE'], re: 'market[\\s\\S]*ESPN', notRe: 'undefined|NaN|null' } },
+    // DS-04: compact rows, headers aligned like their cells, sort buttons that fill the header, no focusable source tag in a row
+    { eval: `[...document.querySelectorAll('#vFA tr.fa-r')].every(r => r.getBoundingClientRect().height <= 46)` },
+    { eval: `[...document.querySelectorAll('#vFA .fa-th')].every(b => b.getBoundingClientRect().height >= 32)` },
+    { eval: `[...document.querySelectorAll('#vFA thead th')].every((h, i) => { const c = document.querySelector('#vFA tr.fa-r td:nth-child(' + (i + 1) + ')'); return getComputedStyle(h.querySelector('button') || h).textAlign.replace('start', 'left') === getComputedStyle(c).textAlign.replace('start', 'left'); })` },
+    { absent: '#vFA tr.fa-r .term' }, { absent: '#vFA tr.fa-r [tabindex] [tabindex]' },
+    // the break: every "would start" row comes before the bench-depth header
+    { eval: `(() => { const rs = [...document.querySelectorAll('#vFA tbody tr')], g = rs.findIndex(r => r.classList.contains('go')), b = rs.findIndex((r, i) => i > g && r.classList.contains('fa-g')); return g === 0 && b > 1 && rs.slice(1, b).every(r => /\\+\\d/.test(r.querySelector('.fa-up').innerText)); })()` },
+    { exists: '#vFA .fa-up .fa-src' },   // a comparison made on ESPN's numbers for both players is tagged
     { absent: '#vFA tr.fa-r.taken' },
+    { click: '#vFA [data-faplayed]' },
+    { count: { sel: '#vFA tr.fa-r.over', min: 3 } },
     { click: '#vFA [data-fapos="D/ST"]' },
     { count: { sel: '#vFA tr.fa-r', min: 4 } },
     { absent: '#vFA tr.fa-r.taken' },
@@ -91,8 +101,118 @@ test('live: free agents tab ranks available players and labels each number', () 
     { count: { sel: '#vFA tr.fa-r.taken', min: 2 } },
     { click: '#vFA [data-fasort="own"]' },
     { exists: '#vFA .fa-th.on[data-fasort="own"]' },
+    { absent: '#vFA tr.fa-g.go' },
     { click: '#vFA [data-fapos="K"]' },
     { count: { sel: '#vFA tr.fa-r', min: 2 } }
+  ]);
+  expectClean(res);
+});
+
+test('FT-14 / CO-13 / BR-04: a long list says how many rows are hidden, tabs follow the league, hostile strings stay text', () => {
+  const X = '<img id=xssfa src=x>';
+  const res = run([
+    { send: 'snapshot-live.json', mut: `const r = s.fa.rows.find(x => x.id === 102); for (let i = 0; i < 80; i++) s.fa.rows.push({ ...r, id: 900 + i, full: 'Extra ' + i, n: 'E. ' + i, vs: ${JSON.stringify(X)}, kick: ${JSON.stringify(X)}, clock: ${JSON.stringify(X)} }); s.fa.pos = ['QB', 'RB', 'WR', 'TE'];` },
+    { click: '#nFA' },
+    { text: { sel: '#vFA .fa-more', re: 'Showing 60 of \\d+' } },
+    { eval: `document.querySelectorAll('#vFA tr.fa-r').length`, want: 60 },
+    { absent: '#xssfa' },
+    { absent: '#vFA [data-fapos="K"]' }, { absent: '#vFA [data-fapos="D/ST"]' }, { exists: '#vFA [data-fapos="TE"]' },
+    { eval: `![...document.querySelectorAll('#vFA tr.fa-r')].some(r => /Player C|D\\/ST/.test(r.innerText))` },
+    { click: '#vFA [data-faall]' },
+    { count: { sel: '#vFA tr.fa-r', min: 85 } },
+    { absent: '#vFA .fa-more' }, { absent: '#xssfa' }
+  ]);
+  expectClean(res);
+});
+
+test('NF-01 / CO-13: with no team picked a free agent still opens his page, and the list has no "vs my starter" column', () => {
+  const res = run([
+    { send: 'snapshot-live.json', mut: 'delete s.me; delete s.op; s.myId = null; s.focusId = null; s.needTeam = true;' },
+    { click: '#nFA' },
+    { count: { sel: '#vFA tr.fa-r', min: 8 } },
+    { eval: `!/starter/i.test(document.querySelector('#vFA thead').innerText) && !document.querySelector('#vFA .fa-up')` },
+    { click: '#vFA [data-fa="101"]' },
+    { visible: '#vPlayers' },
+    { text: { sel: '#vPlayers', includes: ['MARKET PROJECTION', 'Market vs ESPN', 'Kalshi props', 'Free agents'], notRe: 'Pick your team|undefined|NaN|Loading player' } },
+    { click: '#pBack' },
+    { visible: '#vFA' }
+  ]);
+  expectClean(res);
+});
+
+test('DS-05: before kickoff the projection leads a free agent\'s page, labelled, and "Fantasy pts 0.0" is not shown', () => {
+  const res = run([
+    { send: 'snapshot-live.json' },
+    { click: '#nFA' },
+    { click: '#vFA [data-fa="101"]' },
+    { text: { sel: '#vPlayers .ph', includes: ['MARKET PROJECTION', '11.0', 'ESPN 10.3', 'likely 6.0–16.6', 'over your WR'], notRe: 'Fantasy pts' } },
+    { eval: `parseFloat(getComputedStyle(document.querySelector('#vPlayers .ph-big')).fontSize)`, want: 44 },
+    { eval: `document.querySelector('#vPlayers .ph-side span').getClientRects().length`, want: 1 },   // the range does not wrap
+    { click: '#pBack' },
+    { click: '#vFA [data-fapos="D/ST"]' },
+    { click: '#vFA [data-fa="-16001"]' },
+    { text: { sel: '#vPlayers .ph', includes: ['MODEL PROJECTION', '6.2', 'ESPN 5.5'], notRe: 'Fantasy pts' } },
+    // SH-10: each team-total price says what it is
+    { text: { sel: '#vPlayers .fa-tiers', includes: ['WIDE SPREAD', 'LAST TRADE'] } }
+  ]);
+  expectClean(res);
+});
+
+test('FT-06: a free agent who drops off the list while his page is open keeps his last data, marked as no longer available', () => {
+  const res = run([
+    { send: 'snapshot-live.json' },
+    { click: '#nFA' },
+    { click: '#vFA [data-fa="101"]' },
+    { text: { sel: '#vPlayers', includes: ['Market vs ESPN'] } },
+    { send: 'snapshot-live.json', mut: 's.faGone = 1;' },
+    { text: { sel: '#vPlayers', includes: ['no longer available', 'Market vs ESPN', 'Free agents'], notRe: 'Loading player|undefined|NaN' } },
+    { click: '#pBack' },
+    { visible: '#vFA' }
+  ]);
+  expectClean(res);
+});
+
+test('FT-11: leaving a free agent\'s page through another tab closes it (the main process stops building him)', () => {
+  const res = run([
+    { send: 'snapshot-live.json' },
+    { click: '#nFA' },
+    { click: '#vFA [data-fa="101"]' },
+    { text: { sel: '#vPlayers', includes: ['Market vs ESPN'] } },
+    { click: '#nMatch' },
+    { eval: 'window.__faopen', want: null },   // the harness records the last faopen argument
+    { click: '#nPlayers' },
+    { count: { sel: '#vPlayers .pcard', min: 1 } },
+    { text: { sel: '#vPlayers', re: '\\S', notRe: 'Market vs ESPN|Loading player|no longer' } },
+    // and opening a rostered player straight from a free agent's page closes it too
+    { click: '#nFA' }, { click: '#vFA [data-fa="101"]' }, { eval: 'window.__faopen', want: 101 },
+    { click: '#nMarket' }, { eval: 'window.__faopen', want: 101 },   // the Projections tab keeps him
+    { click: '#nSeason' }, { eval: 'window.__faopen', want: null }
+  ]);
+  expectClean(res);
+});
+
+test('FT-05: a rostered D/ST opened from the Free agents list shows the model and goes back to Free agents', () => {
+  const res = run([
+    // make the fixture's open-page defense one that is on a roster in the league
+    { send: 'snapshot-live.json', mut: `const d = s.league[0].h.S.find(p => p.pos === 'D/ST') || s.me.S.find(p => p.pos === 'D/ST'); s.rosteredDst = d.id; const row = s.fa.dst.find(x => x.id === -16001); row.id = d.id; row.status = 'T'; row.owner = 'TX';` },
+    { click: '#nFA' },
+    { click: '#vFA [data-fapos="D/ST"]' },
+    { click: '#vFA [data-faavail]' },
+    { click: '#vFA tr.fa-r.taken[data-fa]:not([data-fa="-16002"]):not([data-fa="-16004"])' },
+    { visible: '#vPlayers' },
+    { text: { sel: '#vPlayers', includes: ['Free agents', 'D/ST model', 'How 6.2 adds up'], notRe: 'All players|undefined|NaN' } },
+    { click: '#pBack' },
+    { visible: '#vFA' }
+  ]);
+  expectClean(res);
+});
+
+test('BR-02: lineup alerts are written from data and escaped', () => {
+  const res = run([
+    { send: 'snapshot-live.json', mut: `s.me.leftN = 1; s.me.S[0].g = { ...s.me.S[0].g, state: 'PRE' }; s.alerts = [{ lvl: 'red', kind: 'out', n: 'P. <img id=xssal src=x>', slot: '<b id=xssb>WR</b>' }, { lvl: 'warn"><img id=xsslvl src=x>', kind: 'swap', n: 'B. Bench', pts: 11, over: 'R. Back', overPts: 4, slot: 'FLEX', d: 7 }, { lvl: 'warn', kind: 'inj', n: 'T. End', inj: 'QUESTIONABLE' }, { lvl: 'warn', html: '<img id=xsshtml src=x>' }];` },
+    { text: { sel: '#insights', includes: ['is OUT and in your lineup', 'Start B. Bench (11.0) over R. Back (4.0) at FLEX: +7.0', 'T. End is listed questionable', '<img id=xssal'] } },
+    { absent: '#xssal' }, { absent: '#xssb' }, { absent: '#xsslvl' }, { absent: '#xsshtml' },
+    { count: { sel: '#insights .al.red', min: 1 } }
   ]);
   expectClean(res);
 });

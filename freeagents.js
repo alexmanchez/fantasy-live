@@ -2,7 +2,8 @@
 // Free agents: the ESPN player-pool request, its parsing, and the rows the Free agents tab shows.
 //
 // Each available player gets one headline number, `best`, and `src` says what it is:
-//   'market'  market-implied projection from Kalshi prop ladders (mktproj.js), league scoring
+//   'market'  market-implied projection from Kalshi prop ladders (mktproj.js), league scoring. Kalshi's own fantasy-points line
+//             (Sleeper scoring) is not part of a row: it is one of the player's prop ladders on his page, labelled as Sleeper's.
 //   'partial' mostly ESPN's projection with only a small part priced (touchdown ladders only, or under half of the points to come):
 //             same engine, but not called a market projection
 //   'model'   D/ST model: opponent score from Kalshi team totals or spread/total, the rest from ESPN (dstproj.js)
@@ -10,8 +11,15 @@
 //   'live'    in progress, no market: the app's own estimate (points so far + ESPN's projection for the time left), not ESPN's number
 //   'final'   the game is over: actual points
 // A D/ST in progress is 'model' too: the live D/ST model (dstproj.projectLive), row.model = { mean, p10, p90, live: true, oppPts, oppSrc }.
-// A player whose game is in progress keeps the same rule (the market projection is live); `up` compares a player who has not
-// kicked off with the weakest starter he could replace on my team (an empty lineup slot or a starter on bye counts as 0), same kind of number on both sides where there is one.
+// A player whose game is in progress keeps the same rule (the market projection is live).
+//
+// "vs your starter" (`up`) compares a player who has not kicked off with the weakest starter of MY team he could replace (an empty
+// lineup slot or a starter on bye counts as 0). My starters are valued here, by the same engine and the same Kalshi ladders as the free
+// agents, so the answer does not depend on which matchup is on screen. Like is compared with like: when one side has a market (or
+// model) number and the other only ESPN's, both sides use ESPN's projection and up.espn says so.
+//
+// The simulations behind the numbers are memoised on their inputs (mktproj.projectFull per player, dstproj.project per defense), so a
+// rebuild of the view only recomputes the players whose prices, ESPN stats or game state changed.
 //
 // Pure module: no Electron, no network. main.js fetches and injects the game / market lookups; tested by test/freeagents.test.js.
 const MP = require('./mktproj');
@@ -23,7 +31,21 @@ const POS = { 1: 'QB', 2: 'RB', 3: 'WR', 4: 'TE', 5: 'K', 16: 'D/ST' };
 // lineup slot ids -> how many available players to ask for (best projected this week first)
 const GROUPS = [[[0], 14], [[2], 32], [[4], 36], [[6], 16], [[17], 14]];
 const OUT = new Set(['OUT', 'INJURY_RESERVE', 'SUSPENSION']);
+// lineup slot id -> the position ids it accepts (the one table for free agents and the lineup alerts in main.js)
 const ELIG = { 0: [1], 2: [2], 4: [3], 6: [4], 16: [16], 17: [5], 23: [2, 3, 4], 3: [2, 3], 5: [3, 4], 7: [1, 2, 3, 4] };
+// The positions the league's lineup can hold, from settings.rosterSettings.lineupSlotCounts (bench and IR do not count): a league
+// without a kicker or a D/ST slot gets no K or D/ST list. null when the counts are unknown (then every position is shown).
+function positions(counts) {
+  if (!counts || typeof counts !== 'object') return null;
+  const ids = new Set();
+  for (const [k, n] of Object.entries(counts)) { const slot = Number(k); if (slot === 20 || slot === 21 || !(Number(n) > 0)) continue; for (const pid of ELIG[slot] || []) ids.add(pid); }
+  return ids.size ? Object.keys(POS).map(Number).filter(id => ids.has(id)).sort((a, b) => a - b).map(id => POS[id]) : null;
+}
+// The player-pool requests for this league: [{ slots, limit, avail }] (available players per position group, then every D/ST).
+function requests(counts) {
+  const pos = positions(counts), on = slot => !pos || (ELIG[slot] || []).some(pid => pos.includes(POS[pid]));
+  return [...GROUPS.map(g => ({ slots: g[0], limit: g[1], avail: true })), { slots: [16], limit: 40, avail: false }].filter(q => q.slots.some(on));
+}
 const r1 = x => Math.round(x * 10) / 10;
 
 // x-fantasy-filter for view=kona_player_info. avail: only free agents and players on waivers. Sorted by this week's projection.
@@ -59,25 +81,24 @@ function parse(pe, sp, season) {
 // The { st, ap } stat maps mktproj wants, limited to the stats it prices.
 const pick = MP.pickStats;
 const head = (r, ab) => (r.id > 0 ? `https://a.espncdn.com/i/headshots/nfl/players/full/${r.id}.png` : `https://a.espncdn.com/i/teamlogos/nfl/500/${String(ab || '').toLowerCase()}.png`);
-// Kalshi's own fantasy-points line (Sleeper full-PPR scoring, not the league's): shown beside a projection, never blended into it.
-function sleeperLine(items) {
-  const it = (items || []).find(i => i.ser === 'KXNFLFFPTS'), m = it && it.main;
-  if (!m || m.p == null || m.src !== 'mid' || m.wide) return null;
-  const mm = /(\d+(?:\.\d+)?)/.exec(String(m.line || ''));
-  return mm ? { line: Number(mm[1]), p: Math.round(m.p * 1000) / 1000, scoring: 'sleeper-ppr' } : null;
-}
+const mkKind = k => k === 'market' || k === 'partial' || k === 'model';
+// What list rows carry of a D/ST model: the headline and its range. The parts, tiers and ladder only travel with the open page (player()).
+const slimModel = m => ({ mean: m.mean, p10: m.p10, p90: m.p90, src: m.src, opp: m.opp, oppPts: m.oppPts, tdSrc: m.tdSrc, tdP: m.tdP, asOf: m.asOf });
 
 /**
  * @param o { rows: parse() records (available skill players and kickers, plus every D/ST), sp, w: mktproj weights, scoringItems,
  *            gameOf(proId) -> { ab, gid, state: 'PRE'|'LIVE'|'FINAL'|'BYE', frac, vs, kick, kickTs, clock, oppPts?, oppFinal? (in progress) },
  *            propsOf(g) -> Kalshi prop rows for that game (or null), dstOf(g) -> { totals, td, implied: { [ab]: pts }, asOf } (or null),
  *            oppOf(g) -> opponent abbreviation, kc(ab) -> Kalshi team code, teams: { id: { abbrev, name } }, myId,
- *            starters: [{ id, n, pid, slot, slotName, state, val }] my lineup (val = that starter's own projection) }
- * @returns { rows: [...skill players and kickers], dst: [...all D/STs] }, both sorted by `best`, highest first.
+ *            starters: my lineup, [{ id, n, pid, slot, slotName, state, calc: { full, pos, out, act, proj, slot, a, pr, g } }]: each is valued
+ *            here like a free agent (calc.a / calc.pr are mktproj.pickStats maps); or with val (and optionally kind, espn) given directly;
+ *            an empty slot is { empty: true, val: 0 } }
+ * @returns { rows: [...skill players and kickers], dst: [...all D/STs] }, both sorted by `best`, highest first. A D/ST row's model is
+ *   the short form { mean, p10, p90, src, opp, oppPts, tdSrc, tdP, asOf } (or the live one); the full model is in player().
  */
 function view(o) {
   const teams = o.teams || {};
-  const base = (r, g) => ({ id: r.id, n: r.n, full: r.full, pos: r.pos, pid: r.pid, ab: g.ab, vs: g.vs || '', kick: g.kick || '', kickTs: g.kickTs || null, state: g.state, clock: g.clock || '',
+  const base = (r, g) => ({ id: r.id, n: r.n, full: r.full, pos: r.pos, pid: r.pid, ab: g.ab, vs: g.vs || '', kick: g.kick || '', state: g.state, clock: g.clock || '',
     inj: r.inj && r.inj !== 'ACTIVE' ? r.inj : '', out: r.out, status: r.onTeamId ? 'T' : r.status === 'WAIVERS' ? 'W' : 'FA', waiverAt: r.status === 'WAIVERS' ? r.waiverAt : null,
     own: r.own == null ? null : r1(r.own), ownChg: r.ownChg == null ? null : r1(r.ownChg), avg: r.avg == null ? null : r1(r.avg),
     act: r.a ? r.a.appliedTotal || 0 : 0, espn: r.pr && typeof r.pr.appliedTotal === 'number' ? r1(r.pr.appliedTotal) : null, head: head(r, g.ab) });
@@ -99,32 +120,42 @@ function view(o) {
     x.owner = r.onTeamId ? (teams[r.onTeamId] ? teams[r.onTeamId].abbrev || teams[r.onTeamId].name : 'Rostered') : '';
     x.mine = !!r.onTeamId && r.onTeamId === o.myId;
     settle(x, g, r);
-    const c = dstCalc(o, r, g, opp => tdByAb[opp]), ff = sleeperLine(c.items);
-    if (ff) x.ff = ff;
-    if (c.model) { x.model = c.model; x.best = c.model.mean; x.src = 'model'; }
+    const c = dstCalc(o, r, g, opp => tdByAb[opp]);
+    if (c.model) { x.model = slimModel(c.model); x.best = c.model.mean; x.src = 'model'; }
     return x;
   });
 
   const rows = (o.rows || []).filter(r => r.pos !== 'D/ST' && !r.onTeamId).map(r => {
     const g = o.gameOf(r.proId), x = base(r, g);
     settle(x, g, r);
-    const c = skillCalc(o, r, g), ff = sleeperLine(c.items);
-    if (ff) x.ff = ff;
+    const c = skillCalc(o, rec(r), g);
     if (c.m) { const m = c.m; x.mkt = { mean: m.mean, floor: m.floor, ceil: m.ceil, p10: m.p10, p90: m.p90, quality: m.quality, cov: m.cov, tdOnly: !!m.tdOnly, mktShare: m.mktShare, asOf: c.asOf }; x.best = m.mean;
       // 'market' only when the market prices most of what is still to come; a touchdown price on top of ESPN's yards and catches is 'partial'
-      x.src = m.tdOnly || (m.mktShare != null && m.mktShare < 0.5) ? 'partial' : 'market'; }
+      x.src = srcOf(m); }
     return x;
   });
 
   // the weakest starter each available player could replace (only players and starters that have not kicked off)
-  const open = (o.starters || []).filter(s => (s.state === 'PRE' || s.state === 'BYE') && typeof s.val === 'number');   // an empty slot arrives as { empty: true, val: 0 }; a starter on bye is worth 0 too
-  const dstVal = Object.fromEntries(dst.map(d => [d.id, d.best]));
+  const dstById = Object.fromEntries(dst.map(d => [d.id, d]));
+  const open = (o.starters || []).filter(s => s.state === 'PRE' || s.state === 'BYE').map(s => {
+    if (s.empty || s.state === 'BYE') return { ...s, val: 0, zero: true };   // an empty slot or a starter on bye is worth 0 whatever the yardstick
+    const d = s.pid === 16 ? dstById[s.id] : null;
+    if (d) return { ...s, val: d.best, kind: d.src, espn: d.out ? 0 : d.espn };   // my own D/ST: the number its row shows
+    if (typeof s.val === 'number' || !s.calc) return s;
+    const c = s.calc, espn = c.out ? 0 : c.proj, k = skillCalc(o, c, c.g);
+    return k.m ? { ...s, val: k.m.mean, kind: srcOf(k.m), espn } : { ...s, val: espn, kind: 'espn', espn };
+  }).filter(s => typeof s.val === 'number');
   for (const x of [...rows, ...dst]) {
     if (x.state !== 'PRE' || x.status === 'T' || x.best == null) continue;
+    const xe = x.out ? 0 : x.espn;
     // lowest value first; at equal value an empty slot, then the position's own slot before a flex
     const own = s => (ELIG[s.slot] || []).length === 1 ? 0 : 1;
-    const c = open.filter(s => (s.empty || s.id !== x.id) && (ELIG[s.slot] || []).includes(x.pid)).map(s => ({ ...s, val: s.state !== 'BYE' && s.pid === 16 && dstVal[s.id] != null ? dstVal[s.id] : s.val })).sort((a, b) => a.val - b.val || !!b.empty - !!a.empty || own(a) - own(b))[0];
-    if (c) x.up = { d: r1(x.best - c.val), n: c.n, slot: c.slotName, val: r1(c.val), ...(c.empty ? { empty: true } : c.state === 'BYE' ? { bye: true } : {}) };
+    const c = open.filter(s => (s.empty || s.id !== x.id) && (ELIG[s.slot] || []).includes(x.pid)).map(s => {
+      // one side priced by a market or the model, the other only by ESPN: both on ESPN's projection
+      const mixed = !s.zero && s.kind != null && mkKind(s.kind) !== mkKind(x.src);
+      return mixed && s.espn != null && xe != null ? { ...s, val: s.espn, mine: xe, basis: 'espn' } : { ...s, mine: x.best, basis: mixed ? 'mixed' : '' };
+    }).sort((a, b) => a.val - b.val || !!b.empty - !!a.empty || own(a) - own(b))[0];
+    if (c) x.up = { d: r1(c.mine - c.val), n: c.n, slot: c.slotName, val: r1(c.val), ...(c.basis === 'espn' ? { espn: true } : c.basis === 'mixed' ? { mixed: true } : {}), ...(c.empty ? { empty: true } : c.state === 'BYE' ? { bye: true } : {}) };
   }
   const by = (a, b) => (b.best == null ? -1 : b.best) - (a.best == null ? -1 : a.best) || (b.own || 0) - (a.own || 0);
   return { rows: rows.sort(by), dst: dst.sort(by) };
@@ -133,12 +164,16 @@ function view(o) {
 // The one projection rule applied to a parse() record.
 const liveOf = (r, g, dstW) => LP.playerLive({ pos: r.pos, out: r.out, act: r.a ? r.a.appliedTotal || 0 : 0, proj: r.pr ? r.pr.appliedTotal || 0 : 0, g, name: r.full,
   dst: g.state === 'LIVE' && r.pos === 'D/ST' ? { w: dstW, ap: r.a && r.a.appliedStats, ast: r.a && r.a.stats, st: r.pr && r.pr.stats } : null });
+// 'market' only when the market prices most of what is still to come; a touchdown price on top of ESPN's yards and catches is 'partial'
+const srcOf = m => (m.tdOnly || (m.mktShare != null && m.mktShare < 0.5) ? 'partial' : 'market');
+// A parse() record as the { full, pos, out, act, proj, slot, a, pr } skillCalc wants (a roster player arrives in this shape from main.js).
+const rec = r => ({ full: r.full, pos: r.pos, out: r.out, act: r.a ? r.a.appliedTotal || 0 : 0, proj: r.pr ? r.pr.appliedTotal || 0 : 0, slot: null, a: pick(r.a), pr: pick(r.pr) });
 // The pieces view() and player() share: one skill player's market projection, one D/ST's model.
 function skillCalc(o, r, g) {
-  if (r.pos === 'K' || r.pos === 'D/ST' || r.out || (g.state !== 'PRE' && g.state !== 'LIVE')) return { items: [], m: null, skip: [] };
+  if (!g || r.pos === 'K' || r.pos === 'D/ST' || r.out || (g.state !== 'PRE' && g.state !== 'LIVE')) return { items: [], m: null, skip: [] };
   const mk = o.propsOf ? o.propsOf(g) : null, items = mk ? pickProps(mk, { full: r.full, pos: r.pos, g, box: null }) : [];
   if (!items.length) return { items, m: null, skip: [] };
-  const { r: m, skip } = MP.projectFull(items, { w: o.w, slot: null, pos: r.pos, act: r.a ? r.a.appliedTotal || 0 : 0, proj: r.pr ? r.pr.appliedTotal || 0 : 0, frac: g.frac, a: pick(r.a), pr: pick(r.pr) });
+  const { r: m, skip } = MP.projectFull(items, { w: o.w, slot: r.slot == null ? null : r.slot, pos: r.pos, act: r.act || 0, proj: r.proj || 0, frac: g.frac, a: r.a || null, pr: r.pr || null });
   const ts = items.map(i => i.asOf).filter(t => t);
   return { items, m, skip: skip || [], asOf: ts.length ? Math.min(...ts) : null };
 }
@@ -150,7 +185,7 @@ function dstCalc(o, r, g, otherTd) {
     const mk = o.dstOf ? o.dstOf(g) : null, opp = o.oppOf ? o.oppOf(g) : null;
     if (mk && opp) {
       const m = DST.project({ name: r.full, st: r.pr.stats, espn: r.pr && typeof r.pr.appliedTotal === 'number' ? r.pr.appliedTotal : null, w: dstW, ladder: mk.totals && mk.totals[o.kc ? o.kc(opp) : opp], implied: mk.implied && mk.implied[opp], td: mk.td, otherTd: otherTd ? otherTd(opp) : null });
-      if (m) model = { ...m, asOf: mk.asOf || null, tdP: mk.td ? Math.round(mk.td.p * 1000) / 1000 : null, opp };
+      if (m) model = { ...m, asOf: mk.asOf || null, tdP: mk.td ? Math.round(mk.td.p * 1000) / 1000 : null, td: mk.td ? { p: Math.round(mk.td.p * 1000) / 1000, src: mk.td.src || 'mid', wide: !!mk.td.wide } : null, opp };
     }
   }
   return { items, model };
@@ -177,10 +212,10 @@ function player(o, id) {
     else if (lv.model) p.liveModel = lv.model;
     return { p, items: c.items };
   }
-  const c = skillCalc(o, r, g);
+  const c = skillCalc(o, rec(r), g);
   if (c.m) p.mkt = { ...c.m, asOf: c.asOf };
   if (c.skip.length) p.mktSkip = c.skip;
   return { p, items: c.items };
 }
 
-module.exports = { filter, parse, view, player, sleeperLine, GROUPS, POS };
+module.exports = { filter, parse, view, player, positions, requests, GROUPS, POS, ELIG };

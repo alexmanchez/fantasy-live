@@ -199,11 +199,11 @@ function mktLogChart(rows, avg, m, wk) {
   const n = games.length + 1, bw = (W - 2 * P) / n, Y = v => H - 20 - v / maxV * (H - 34);
   const bars = games.map((r, i) => {
     const x = P + i * bw;
-    if (!r.played) return `<text x="${x + bw / 2}" y="${H - 24}" fill="var(--dim)" font-size="11" text-anchor="middle">${r.opp === 'BYE' ? 'bye' : 'dnp'}</text><text x="${x + bw / 2}" y="${H - 6}" fill="var(--dim)" font-size="11" text-anchor="middle">${r.wk}</text>`;
+    if (!r.played) return `<text x="${x + bw / 2}" y="${H - 24}" fill="var(--dim)" font-size="11" text-anchor="middle">${r.opp === 'BYE' ? 'bye' : 'dnp'}</text><text x="${x + bw / 2}" y="${H - 6}" fill="var(--dim)" font-size="11" text-anchor="middle">${esc(r.wk)}</text>`;
     const v = r.fpts || 0, col = avg != null && v >= avg ? 'var(--up)' : 'var(--dn)';
-    return `<rect x="${(x + 2).toFixed(1)}" y="${Y(v).toFixed(1)}" width="${(bw - 4).toFixed(1)}" height="${(H - 20 - Y(v)).toFixed(1)}" rx="2" fill="${col}" opacity=".8"><title>Wk ${r.wk} ${r.opp}: ${f1(v)} pts${r.proj != null ? ` (ESPN proj ${f1(r.proj)})` : ''}</title></rect>
+    return `<rect x="${(x + 2).toFixed(1)}" y="${Y(v).toFixed(1)}" width="${(bw - 4).toFixed(1)}" height="${(H - 20 - Y(v)).toFixed(1)}" rx="2" fill="${col}" opacity=".8"><title>Wk ${esc(r.wk)} ${esc(r.opp)}: ${f1(v)} pts${r.proj != null ? ` (ESPN proj ${f1(r.proj)})` : ''}</title></rect>
       ${r.proj != null ? `<line x1="${(x + 2).toFixed(1)}" x2="${(x + bw - 2).toFixed(1)}" y1="${Y(r.proj).toFixed(1)}" y2="${Y(r.proj).toFixed(1)}" stroke="var(--tx)" stroke-width="1.5" opacity=".55"/>` : ''}
-      <text x="${x + bw / 2}" y="${H - 6}" fill="var(--dim)" font-size="11" text-anchor="middle">${r.wk}</text>`;
+      <text x="${x + bw / 2}" y="${H - 6}" fill="var(--dim)" font-size="11" text-anchor="middle">${esc(r.wk)}</text>`;
   }).join('');
   const x = P + games.length * bw;
   const now = `<rect x="${(x + 2).toFixed(1)}" y="${Y(m.ceil).toFixed(1)}" width="${(bw - 4).toFixed(1)}" height="${(Y(m.floor) - Y(m.ceil)).toFixed(1)}" rx="2" fill="var(--mkt-bg)" stroke="var(--mkt)" stroke-dasharray="3 2"><title>This week: market ${f1(m.mean)} (P10 ${f1(m.floor)}, P90 ${f1(m.ceil)})</title></rect>
@@ -249,7 +249,7 @@ function mktPlayerInfo(p, m, av) {
       </div>
     </div>
     ${played.length ? `<div style="overflow-x:auto;margin-top:12px"><table class="sm" style="width:100%;border-collapse:collapse;white-space:nowrap"><thead><tr class="mut"><th style="text-align:left;font-weight:500">Wk</th><th style="text-align:left;font-weight:500">Opp</th><th style="text-align:right;font-weight:500">Pts</th><th style="text-align:right;font-weight:500">ESPN proj</th>${cols.map(c => `<th style="text-align:right;font-weight:500">${c[0]}</th>`).join('')}</tr></thead><tbody>
-      ${rows.filter(r => r.wk < wk || r.played).slice().reverse().map(r => `<tr style="border-top:1px solid var(--line)${r.played ? '' : ';opacity:.5'}"><td style="padding:5px 0">${r.wk}</td><td>${esc(r.opp)}</td><td style="text-align:right"><b class="${!r.played ? '' : av && r.fpts >= av.v ? 'up' : 'dn'}">${r.played ? f1(r.fpts) : r.opp === 'BYE' ? 'bye' : 'dnp'}</b></td><td style="text-align:right" class="mut">${r.proj != null ? f1(r.proj) : '–'}</td>${cols.map(c => `<td style="text-align:right">${r.played ? v(c[1](r)) : ''}</td>`).join('')}</tr>`).join('')}
+      ${rows.filter(r => r.wk < wk || r.played).slice().reverse().map(r => `<tr style="border-top:1px solid var(--line)${r.played ? '' : ';opacity:.5'}"><td style="padding:5px 0">${esc(r.wk)}</td><td>${esc(r.opp)}</td><td style="text-align:right"><b class="${!r.played ? '' : av && r.fpts >= av.v ? 'up' : 'dn'}">${r.played ? f1(r.fpts) : r.opp === 'BYE' ? 'bye' : 'dnp'}</b></td><td style="text-align:right" class="mut">${r.proj != null ? f1(r.proj) : '–'}</td>${cols.map(c => `<td style="text-align:right">${r.played ? v(c[1](r)) : ''}</td>`).join('')}</tr>`).join('')}
     </tbody></table></div>` : ''}
   </div>`;
 }
