@@ -52,7 +52,7 @@ function parse(pe, sp, season) {
 }
 
 // The { st, ap } stat maps mktproj wants, limited to the stats it prices.
-const pick = o => { if (!o) return null; const st = {}, ap = {}; for (const id of MP.STAT_IDS) { if (o.stats && o.stats[id] != null) st[id] = o.stats[id]; if (o.appliedStats && o.appliedStats[id] != null) ap[id] = o.appliedStats[id]; } return { st, ap }; };
+const pick = MP.pickStats;
 const head = (r, ab) => (r.id > 0 ? `https://a.espncdn.com/i/headshots/nfl/players/full/${r.id}.png` : `https://a.espncdn.com/i/teamlogos/nfl/500/${String(ab || '').toLowerCase()}.png`);
 // Kalshi's own fantasy-points line (Sleeper full-PPR scoring, not the league's): shown beside a projection, never blended into it.
 function sleeperLine(items) {

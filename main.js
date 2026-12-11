@@ -692,7 +692,7 @@ function assembleFantasy(raw, ck, nflByAb) {
   const now = Date.now();
 
   const gameOf = proId => proGame(proId, nflByAb, sp, now);
-  const pick = o => { if (!o) return null; const st = {}, ap = {}; for (const id of MP.STAT_IDS) { if (o.stats && o.stats[id] != null) st[id] = o.stats[id]; if (o.appliedStats && o.appliedStats[id] != null) ap[id] = o.appliedStats[id]; } return { st, ap }; };
+  const pick = MP.pickStats;
   scoreW = MP.weightsFrom(st.settings);
   const pl = e => {
     const pe = e.playerPoolEntry || {}, p = pe.player || {}, s = p.stats || [];

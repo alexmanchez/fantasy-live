@@ -110,13 +110,14 @@ function mktEquation(p, m, d, espn, avg) {
     terms.push({ k: s.key, lab: s.label, sub: `${s.kind === 'cont' ? Math.round(rem) : rem.toFixed(s.key === 'td' ? 2 : 1)} ${live ? 'more ' : ''}× ${s.unit}`, v, col: EQC[i % EQC.length] });
   });
   const other = d.rest.proj * d.rest.frac;
-  if (other > 0.05) terms.push({ k: 'other', lab: 'Other', sub: 'ESPN', v: other, col: 'var(--mut)' });
+  // can be negative: interceptions and lost fumbles are in here
+  if (Math.abs(other) > 0.05) terms.push({ k: 'other', lab: 'Other', sub: other < 0 ? 'ESPN, incl. turnovers' : 'ESPN', v: other, col: 'var(--mut)' });
   const h = mktH[p.id] || [], prev = h.length > 1 ? h[h.length - 2].mean : null, dl = prev != null ? m.mean - prev : 0;
   const scale = Math.max(m.ceil, espn || 0, avg || 0, m.mean) * 1.08 || 1, pc = v => (v / scale * 100).toFixed(2) + '%';
   const tr = 'transition:width .6s ease,left .6s ease';
   let x = 0;
-  const segs = terms.map(t => { const seg = `<div title="${esc(t.lab)}: ${f1(t.v)}" style="position:absolute;top:0;bottom:0;left:${pc(x)};width:${pc(t.v)};background:${t.col};${tr};border-right:2px solid var(--card)"></div>`; x += t.v; return seg; }).join('');
-  const eq = terms.map((t, i) => `${i ? '<span class="mut" style="font-size:22px;padding:0 2px">+</span>' : ''}<div style="text-align:center;min-width:64px"><div class="pts" style="font-size:26px;color:${t.col}">${f1(t.v)}</div><div class="sm"><b>${esc(t.lab)}</b></div><div class="sm dim">${esc(t.sub)}</div></div>`).join('');
+  const segs = terms.filter(t => t.v > 0).map(t => { const seg = `<div title="${esc(t.lab)}: ${f1(t.v)}" style="position:absolute;top:0;bottom:0;left:${pc(x)};width:${pc(t.v)};background:${t.col};${tr};border-right:2px solid var(--card)"></div>`; x += t.v; return seg; }).join('');
+  const eq = terms.map((t, i) => `${i ? `<span class="mut" style="font-size:22px;padding:0 2px">${t.v < 0 ? '−' : '+'}</span>` : ''}<div style="text-align:center;min-width:64px"><div class="pts" style="font-size:26px;color:${t.col}">${f1(i ? Math.abs(t.v) : t.v)}</div><div class="sm"><b>${esc(t.lab)}</b></div><div class="sm dim">${esc(t.sub)}</div></div>`).join('');
   return `<div class="card">
     <div class="h"><span>The math, live</span><span class="sm hsub">${live ? 'points scored + market-implied rest of game' : 'each stat: market-expected amount × your league points'}</span></div>
     <div style="display:flex;align-items:flex-start;gap:6px;flex-wrap:wrap">${eq}<span class="mut" style="font-size:22px;padding:0 4px">=</span>

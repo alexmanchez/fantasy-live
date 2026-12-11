@@ -246,3 +246,35 @@ test('SH2-06: mktSkip says why a priced stat was not used, even with no projecti
   assert.ok(mixed.r && mixed.skip.length === 1 && mixed.skip[0].label === 'Catches', 'present next to a fitted stat');
   assert.deepStrictEqual(full([{ ser: 'KXNFLRECYDS', ladder: [Q('40+', 0.8), Q('60+', 0.5), Q('80+', 0.25)] }]).skip, []);
 });
+
+// ---- December 2026 audit ----
+const WQ = MP.weightsFrom({ scoringSettings: { scoringItems: [{ statId: 3, points: 0.04 }, { statId: 4, points: 4 }, { statId: 20, points: -2 }, { statId: 72, points: -2 }, { statId: 24, points: 0.1 }, { statId: 25, points: 6 }] } });
+const qb = [
+  { ser: 'KXNFLPASSYDS', ladder: L([['200+', 0.8], ['225+', 0.62], ['250+', 0.45], ['275+', 0.28], ['300+', 0.15]]) },
+  { ser: 'KXNFLPASSTDS', ladder: L([['1+', 0.85], ['2+', 0.55], ['3+', 0.22]]) },
+];
+test('AN-01/FT-01: a quarterback keeps ESPN\'s projected interception and fumble points (negative remainder), pre-game', () => {
+  // ESPN: 240 yds (9.6) + 1.6 TD (6.4) + 12 rush yds (1.2) - 0.8 INT (-1.6) - 0.3 fumbles (-0.6) = 15.0
+  const raw = { stats: { 3: 240, 4: 1.6, 20: 0.8, 24: 12, 72: 0.3 }, appliedStats: { 3: 9.6, 4: 6.4, 20: -1.6, 24: 1.2, 72: -0.6 } };
+  const pr = MP.pickStats(raw);
+  assert.strictEqual(Math.round(pr.neg * 10) / 10, -2.2);
+  const none = MP.project(qb, { w: WQ, pos: 'QB', act: 0, proj: 0, frac: 1 });
+  const r = MP.project(qb, { w: WQ, pos: 'QB', act: 0, proj: 15, frac: 1, pr });
+  assert.strictEqual(r.det.rest.proj, -1, 'rush 1.2 - INT 1.6 - fumbles 0.6');
+  assert.ok(Math.abs(r.mean - (none.mean - 1)) < 0.11, `${r.mean} vs ${none.mean}`);
+});
+test('AN-01: live, the points already lost to interceptions stay lost', () => {
+  // 100 pass yds (4.0) and 2 INT (-4.0): actual 0.0; ESPN's projection as above, 60% of the game left
+  const a = MP.pickStats({ stats: { 3: 100, 20: 2 }, appliedStats: { 3: 4, 20: -4 } });
+  const pr = MP.pickStats({ stats: { 3: 240, 4: 1.6, 20: 0.8 }, appliedStats: { 3: 9.6, 4: 6.4, 20: -1.6 } });
+  const r = MP.project(qb, { w: WQ, pos: 'QB', act: 0, proj: 14.4, frac: 0.6, a, pr });
+  assert.strictEqual(r.det.rest.act, -4);
+  assert.strictEqual(r.det.rest.proj, -1.6);
+  const clean = MP.project(qb, { w: WQ, pos: 'QB', act: 4, proj: 16, frac: 0.6, a: MP.pickStats({ stats: { 3: 100 }, appliedStats: { 3: 4 } }), pr: MP.pickStats({ stats: { 3: 240, 4: 1.6 }, appliedStats: { 3: 9.6, 4: 6.4 } }) });
+  assert.ok(Math.abs((clean.mean - r.mean) - (4 + 1.6 * 0.6)) < 0.11, `${clean.mean} vs ${r.mean}`);
+});
+test('AN-01: the remainder can not go below the negative-scoring stats themselves (ESPN total out of step with its detail)', () => {
+  const pr = MP.pickStats({ stats: { 3: 240, 4: 1.6, 20: 0.5 }, appliedStats: { 3: 9.6, 4: 6.4, 20: -1 } });
+  const r = MP.project(qb, { w: WQ, pos: 'QB', act: 0, proj: 3, frac: 1, pr });   // total 3 against 16 of priced detail
+  assert.ok(r.det.rest.proj >= -1.05 && r.det.rest.proj <= -1, String(r.det.rest.proj));
+});

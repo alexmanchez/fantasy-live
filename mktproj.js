@@ -276,7 +276,8 @@ function ptsOf(o, ids, w) {
  * @param opt    { w: weights (weightsFrom), slot/pos: the player's lineup slot id / position (per-slot scoring overrides),
  *               act, proj, frac, a: {st, ap}, pr: {st, ap} }
  *               act/proj = ESPN totals; frac = share of the game left (1 pre-game);
- *               a / pr = ESPN actual / projected stat + appliedStat maps (by stat id)
+ *               a / pr = ESPN actual / projected stat + appliedStat maps (by stat id), each optionally with neg: the sum of
+ *               that entry's negative appliedStats (pickStats builds all three)
  * @returns { mean, floor, ceil, p10, p90, cov: [labels of market-fitted stats], coverage: [{ key, label, src: 'market'|'espn', n, nWide, reason? }],
  *            quality: 'good'|'thin', det } or null when no stat could be fitted from the market.
  *            floor/ceil are the 10th/90th percentiles (same numbers as p10/p90), not bounds.
@@ -326,10 +327,16 @@ function build(items, opt) {
   // If ESPN's projection has no per-stat detail we can't tell which part Kalshi already covers;
   // count none of it rather than double-count the whole projection.
   const hasPr = !!opt.pr && ids.some(id => (opt.pr.ap && opt.pr.ap[id] != null) || (opt.pr.st && opt.pr.st[id] != null));
-  const restProj = hasPr ? Math.max(0, (opt.proj || 0) - ptsOf(opt.pr, ids, w)) : 0;
+  // The remainder may be negative: interceptions and lost fumbles score below zero, and clamping it at 0 put every quarterback
+  // about 2 points too high (more in-game, once the points already lost were erased). It can not be lower than the negative-scoring
+  // stats themselves, so when the caller passes their sum (`neg` on a / pr, see negPts) a bigger gap is treated as a mismatch
+  // between ESPN's total and its per-stat detail, not as lost points.
+  const floorOf = o => (o && typeof o.neg === 'number' ? Math.min(0, o.neg) - 0.05 : -Infinity);
+  const restProj = hasPr ? Math.max(floorOf(opt.pr), (opt.proj || 0) - ptsOf(opt.pr, ids, w)) : 0;
   // A stat the market says is already reached but ESPN has not counted yet (ESPN lag) still scores.
   const lag = espn.reduce((a, e) => a + Math.max(0, e.cur - e.espnCur) * unitOf(e.key), 0);
-  const rest = Math.max(0, (opt.act || 0) - ptsOf(opt.a, ids, w)) + restProj * frac + lag;
+  const restAct = Math.max(floorOf(opt.a), (opt.act || 0) - ptsOf(opt.a, ids, w));
+  const rest = restAct + restProj * frac + lag;
 
   const n = keys.length;
   const C = keys.map((a, i) => keys.map((b, j) => (i === j ? 1 : RHO[[a, b].sort().join('|')] || 0)));
@@ -378,7 +385,7 @@ function build(items, opt) {
   const det = {
     stats, corr, sims: N_SIMS,
     espnStats: espn.map(e => ({ key: e.key, label: e.label, n: e.n, reason: e.reason, cur: e.cur })),
-    rest: { act: r1(Math.max(0, (opt.act || 0) - ptsOf(opt.a, ids, w))), proj: r1(restProj), frac: Math.round(frac * 100) / 100, lag: r1(lag), pts: r1(rest), noDetail: !hasPr && (opt.proj || 0) > 0 },
+    rest: { act: r1(restAct), proj: r1(restProj), frac: Math.round(frac * 100) / 100, lag: r1(lag), pts: r1(rest), noDetail: !hasPr && (opt.proj || 0) > 0 },
     hist: { lo: r1(lo), step: Math.round(step * 100) / 100, bins },
     p: { p25: r1(q(out, 0.25)), p50: r1(q(out, 0.5)), p75: r1(q(out, 0.75)) },
   };
@@ -406,4 +413,13 @@ function projectFull(items, opt) {
 }
 
 const STAT_IDS = [...new Set(KEYS.flatMap(k => STATS[k].ids))];
-module.exports = { project, projectCached, projectFull, weightsFrom, weightsFor, STAT_IDS, STATS, BOUNDS, _t: { ladderFor, scan, contDist, countDist, monotone, rung } };
+// Sum of the negative entries of an ESPN appliedStats map (interceptions, lost fumbles...): the lowest the unpriced remainder can be.
+const negPts = ap => { let s = 0; if (ap) for (const k in ap) if (typeof ap[k] === 'number' && ap[k] < 0) s += ap[k]; return s; };
+// The { st, ap, neg } maps project() wants from one ESPN stats entry ({ stats, appliedStats }), limited to the stats it prices.
+function pickStats(o) {
+  if (!o) return null;
+  const st = {}, ap = {};
+  for (const id of STAT_IDS) { if (o.stats && o.stats[id] != null) st[id] = o.stats[id]; if (o.appliedStats && o.appliedStats[id] != null) ap[id] = o.appliedStats[id]; }
+  return { st, ap, neg: negPts(o.appliedStats) };
+}
+module.exports = { project, projectCached, projectFull, weightsFrom, weightsFor, negPts, pickStats, STAT_IDS, STATS, BOUNDS, _t: { ladderFor, scan, contDist, countDist, monotone, rung } };
