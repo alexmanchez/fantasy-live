@@ -104,6 +104,17 @@ function resultText(d) {
     : !viewingOther(d) ? `Final: you ${diff > 0 ? 'won' : 'lost'} by ${f1(Math.abs(diff))}` : `Final: ${diff > 0 ? a : b} beat ${diff > 0 ? b : a} by ${f1(Math.abs(diff))}`;
 }
 
+// A lineup alert arrives as data ({ lvl, kind, n, slot, ... }, see the SNAPSHOT CONTRACT in main.js), never as HTML: the sentence is
+// written here and every string from ESPN goes through esc(). An unknown kind shows nothing.
+const alNum = x => (Number.isFinite(Number(x)) ? f1(Number(x)) : '–');
+export function alertH(a) {
+  if (!a || typeof a !== 'object') return '';
+  const n = `<b>${esc(a.n)}</b>`;
+  const t = a.kind === 'bye' || a.kind === 'out' ? `${n}${a.slot ? ` (${esc(a.slot)})` : ''} is ${a.kind === 'bye' ? 'on bye' : 'OUT'} and in your lineup. Swap him before kickoff.`
+    : a.kind === 'swap' ? `Start ${n} (${alNum(a.pts)}) over <b>${esc(a.over)}</b> (${alNum(a.overPts)})${a.slot ? ` at ${esc(a.slot)}` : ''}: +${alNum(a.d)}. Neither has kicked off.`
+    : a.kind === 'inj' ? `${n} is listed ${esc(String(a.inj || '').replace(/_/g, ' ').toLowerCase())}. Check the inactives about 90 minutes before kickoff.` : '';
+  return t ? `<div class="al ${a.lvl === 'red' ? 'red' : 'warn'}">${t}</div>` : '';
+}
 function renderInsights() {
   const d = S;
   if (!d.me) { setH($('insights'), ''); setH($('swings'), ''); return; }
@@ -121,7 +132,7 @@ function renderInsights() {
   else {
     html += gap > 0 ? `<div class="al warn">${who} <b>${f1(gap)}</b> more points than projected.</div>` : `<div class="al good">${mine ? 'Projected' : esc(d.me.name) + ' projected'} to win by <b>${f1(-gap)}</b>.</div>`;
     html += `<div class="al">Players left: ${mine ? 'you' : esc(d.me.name)} <b>${d.me.leftN}</b> to play + <b>${d.me.liveN}</b> playing · ${mine ? 'them' : esc(d.op.name)} <b>${d.op.leftN}</b> + <b>${d.op.liveN}</b> playing.</div>`;
-    if (mine) for (const a of d.alerts || []) html += `<div class="al ${a.lvl}">${a.html}</div>`;   // lineup advice is about my lineup only
+    if (mine) for (const a of Array.isArray(d.alerts) ? d.alerts : []) html += alertH(a);   // lineup advice is about my lineup only
   }
   html += `</div>`;
   if (roots.length || sweats.length) {
