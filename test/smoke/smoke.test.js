@@ -473,3 +473,42 @@ test('around the NFL: a row opens that game, also when none of my players is in 
   ]);
   expectClean(res);
 });
+
+// ---------- hero, what you need, win chart (SW-08, DS-09, SW-09, SW-15) ----------
+test('win chart: thinned history (a point every 121 s) is one line, a real gap breaks it, and a multi-day axis names the days', () => {
+  const hist = `s.hist = []; for (let i = 0; i < 300; i++) s.hist.push({ t: now - 66 * 3.6e6 + i * 121070, wp: 0.5 + 0.2 * Math.sin(i / 20), me: 10, op: 12 });
+    const base = now - 300 * 2000; for (let i = 0; i < 300; i++) s.hist.push({ t: base + i * 2000, wp: 0.6, me: 20, op: 12 });`;
+  const moves = `(document.querySelector('#wpsvg path').getAttribute('d').match(/M/g) || []).length`;
+  const res = run([
+    { eval: `(localStorage.setItem('showWP', '1'), true)` },
+    { send: 'snapshot-live.json', mut: hist },
+    { click: '#tWP' }, { exists: '#wpsvg path' },
+    { eval: `document.querySelector('#tWP').getAttribute('aria-expanded')`, want: 'true' },
+    { eval: moves, want: 2 },                                // the thinned part, then the long stretch with no samples before the recent part
+    { eval: `[...document.querySelectorAll('#wpsvg svg text')].map(t => t.textContent).filter(t => /AM|PM/.test(t)).map(t => /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) \\d/.test(t)).join()`, want: 'true,true,true,true,true' },
+    { send: 'snapshot-live.json', mut: `s.hist = []; for (let i = 0; i < 100; i++) s.hist.push({ t: now - 2600000 + i * 20000 + (i >= 50 ? 600000 : 0), wp: 0.5, me: 1, op: 2 });` },
+    { eval: moves, want: 2 },                                // ten minutes asleep: the line breaks there
+    { eval: `[...document.querySelectorAll('#wpsvg svg text')].some(t => /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) /.test(t.textContent))`, want: false }
+  ]);
+  expectClean(res);
+});
+
+test('final matchup: "What you need" states the result and asks for nothing more', () => {
+  const res = run([
+    { send: 'snapshot-final.json' },
+    { text: { sel: '#insights', includes: ['Result', 'Final: you lost by 17.9'], notRe: 'more points than projected|Players left|What you need' } },
+    { text: { sel: '#hero', includes: ['FINAL'] } }
+  ]);
+  expectClean(res);
+});
+
+test('hero: between game windows the matchup is IN PROGRESS, not UPCOMING', () => {
+  const res = run([
+    { send: 'snapshot-final.json', mut: `s.me.S[0].g.state = 'PRE'; s.me.leftN = 1;` },
+    { text: { sel: '#hero .pill', includes: ['IN PROGRESS'] } },
+    { text: { sel: '#insights', includes: ['What you need', 'Players left'] } },
+    { send: 'snapshot-final.json', mut: `for (const x of [...s.me.S, ...s.op.S]) x.g.state = 'PRE';` },
+    { text: { sel: '#hero .pill', includes: ['UPCOMING'] } }
+  ]);
+  expectClean(res);
+});
