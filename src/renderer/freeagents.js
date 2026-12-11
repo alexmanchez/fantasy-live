@@ -10,6 +10,7 @@ const st = { pos: 'ALL', q: '', sort: null, avail: true };
 
 const SRC = {
   market: ['Market', 'cmk', 'Built from Kalshi player-prop prices, scored with your league settings. Stats Kalshi does not price use ESPN.'],
+  partial: ['ESPN + TD price', 'mut', 'Mostly ESPN\'s projection: Kalshi only prices a small part for this player (usually touchdowns), so yards and catches are ESPN\'s.'],
   model: ['Model', 'cmk', 'Fantasy Live model, not a market price: the opponent\'s score comes from Kalshi, sacks and takeaways from ESPN, scored with your league settings.'],
   espn: ['ESPN', 'mut', 'ESPN\'s projection. No usable betting-market prices for this player right now.'],
   live: ['Live est.', 'mut', 'Fantasy Live\'s estimate, not ESPN\'s number: points so far plus ESPN\'s projection for the share of the game left.'],
@@ -36,7 +37,8 @@ function tags(x) {
 }
 // the projection with its likely range on one shared scale, so rows can be compared by eye
 function projCell(x, max) {
-  const b = band(x), [lab, cls, tip] = (x.src === 'model' && x.model && x.model.live ? SRC.dstlive : SRC[x.src]) || SRC.espn;
+  const b = band(x), [lab0, cls, tip] = (x.src === 'model' && x.model && x.model.live ? SRC.dstlive : SRC[x.src]) || SRC.espn;
+  const lab = x.src === 'partial' && x.mkt && !x.mkt.tdOnly ? 'ESPN + part priced' : lab0;
   const pc = v => (Math.max(0, Math.min(1, v / max)) * 100).toFixed(1) + '%';
   const bar = b ? `<div class="fa-bar" title="Likely range (10th to 90th percentile): ${f1(b.p10)} to ${f1(b.p90)}"><i style="left:${pc(b.p10)};width:${pc(Math.max(0, b.p90 - b.p10))}"></i><b style="left:${pc(b.mean)}"></b></div><div class="sm dim fa-rng">${f1(b.p10)} – ${f1(b.p90)}</div>`
     : `<div class="fa-bar none"></div><div class="sm dim fa-rng">&nbsp;</div>`;

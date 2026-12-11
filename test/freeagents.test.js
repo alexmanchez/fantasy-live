@@ -263,3 +263,12 @@ test('FT-07: free-agent rows in progress are labelled as the app\'s estimate or 
   const pl = FA.player(ctxOf(rows, { gameOf: id => live[id], propsOf: () => null }), -16001).p;
   assert.strictEqual(pl.liveSrc, 'model'); assert.strictEqual(pl.live, pl.liveModel.mean);
 });
+test('AN-11: a free agent priced on touchdowns only is not tagged "market"', () => {
+  const tdProps = [[1, 0.3], [2, 0.05]].map(([t, p]) => prop('Player T', 'AAA', 'KXNFLTD', t + '+', t - 0.5, p - 0.01, p + 0.01));
+  const rows = parse([entry(31, 'Player T', 3, 1, { proj: 10.8, prStats: { 42: 48, 53: 4.2, 43: 0.3 }, prAp: { 42: 4.8, 53: 4.2, 43: 1.8 } }), entry(11, 'Player A', 3, 1)]);
+  const v = FA.view(ctxOf(rows, { propsOf: g => (g.gid === 'g1' ? [...PROPS, ...tdProps] : null) }));
+  const t = v.rows.find(x => x.id === 31), a = v.rows.find(x => x.id === 11);
+  assert.strictEqual(t.src, 'partial'); assert.strictEqual(t.mkt.tdOnly, true); assert.strictEqual(t.mkt.quality, 'thin');
+  assert.ok(t.mkt.p90 - t.mkt.p10 > 8, 'the range is not touchdown variance alone');
+  assert.strictEqual(a.src, 'market');
+});

@@ -29,6 +29,10 @@
 //   player.mkt (mktproj): + p10, p90, quality ('good'|'thin'), coverage [{key,label,src:'market'|'espn',n,nWide,reason}], asOf.
 //     coverage entries also carry strikes (distinct strikes that identify the stat); a count stat fitted from a single tight "1+" rung has n 1
 //     and makes quality 'thin'. A ladder that does not bracket the bulk of the distribution is 'thin' too (tails use the fitted family).
+//     December 2026: + tdOnly (only touchdown ladders were fitted) and mktShare (share of the points still to come that the market prices); either
+//     tdOnly or mktShare < 0.5 makes quality 'thin'. mean is exact (remainder + each fitted distribution's mean), not a simulation average. p10/p90
+//     include the spread of the ESPN-sourced remainder (det.rest.sd, by position, shrinking with the time left); det.rest.act/proj may be negative
+//     (interceptions, lost fumbles).
 //   player.mktSkip (snapshot player, present even without player.mkt): [{ label, line, p, reason }] one per priced rung set the engine did not use;
 //     reason is plain English ('only one price point', 'quote too wide', 'implausible').
 //   side.mkt (team total): mktN (starters fitted from the market), mktOf (starters still to play or playing), mktAsOf (oldest price time used).

@@ -3,6 +3,8 @@
 //
 // Each available player gets one headline number, `best`, and `src` says what it is:
 //   'market'  market-implied projection from Kalshi prop ladders (mktproj.js), league scoring
+//   'partial' mostly ESPN's projection with only a small part priced (touchdown ladders only, or under half of the points to come):
+//             same engine, but not called a market projection
 //   'model'   D/ST model: opponent score from Kalshi team totals or spread/total, the rest from ESPN (dstproj.js)
 //   'espn'    ESPN's projection (no usable market for this player; only before kickoff)
 //   'live'    in progress, no market: the app's own estimate (points so far + ESPN's projection for the time left), not ESPN's number
@@ -108,7 +110,9 @@ function view(o) {
     settle(x, g, r);
     const c = skillCalc(o, r, g), ff = sleeperLine(c.items);
     if (ff) x.ff = ff;
-    if (c.m) { const m = c.m; x.mkt = { mean: m.mean, floor: m.floor, ceil: m.ceil, p10: m.p10, p90: m.p90, quality: m.quality, cov: m.cov, asOf: c.asOf }; x.best = m.mean; x.src = 'market'; }
+    if (c.m) { const m = c.m; x.mkt = { mean: m.mean, floor: m.floor, ceil: m.ceil, p10: m.p10, p90: m.p90, quality: m.quality, cov: m.cov, tdOnly: !!m.tdOnly, mktShare: m.mktShare, asOf: c.asOf }; x.best = m.mean;
+      // 'market' only when the market prices most of what is still to come; a touchdown price on top of ESPN's yards and catches is 'partial'
+      x.src = m.tdOnly || (m.mktShare != null && m.mktShare < 0.5) ? 'partial' : 'market'; }
     return x;
   });
 

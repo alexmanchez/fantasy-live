@@ -975,7 +975,8 @@ function resetLeagueData(why) {
 //              a D/ST in progress also carries liveModel { mean, p10, p90, oppNow, oppPts, oppSrc, banked, pa, ya, toCome }.
 //              side.espn is ESPN's own live team projection and is only ever shown under ESPN's name.
 //   player.g   in progress: + oppPts (the opponent's score now) and oppFinal (its final score implied by the cached Kalshi spread/total, when fresh).
-//   fa rows    src also 'live' (in progress, no market: the app's estimate, not ESPN's). A D/ST in progress is 'model' with
+//   fa rows    src also 'partial' (mostly ESPN: only touchdown ladders, or under half of the points to come, are priced; mkt.tdOnly / mkt.mktShare say which)
+//              and 'live' (in progress, no market: the app's estimate, not ESPN's). A D/ST in progress is 'model' with
 //              model { mean, p10, p90, live: true, oppPts, oppSrc }.
 //   errors     also 'Settings file was unreadable and has been reset' (once) and 'Fantasy Live had a problem reading the latest data' (a failed build repeats the last good snapshot with this appended).
 async function buildSnapshot() {

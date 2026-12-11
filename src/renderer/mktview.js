@@ -142,7 +142,10 @@ function qualityH(m) {
   const ns = ((m.det && m.det.stats) || []).map(s => s.n).filter(fin), lo = ns.length ? Math.min(...ns) : null, thin = m.quality === 'thin';
   if (!thin && lo == null) return '';
   const each = ((m.det && m.det.stats) || []).filter(s => fin(s.n)).map(s => `${s.label}: ${s.n}`).join(', ');
-  return ` <span class="mtag${thin ? ' thin' : ''}" title="${esc(`${thin ? 'Few or wide market prices behind this projection. ' : ''}Price points per stat: ${each}`)}">${thin ? 'thin' : 'good'}${lo != null ? `: ${lo} price point${lo === 1 ? '' : 's'}` : ''}</span>`;
+  // a projection priced on touchdowns only (or mostly resting on ESPN's remainder) says so, not just "thin"
+  const mostlyEspn = m.tdOnly || (m.mktShare != null && m.mktShare < 0.5);
+  const why = m.tdOnly ? 'Only touchdown prices: yards and catches are ESPN\'s projection, so most of this number is not from the market. ' : mostlyEspn ? 'The market prices under half of the points still to come; the rest is ESPN\'s projection. ' : thin ? 'Few or wide market prices behind this projection. ' : '';
+  return ` <span class="mtag${thin ? ' thin' : ''}" title="${esc(`${why}Price points per stat: ${each}`)}">${m.tdOnly ? 'thin: TD prices only' : mostlyEspn ? 'thin: mostly ESPN' : `${thin ? 'thin' : 'good'}${lo != null ? `: ${lo} price point${lo === 1 ? '' : 's'}` : ''}`}</span>`;
 }
 
 // Kalshi's own fantasy-points line (KXNFLFFPTS) as a cross-check. Different scoring (Sleeper full PPR), so not blended in.
