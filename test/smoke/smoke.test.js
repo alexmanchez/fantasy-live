@@ -1144,3 +1144,23 @@ test('game card market rows: the Kalshi change chip names its baseline and stays
   ]);
   expectClean(res);
 });
+
+test('player page: a failed bio or game log shows a plain line, no Retry button, and loads by itself later (at most every 30 s)', () => {
+  const res = run([
+    { fail: ['gamelog', 'player'] },
+    { send: 'snapshot-live.json' },
+    { click: '#nPlayers' }, { click: '.pcard' },
+    { exists: '#glog [data-fail="log"]' }, { exists: '[data-fail="bio"]' },
+    { text: { sel: '#vPlayers', includes: ['The game log is not available right now', 'The bio is not available right now'], notRe: 'Retry|Refresh|HTTP 503' } },
+    { absent: '#vPlayers button.retry' },
+    { send: 'snapshot-live.json' }, { send: 'snapshot-live.json' },
+    { calls: { ch: 'gamelog', n: 1 } }, { calls: { ch: 'player', n: 1 } },   // no hammering on every snapshot
+    { fail: [] },
+    { wait: 30500 },
+    { send: 'snapshot-live.json' },
+    { exists: '#glog table.glog' },
+    { absent: '[data-fail]' },
+    { calls: { ch: 'gamelog', n: 2 } }
+  ]);
+  expectClean(res);
+});

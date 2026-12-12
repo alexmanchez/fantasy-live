@@ -123,8 +123,9 @@ async function renderPlayer(el, p) {
   const id = p.id;
   const bad = x => !x || x.error, stale = x => x && x.fail && Date.now() - x.t >= RETRY_MS;
   if (id > 0 && (!bios[id] || stale(bios[id]))) {
-    bios[id] = { loading: true };
+    bios[id] = bios[id] && bios[id].fail ? { ...bios[id], t: Date.now() } : { loading: true };   // a retry keeps the plain state line up
     window.fl.player(id).then(b => { bios[id] = bad(b) ? { fail: true, t: Date.now(), error: (b && b.error) || 'no answer' } : b; }, e => { bios[id] = { fail: true, t: Date.now(), error: String(e && e.message || e) }; })
+      .then(() => { if (bios[id].fail) retryLater(id); })
       .then(() => { if (view === 'players' && selPlayer === id) renderPlayers(); });
   }
   const b = bios[id] || {};
@@ -154,7 +155,7 @@ async function renderPlayer(el, p) {
         <div style="min-width:0"><div class="mut">${esc([b.jersey, b.pos || p.pos, b.team || p.g.ab].filter(Boolean).join(' · '))}</div><h1 style="margin:2px 0 6px;font-size:30px">${esc(b.name || p.full || p.n)}</h1>
           <div class="sm"><span class="${p.who === 'me' ? 'cme' : p.who === 'op' ? 'copp' : 'mut'}">${p.who === 'me' && S.me ? esc(S.me.name) : p.who === 'op' && S.op ? esc(S.op.name) : esc(p.team || '')}</span> · ${p.bench ? 'Bench' : esc(p.slotName)}${p.inj && p.inj !== 'ACTIVE' ? ` · <span class="inj">${esc(p.inj)}</span>` : ''}</div></div>
         ${b.teamLogo ? `<img src="${esc(b.teamLogo)}" alt="" class="bio-logo">` : ''}</div>
-      <div class="bio-grid">${info.map(([k, v]) => `<div><span class="mut sm">${esc(k)}</span><div>${esc(v)}</div></div>`).join('')}${b.loading ? '<div class="mut">Loading bio…</div>' : b.fail ? '<div class="mut">Could not load the bio. <button class="retry" data-retry="bio">Retry</button></div>' : ''}</div>
+      <div class="bio-grid">${info.map(([k, v]) => `<div><span class="mut sm">${esc(k)}</span><div>${esc(v)}</div></div>`).join('')}${b.loading ? '<div class="mut">Loading bio…</div>' : b.fail ? '<div class="mut" data-fail="bio">The bio is not available right now. It loads by itself once ESPN answers.</div>' : ''}</div>
     </div>
     <div class="card tw" style="margin-top:14px">
       <div class="twl">
@@ -175,22 +176,24 @@ async function renderPlayer(el, p) {
     <h2 class="side-h pv-sec">Game log <span class="mut sm">· fantasy points in your league's scoring</span></h2>
     <div class="card" id="glog">${glogHtml(id, p)}</div>`);
   if (!logs[id] || stale(logs[id])) loadLog(id, p);
-  el.onclick = e => { const r = e.target.closest && e.target.closest('[data-retry]'); if (!r) return; if (r.dataset.retry === 'bio') delete bios[id]; else delete logs[id]; renderPlayers(); };
   $('pBack').onclick = () => { if (isFa) { setSelPlayer(null); setView('fa'); return; } setSelPlayer(null); renderPlayers(); window.scrollTo(0, 0); };
 }
 
 /* ---------- game log ---------- */
-const logs = {}, RETRY_MS = 15000;
-// A failed lookup is kept only as a marker with its time: it is tried again on a later open, at most once every 15 s.
+const logs = {}, RETRY_MS = 30000;
+// a quiet snapshot stream does not re-render the page, so a failure schedules one re-render of it (which then retries) 30 s later
+const retryLater = id => setTimeout(() => { if (view === 'players' && selPlayer === id) renderPlayers(); }, RETRY_MS + 100);
+// A failed lookup is kept only as a marker with its time: it is tried again by itself when the page renders, at most once every 30 s
+// (no Retry button: the app updates silently), and the plain state line stays up while it is tried again.
 function loadLog(id, p) {
-  logs[id] = { loading: true };
-  const done = v => { logs[id] = !v || v.error ? { fail: true, t: Date.now(), error: (v && v.error) || 'no answer', rows: [] } : v; const el2 = $('glog'); if (el2 && selPlayer === id) setH(el2, glogHtml(id, p)); };
+  logs[id] = logs[id] && logs[id].fail ? { ...logs[id], t: Date.now() } : { loading: true };
+  const done = v => { logs[id] = !v || v.error ? { fail: true, t: Date.now(), error: (v && v.error) || 'no answer', rows: [] } : v; const el2 = $('glog'); if (el2 && selPlayer === id) setH(el2, glogHtml(id, p)); if (logs[id].fail) retryLater(id); };
   window.fl.gamelog(id).then(done, e => done({ error: String(e && e.message || e) }));
 }
 function glogHtml(id, p) {
   const L = logs[id];
   if (!L || L.loading) return '<div class="mut">Loading game log…</div>';
-  if (L.fail || L.error) return `<div class="mut">Couldn't load the game log (${esc(L.error)}). <button class="retry" data-retry="log">Retry</button></div>`;
+  if (L.fail || L.error) return `<div class="mut" data-fail="log" title="${esc(L.error)}">The game log is not available right now. It loads by itself once ESPN answers.</div>`;
   const qb = (L.pos || p.pos) === 'QB', kd = ['K', 'D/ST'].includes(L.pos || p.pos);
   const v = x => x == null ? '<span class="dim">–</span>' : (Math.round(x * 10) / 10);
   const head = qb ? ['CMP/ATT', 'YDS', 'TD', 'INT', 'CAR', 'YDS', 'TD'] : kd ? [] : ['REC', 'YDS', 'TD', 'TAR', 'CAR', 'YDS', 'TD'];
