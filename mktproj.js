@@ -81,12 +81,13 @@ function weightsFrom(settings) {
   if (Object.keys(o).length) w._o = o;
   return w;
 }
-// Weights for one player: the override set of the slot he is in (bench/IR/unknown slot: his position's slot).
+// Weights for one player: his position's override set (a TE-premium bonus follows the TE into FLEX), then the override set of the
+// lineup slot he is in, when that slot has its own (bench, IR and slots without one add nothing).
 function weightsFor(w, slot, pos) {
   w = w || DEF_W;
   if (!w._o) return w;
-  const s = slot == null || slot === 20 || slot === 21 ? SLOT_OF[pos] : slot;
-  return w._o[s] ? { ...w, ...w._o[s] } : w;
+  const ps = SLOT_OF[pos], os = slot == null || slot === 20 || slot === 21 || slot === ps ? null : slot;
+  return w._o[ps] || (os != null && w._o[os]) ? { ...w, ...(w._o[ps] || {}), ...(os != null ? w._o[os] || {} : {}) } : w;
 }
 
 // One rung -> { t: "X >= t", p, src }. Null when it has no usable price.

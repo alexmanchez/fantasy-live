@@ -31,8 +31,20 @@ const POS = { 1: 'QB', 2: 'RB', 3: 'WR', 4: 'TE', 5: 'K', 16: 'D/ST' };
 // lineup slot ids -> how many available players to ask for (best projected this week first)
 const GROUPS = [[[0], 14], [[2], 32], [[4], 36], [[6], 16], [[17], 14]];
 const OUT = new Set(['OUT', 'INJURY_RESERVE', 'SUSPENSION']);
-// lineup slot id -> the position ids it accepts (the one table for free agents and the lineup alerts in main.js)
+// ESPN lineupSlotId -> label: the one slot table (main.js, the lineup alerts, seasonsim.js and the Lineups table read it). Ids 0-21 and 23
+// follow ESPN's public lineup slot numbering; 22, 24 and 25 are not confirmed and show as "Slot N" (never dropped).
+const SLOTS = { 0: 'QB', 1: 'TQB', 2: 'RB', 3: 'RB/WR', 4: 'WR', 5: 'WR/TE', 6: 'TE', 7: 'OP', 8: 'DT', 9: 'DE', 10: 'LB', 11: 'DL', 12: 'CB', 13: 'S',
+  14: 'DB', 15: 'DP', 16: 'D/ST', 17: 'K', 18: 'P', 19: 'HC', 20: 'BN', 21: 'IR', 23: 'FLEX' };
+const slotName = id => SLOTS[id] || (id == null ? '' : `Slot ${id}`);
+// lineup slot id -> the position ids it accepts (the one table for free agents, the lineup alerts in main.js and seasonsim.js).
+// Only the offensive slots are listed: the defaultPositionId of a defensive player (DT, DE, LB, CB, S) is not confirmed, so an IDP,
+// P or HC slot is matched only through the player's own eligibleSlots from ESPN (canPlay).
 const ELIG = { 0: [1], 2: [2], 4: [3], 6: [4], 16: [16], 17: [5], 23: [2, 3, 4], 3: [2, 3], 5: [3, 4], 7: [1, 2, 3, 4] };
+// Can a player fill this slot? ESPN's own eligibleSlots list when the player carries one, else the table above.
+const canPlay = (slot, pid, eligibleSlots) => Array.isArray(eligibleSlots) && eligibleSlots.length ? eligibleSlots.includes(Number(slot)) : (ELIG[slot] || []).includes(pid);
+// A position label for a player whose defaultPositionId is not in POS (a defensive player): the first single-position slot he may fill.
+const SINGLE = [0, 2, 4, 6, 8, 9, 10, 12, 13, 16, 17, 18, 19];
+const posFromSlots = eligibleSlots => { const s = Array.isArray(eligibleSlots) ? SINGLE.find(x => eligibleSlots.includes(x)) : undefined; return s == null ? '' : SLOTS[s]; };
 // The positions the league's lineup can hold, from settings.rosterSettings.lineupSlotCounts (bench and IR do not count): a league
 // without a kicker or a D/ST slot gets no K or D/ST list. null when the counts are unknown (then every position is shown).
 function positions(counts) {
@@ -218,4 +230,4 @@ function player(o, id) {
   return { p, items: c.items };
 }
 
-module.exports = { filter, parse, view, player, positions, requests, GROUPS, POS, ELIG };
+module.exports = { filter, parse, view, player, positions, requests, GROUPS, POS, ELIG, SLOTS, slotName, canPlay, posFromSlots };

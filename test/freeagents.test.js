@@ -348,3 +348,19 @@ test('FT-02: my starters are valued inside the view, by the engine and ladders t
   const v4 = viewOf(parse([entry(11, 'Player A', 3, 1)]), { starters: [{ id: 9, n: 'S. Nine', pid: 3, slot: 4, slotName: 'WR', state: 'PRE', calc: calc('Nobody Priced', { proj: 8 }) }] });
   assert.deepStrictEqual(v4.rows[0].up, { d: 1.5, n: 'S. Nine', slot: 'WR', val: 8, espn: true });
 });
+
+test('CO-01: every ESPN lineup slot has a label; an unknown one is "Slot N", never empty', () => {
+  for (const [id, l] of [[0, 'QB'], [1, 'TQB'], [3, 'RB/WR'], [5, 'WR/TE'], [7, 'OP'], [8, 'DT'], [9, 'DE'], [10, 'LB'], [11, 'DL'], [12, 'CB'], [13, 'S'], [14, 'DB'], [15, 'DP'], [16, 'D/ST'], [17, 'K'], [18, 'P'], [19, 'HC'], [20, 'BN'], [21, 'IR'], [23, 'FLEX']]) assert.strictEqual(FA.slotName(id), l);
+  assert.strictEqual(FA.slotName(24), 'Slot 24');
+  assert.strictEqual(FA.slotName(null), '');
+});
+
+test('CO-05: canPlay uses the player\'s ESPN eligibleSlots when present (IDP), else the one ELIG table (superflex, RB/WR, WR/TE)', () => {
+  assert.ok(FA.canPlay(7, 1) && FA.canPlay(7, 2) && !FA.canPlay(7, 16), 'OP takes QB/RB/WR/TE');
+  assert.ok(FA.canPlay(3, 2) && FA.canPlay(3, 3) && !FA.canPlay(3, 4), 'RB/WR');
+  assert.ok(FA.canPlay(5, 4) && !FA.canPlay(5, 2), 'WR/TE');
+  assert.ok(!FA.canPlay(10, 11), 'an IDP slot is never matched by a guessed position id');
+  assert.ok(FA.canPlay(10, 11, [10, 15, 20, 21]) && FA.canPlay(15, 99, [10, 15]) && !FA.canPlay(12, 11, [10, 15]));
+  assert.strictEqual(FA.posFromSlots([11, 9, 15, 20]), 'DE');
+  assert.strictEqual(FA.posFromSlots([]), '');
+});

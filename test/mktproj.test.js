@@ -193,7 +193,12 @@ test('scoring: per-slot pointsOverrides are applied to the right players', () =>
   assert.strictEqual(MP.weightsFor(w, 6, 'TE')[53], 1.5);
   assert.strictEqual(MP.weightsFor(w, 4, 'WR')[53], 1);
   assert.strictEqual(MP.weightsFor(w, 20, 'TE')[53], 1.5);   // bench: the player's own position slot
-  assert.strictEqual(MP.weightsFor(w, 23, 'TE')[53], 1);     // FLEX has no override of its own
+  // CO-06: a TE in FLEX keeps the TE premium (FLEX has no override of its own); a WR in FLEX does not get it
+  assert.strictEqual(MP.weightsFor(w, 23, 'TE')[53], 1.5);
+  assert.strictEqual(MP.weightsFor(w, 23, 'WR')[53], 1);
+  // a QB-only passing-TD override follows the QB into a superflex (OP, 7) slot
+  const q = MP.weightsFrom({ scoringSettings: { scoringItems: [{ statId: 4, points: 4, pointsOverrides: { 0: 6 } }] } });
+  assert.strictEqual(MP.weightsFor(q, 7, 'QB')[4], 6); assert.strictEqual(MP.weightsFor(q, 0, 'QB')[4], 6); assert.strictEqual(MP.weightsFor(q, 7, 'RB')[4], 4);
   const lad = [{ ser: 'KXNFLREC', ladder: L([['3+', 0.85], ['5+', 0.55], ['7+', 0.25]]) }];
   const te = MP.project(lad, { w, slot: 6, pos: 'TE', frac: 1 }), wrp = MP.project(lad, { w, slot: 4, pos: 'WR', frac: 1 });
   assert.ok(Math.abs(te.mean - wrp.mean * 1.5) < 0.2, `${te.mean} vs ${wrp.mean}`);
