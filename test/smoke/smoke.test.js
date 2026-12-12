@@ -350,6 +350,24 @@ test('CO-04: Settings takes a pasted league link, fills in its season, and offer
   expectClean(res);
 });
 
+test('RL-05 / RL-06: the full-shape fixture (as main.js builds it) renders every tab, its live game opens a GameCast that animates its own drive, with zero console errors', () => {
+  const full = JSON.parse(fs.readFileSync(path.join(FIX, 'snapshot-full.json'), 'utf8')), gid = full.games.find(g => g.state === 'in').id;
+  const res = run([
+    { send: 'snapshot-full.json', set: { 'sources.espn.lastOk': 'now', 'sources.nfl.lastOk': 'now', 'sources.kalshi.lastOk': 'now', 'sources.pm.lastOk': 'now' } },
+    { text: { sel: '#hero h1', includes: [full.me.name, full.op.name] } },
+    { text: { sel: '#newVer', includes: ['New version'] } },
+    ...TABS,
+    { click: '#nMatch' },
+    { click: `#games .gc[data-gid="${gid}"]` },
+    { exists: `.gcast[data-gcg="${gid}"]` },
+    { wait: 2000 },
+    { send: 'snapshot-full.json', as: 'string', set: { seq: full.seq + 1 } },
+    { wait: 500 },
+    { text: { sel: 'body', notRe: 'undefined|NaN' } }
+  ]);
+  expectClean(res);
+});
+
 test('all games final: hero shows FINAL and every tab renders', () => {
   const res = run([
     { send: 'snapshot-final.json' },

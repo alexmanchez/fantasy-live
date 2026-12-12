@@ -12,6 +12,10 @@ league 1330096, keep that league (`loadCfg`, `LEGACY_LEAGUE`). Each user's team 
 - `npm test` = unit tests (`node --test test/*.test.js`) + Electron smoke tests (`test/smoke`, real renderer in a hidden window fed
   sanitised snapshots from `test/fixtures`; fails on any console error). `npm run test:unit` runs only the unit tests.
   The smoke tests need a display: on Linux without one, `ELECTRON_DISABLE_SANDBOX=1 xvfb-run -a npm test`.
+  `test/fixtures/snapshot-full.json` is the snapshot main.js itself builds from the synthetic world in `test/fixtures/world.js` (invented
+  players, "Team A".."Team L", live / upcoming / final games, a bye, drives, Kalshi live data, props, market projections, D/ST model, season,
+  free agents). `test/fixture-shape.test.js` rebuilds it and fails when `buildSnapshot` emits a key the fixture lacks or drops one it has:
+  after a snapshot change run `node test/fixtures/make-full.js` and review the diff.
 - CI: `.github/workflows/ci.yml` runs on pull requests and pushes to main (syntax check, `npm audit --omit=dev`, unit tests, then the full suite under xvfb).
 - `npm run dist` builds the Windows installer (`dist/Fantasy-Live-Setup-<version>.exe`, electron-builder NSIS, unsigned);
   `npm run pack` builds the unpacked app. Pushing a tag `v<version>` (must match package.json) runs `.github/workflows/release.yml`:
