@@ -315,3 +315,106 @@ test('AN-09: the odds only move with the inputs: a 0.1-point projection change d
   const diff = Math.max(...A.standings.map(r => Math.abs(r.po - B.standings.find(x => x.id === r.id).po)));
   assert.ok(diff < 0.006, `playoff odds moved ${diff} on a 0.1-point change`);
 });
+
+test('CO-01: IDP, P and HC slots fill from the players\' ESPN eligibleSlots; superflex from the one table', () => {
+  const plan = SIM.slotPlan({ 0: 1, 7: 1, 10: 2, 15: 1, 20: 5 });
+  // two QBs (one to OP), three linebackers (two LB + one DP); a defender without eligibleSlots cannot fill an IDP slot
+  const pool = [{ pos: 1, v: 20 }, { pos: 1, v: 15 }, { pos: 11, v: 9, slots: [10, 15, 20] }, { pos: 11, v: 8, slots: [10, 15, 20] }, { pos: 11, v: 7, slots: [10, 15, 20] }, { pos: 99, v: 50 }];
+  assert.strictEqual(SIM.lineupSum(pool, plan), 20 + 15 + 9 + 8 + 7);
+  // a slot id that is not in the table is logged once and ignored, never fatal
+  const logs = []; SIM.slotPlan({ 0: 1, 24: 1 }, m => logs.push(m)); SIM.slotPlan({ 0: 1, 24: 1 }, m => logs.push(m));
+  assert.strictEqual(logs.length, 1);
+});
+
+// ---------- any-league readiness (CO-02, CO-03, CO-08, CO-10, CO-15) ----------
+const wbGame = (mp, a, b, extra = {}) => ({ matchupPeriodId: mp, playoffTierType: 'WINNERS_BRACKET', winner: 'UNDECIDED', home: { teamId: a }, away: { teamId: b }, ...extra });
+const overSide = (id, pts) => ({ id, act: pts, live: pts, varr: 0, leftN: 0, liveN: 0, doneN: 9 });
+
+test('CO-02: a two-week playoff round is not decided after its first week (the second week is still simulated)', () => {
+  const d = league({ n: 8, nPO: 4, regN: 10, cur: 11, roundLen: 2, playoff: [wbGame(11, 1, 4), wbGame(11, 2, 3)] });
+  d.settings.scheduleSettings.matchupPeriods = { 11: [11, 12], 12: [13, 14] };
+  // week 1 of 2 is over: seed 4 leads seed 1 by 3 points
+  const Z = sim(d, { liveMs: [{ h: overSide(1, 100), a: overSide(4, 103) }, { h: overSide(2, 110), a: overSide(3, 100) }] });
+  const g = Z.bracket.rounds[0].games.find(x => x.a === 1 || x.b === 1);
+  assert.ok(!g.done && g.live, 'still in progress');
+  const p1 = g.a === 1 ? g.p : 1 - g.p;
+  assert.ok(p1 > 0.3 && p1 < 0.95, `a 3-point lead with a week to go is not a lock (${p1})`);
+  assert.ok((g.a === 1 ? g.am : g.bm) > 150, 'the projection includes the second week');
+  assert.strictEqual(g.a === 1 ? g.as : g.bs, 100, 'the points so far travel beside the projection');
+  const fin1 = Z.standings.find(r => r.id === 1).fin;
+  assert.ok(fin1 > 0.3, `seed 1 keeps a real chance to reach the final (${fin1})`);
+  // in the round's last week the same scores decide it
+  d.scoringPeriodId = 12;
+  const Z2 = sim(d, { liveMs: [{ h: overSide(1, 200), a: overSide(4, 203) }, { h: overSide(2, 210), a: overSide(3, 200) }] });
+  assert.ok(Z2.bracket.rounds[0].games.every(x => x.done));
+  // a side that already carries the weeks to come (main.js: restN) is not given them twice
+  const d3 = league({ n: 8, nPO: 4, regN: 10, cur: 11, roundLen: 2, playoff: [wbGame(11, 1, 4), wbGame(11, 2, 3)] });
+  d3.settings.scheduleSettings.matchupPeriods = { 11: [11, 12], 12: [13, 14] };
+  const Z3 = sim(d3, { liveMs: [{ h: { ...overSide(1, 100), live: 230, varr: 576, restN: 1 }, a: { ...overSide(4, 103), live: 233, varr: 576, restN: 1 } }, { h: overSide(2, 110), a: overSide(3, 100) }] });
+  const g3 = Z3.bracket.rounds[0].games.find(x => x.a === 1 || x.b === 1);
+  assert.strictEqual(g3.a === 1 ? g3.am : g3.bm, 230);
+});
+
+test('CO-02: a two-week regular-season matchup sums both weeks and is not decided after week one', () => {
+  const d = league({ regN: 10, cur: 6 });
+  d.settings.scheduleSettings.matchupPeriods = { 6: [6, 7], 7: [8, 9] };
+  const ms = d.schedule.filter(m => m.matchupPeriodId === 6);
+  const Z = sim(d, { liveMs: ms.map(m => ({ h: overSide(m.home.teamId, 100), a: overSide(m.away.teamId, 101) })) });
+  for (const f of Z.weeks[6]) { assert.ok(!f.done); assert.ok(f.p > 0.05 && f.p < 0.95, `${f.p}`); assert.ok(f.hm > 150); }
+  const one = sim(league({ regN: 10, cur: 6 }));
+  const f7 = Z.weeks[7][0], o7 = one.weeks[7].find(x => x.h === f7.h && x.a === f7.a) || one.weeks[7][0];
+  assert.ok(f7.hm > 1.5 * o7.hm, 'a later two-week matchup is two weeks of points');
+  assert.ok(Math.abs(f7.hsd - Math.SQRT2 * o7.hsd) < 1e-6 || f7.hsd > o7.hsd);
+});
+
+test('CO-03: with divisions each division winner is seeded ahead of the wild cards', () => {
+  const mk = div => { const d = league({ regN: 10, cur: 10, nPO: 4 }); if (div) { d.settings.scheduleSettings.divisions = [{ id: 0, name: 'East' }, { id: 1, name: 'West' }]; for (const t of d.teams) t.divisionId = t.id <= 6 ? 0 : 1; } return d; };
+  const plain = sim(mk(false)), div = sim(mk(true));
+  const po = (Z, id) => Z.standings.find(r => r.id === id).po;
+  assert.ok(po(plain, 7) < 0.2, `without divisions the 7th-best team rarely gets in (${po(plain, 7)})`);
+  assert.ok(po(div, 7) + po(div, 8) > 0.95, 'one of the West leaders always gets in');
+  assert.ok(Math.abs(div.standings.reduce((s, r) => s + r.po, 0) - 4) < 1e-9);
+  assert.deepStrictEqual(div.divs[1], 0); assert.deepStrictEqual(div.divs[12], 1);
+  assert.ok(!('divs' in plain));
+  assert.ok(div.bracket.seeds.some(id => id >= 7), 'a West team is in the predicted bracket');
+  assert.ok(!plain.bracket.seeds.some(id => id >= 7));
+  // the "Standings if this week plays out" cut line counts the division winner too
+  const T = {}; for (const t of mk(true).teams) T[t.id] = { name: t.name, w: t.record.overall.wins, l: t.record.overall.losses, t: 0, pf: t.record.overall.pointsFor };
+  const ls = SIM.liveStandings(T, [], div);
+  assert.ok(ls.rows.slice(0, 2).some(r => r.id >= 7 && r.divWin));
+  // a single division, or more divisions than playoff spots, changes nothing
+  const one = mk(true); one.settings.scheduleSettings.divisions = [{ id: 0 }]; assert.ok(!('divs' in sim(one)));
+});
+
+test('CO-08: finished bracket games carry their real scores, not the predicted ones', () => {
+  const po = [wbGame(11, 3, 6, { winner: 'AWAY', home: { teamId: 3, totalPoints: 90 }, away: { teamId: 6, totalPoints: 130 } }), wbGame(11, 4, 5, { winner: 'HOME', home: { teamId: 4, totalPoints: 121.5 }, away: { teamId: 5, totalPoints: 99 } })];
+  const Z = sim(league({ nPO: 6, regN: 10, cur: 12, playoff: po }));
+  const r1 = Z.bracket.rounds[0].games, g = r1.find(x => x.a === 3 || x.b === 3);
+  assert.ok(g.done); assert.strictEqual(g.a === 3 ? g.as : g.bs, 90); assert.strictEqual(g.a === 6 ? g.as : g.bs, 130);
+  assert.ok(Z.bracket.rounds[1].games.every(x => !x.done && x.as == null), 'a future game has no score');
+});
+
+test('CO-10: a finished season is complete: real scores, rounds named by their weeks, no degraded notice', () => {
+  const po = [wbGame(11, 1, 4, { winner: 'HOME', home: { teamId: 1, totalPoints: 120 }, away: { teamId: 4, totalPoints: 100 } }), wbGame(11, 2, 3, { winner: 'AWAY', home: { teamId: 2, totalPoints: 95 }, away: { teamId: 3, totalPoints: 105 } }),
+    wbGame(12, 1, 3, { winner: 'AWAY', home: { teamId: 1, totalPoints: 111 }, away: { teamId: 3, totalPoints: 112 } })];
+  const d = league({ n: 8, nPO: 4, regN: 10, cur: 12, playoff: po });
+  d.scoringPeriodId = 18;   // ESPN's scoring period runs on past the last fantasy week
+  const Z = SIM.simulate({ d, proMap: proMap(), sims: 500 });
+  assert.strictEqual(Z.complete, true); assert.ok(!Z.degraded, Z.degraded);
+  assert.strictEqual(Z.bracket.champ, 3);
+  assert.deepStrictEqual(Z.bracket.rounds.map(r => r.name), ['Semifinal · Week 11', 'Final · Week 12']);
+  assert.ok(Z.bracket.rounds.flatMap(r => r.games).every(g => g.done && g.as > 0 && g.bs > 0));
+  assert.strictEqual(Z.standings.find(r => r.id === 3).champ, 1);
+  // the final not yet decided: not complete
+  const open = league({ n: 8, nPO: 4, regN: 10, cur: 12, playoff: [...po.slice(0, 2), wbGame(12, 1, 3)] });
+  assert.ok(!sim(open).complete);
+});
+
+test('CO-15: playoffTeamCount 0 is a league without playoffs: no bracket, title to the best record', () => {
+  const Z = sim(league({ nPO: 0 }));
+  assert.strictEqual(Z.nPO, 0); assert.strictEqual(Z.bracket, null);
+  assert.strictEqual(Z.standings.reduce((s, r) => s + r.po, 0), 0);
+  assert.ok(Math.abs(Z.standings.reduce((s, r) => s + r.champ, 0) - 1) < 1e-9);
+  const missing = league(); delete missing.settings.scheduleSettings.playoffTeamCount;
+  assert.strictEqual(sim(missing).nPO, 6, 'only a missing count defaults to 6');
+});
