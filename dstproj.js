@@ -96,13 +96,24 @@ function pmfFromLadder(ladder) {
   return norm(pm);
 }
 // A typical score distribution centred on an implied team total (from the spread/total medians).
+// AN-12: the Gaussian is multiplied by the score-frequency prior, which narrows it (a width of 9.5 gave a spread of about 7), so its width is
+// solved for as well: the result has mean mu and a standard deviation of SD_SCORE (real team-total ladders imply about 8.5 to 10).
+const sdOf = pm => { const m = meanOf(pm); return Math.sqrt(pm.reduce((a, p, k) => a + p * (k - m) * (k - m), 0)); };
+const meanPmf = new Map();
 function pmfFromMean(mu) {
   if (mu == null || !isFinite(mu)) return null;
-  mu = clamp(mu, 3, 50);
-  const at = c => norm(Array.from({ length: MAXS + 1 }, (_, k) => prior(k) * Math.exp(-Math.pow(k - c, 2) / (2 * SD_SCORE * SD_SCORE))));
-  let a = mu - 15, b = mu + 15;
-  for (let i = 0; i < 40; i++) { const c = (a + b) / 2, pm = at(c); if (!pm || meanOf(pm) < mu) a = c; else b = c; }
-  return at((a + b) / 2);
+  mu = Math.round(clamp(mu, 3, 50) * 100) / 100;
+  if (meanPmf.has(mu)) return meanPmf.get(mu).slice();
+  const at = (c, w) => norm(Array.from({ length: MAXS + 1 }, (_, k) => prior(k) * Math.exp(-Math.pow(k - c, 2) / (2 * w * w))));
+  const centred = w => { let a = mu - 80, b = mu + 40; for (let i = 0; i < 36; i++) { const c = (a + b) / 2, pm = at(c, w); if (!pm || meanOf(pm) < mu) a = c; else b = c; } return at((a + b) / 2, w); };
+  let lo = SD_SCORE * 0.5, hi = SD_SCORE * 8;
+  // near zero a spread of SD_SCORE cannot keep the mean (scores are never negative): there the width stops where the mean still holds
+  for (let i = 0; i < 24; i++) { const w = (lo + hi) / 2, pm = centred(w); if (pm && sdOf(pm) < SD_SCORE && Math.abs(meanOf(pm) - mu) < 0.05) lo = w; else hi = w; }
+  if (Math.abs(meanOf(centred(lo)) - mu) >= 0.05) lo = SD_SCORE * 0.5;
+  const pm = centred(lo);
+  if (meanPmf.size > 500) meanPmf.clear();
+  meanPmf.set(mu, pm);
+  return pm.slice();
 }
 // The ladder as shown on the D/ST page: each raw price with its source, and the cleaned value where it differs.
 function ladderOut(ladder) {
