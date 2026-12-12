@@ -112,7 +112,7 @@ function renderHero() {
   const mini = `<div class="sbmini" aria-hidden="true">${pill}<b class="ell">${a}</b><b class="sb-ms">${f1(me.act)}</b><span class="sb-mg ${mgCls}">${mgTxt.replace(' BY ', ' ')}</span><b class="sb-ms">${f1(op.act)}</b><b class="ell">${b}</b>${w != null ? `<span class="sb-mw"><span class="mut">Win</span> <b class="cme">${w}%</b></span>` : ''}</div>`;
   setH(el, `
     <h1 class="vh">${a} vs ${b}, week ${esc(d.week)}</h1>
-    <div class="sb-r1">${pill}<span class="sb-wk">Week ${esc(d.week)}</span>${wc}</div>
+    <div class="sb-r1">${pill}<span class="sb-wk">${esc(wkLabel(d))}</span>${wc}</div>
     <div class="sb-r2">
       <div class="sb-tm">${logo(me)}<div class="tmb"><div class="nm">${a}</div><div class="rc">${rec(me)}</div></div><span class="sb-sc ${lead ? 'lead' : 'trail'} cme-u">${f1(me.act)}</span></div>
       <div class="sb-mid"><span class="sb-mg ${mgCls}" role="status">${mgTxt}</span></div>

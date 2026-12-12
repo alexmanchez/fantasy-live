@@ -1105,6 +1105,15 @@ test('lineup rows at 1280 px: the game clock or kickoff is always whole; a bye s
   expectClean(res);
 });
 
+test('a two-week matchup: the scorebug names both weeks like the header', () => {
+  const res = run([
+    { send: 'snapshot-full.json', mut: `s.mpWeeks = [14, 15]; s.matchupPeriod = 14;` },
+    { text: { sel: '#hero .sb-wk', includes: ['Weeks 14-15 · week 1 of 2'] } },
+    { text: { sel: '#hero .sb-r1', notRe: '^Week 14' } }
+  ]);
+  expectClean(res);
+});
+
 test('one clock format ("Q3 8:12") on the matchup, the game cards, the Players and Free agents tabs', () => {
   const ESPN_CLOCK = '\\d:\\d\\d - (1st|2nd|3rd|4th)';
   const res = run([
