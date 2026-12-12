@@ -5,7 +5,8 @@
 
 import { setH, esc } from './core.js';
 
-export const termH = (label, text, cls = '', title = '') => `<span class="term${cls ? ' ' + cls : ''}" role="button" tabindex="0" data-pop="${esc(text)}" aria-expanded="false"${title ? ` title="${esc(title)}"` : ''}>${esc(label)}</span>`;
+// stop = false: not a Tab stop of its own (a term repeated on every row whose text is also reachable elsewhere; DS-07); still opens on click.
+export const termH = (label, text, cls = '', title = '', stop = true) => `<span class="term${cls ? ' ' + cls : ''}" role="button" tabindex="${stop ? 0 : -1}" data-pop="${esc(text)}" aria-expanded="false"${title ? ` title="${esc(title)}"` : ''}>${esc(label)}</span>`;
 
 let tip = null, anchor = null;
 function close(refocus) {

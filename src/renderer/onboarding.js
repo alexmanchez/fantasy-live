@@ -45,6 +45,7 @@ export function renderChrome(d) {
   setH($('youChip'), mine ? `You: ${esc(mine)}` : '');
   if (lg.shown != null && d.leagueId === lg.shown) lg.shown = null;
   maybeTour(d, a);
+  if (tour && tourBlocked() !== tour.blk) paintTour();   // a banner or the picker came up (or went away) mid-tour
 }
 
 /* ---------- hero states when there is no matchup to show ---------- */
@@ -107,7 +108,7 @@ function paintHero() { if (S && !S.me) setH($('hero'), emptyHero(S)); }
 
 /* called once a second while there is no matchup on screen: keeps the start-up and slow-loading messages current */
 export function refreshLive() {
-  if (!S) { setH($('hero'), `<div class="empty">${Date.now() - bootAt > LOADING_SLOW_MS ? 'No data has arrived yet. Press F5 to reload the app.' : 'Starting up…'}</div>`); return; }
+  if (!S) { setH($('hero'), `<div class="empty">${Date.now() - bootAt > LOADING_SLOW_MS ? 'Connecting. The app keeps trying by itself.' : 'Starting up…'}</div>`); return; }
   paintBanner(S, authOf(S));
   paintHero();
 }
@@ -123,7 +124,11 @@ let tour = null;
 const tourSeen = () => { try { return localStorage.getItem('fl.tour') === '1'; } catch { return true; } };
 
 const dialogShown = () => !$('modal').classList.contains('hid');
-function maybeTour(d, a) { if (!tour && a === 'ok' && !d.needTeam && !dialogShown() && (d.me || d.bye) && !tourSeen()) startTour(); }
+// The tour starts only on a good first screen: signed in, a team set, a matchup on screen, no banner (an error or a prompt) and no
+// dialog. It never covers the team picker or the banner (DS-06); if one comes up mid-tour the tour hides and waits.
+const bannerShown = () => !!$('banner').textContent.trim();
+const tourBlocked = () => dialogShown() || bannerShown() || !!(S && S.needTeam);
+function maybeTour(d, a) { if (!tour && a === 'ok' && !d.needTeam && d.myId != null && d.me && !(d.errors || []).length && !bannerShown() && !dialogShown() && !tourSeen()) startTour(); }
 export function startTour() {
   try { localStorage.setItem('fl.tour', '1'); } catch {}
   tour = { i: 0 }; paintTour();
@@ -135,7 +140,8 @@ function paintTour() {
   const a = tour && $(STEPS[tour.i][0]);
   if (!a) { tour = null; el.classList.add('hid'); setH(el, ''); return; }
   // never over a dialog or the team picker: the tour waits and comes back when they are gone
-  if (dialogShown() || (S && S.needTeam)) { el.classList.add('hid'); return; }
+  tour.blk = tourBlocked();
+  if (tour.blk) { el.classList.add('hid'); return; }
   const [, name, txt] = STEPS[tour.i], last = tour.i === STEPS.length - 1;
   a.classList.add('tour-on');
   setH(el, `<div class="tour-h">${tour.i + 1} of ${STEPS.length} · ${esc(name)}</div><p>${esc(txt)}</p><div class="tour-b">${last ? '<span></span>' : btn('tourSkip', 'Skip', 'link')}${btn('tourNext', last ? 'Done' : 'Next', 'primary')}</div>`);
@@ -175,7 +181,7 @@ export function initOnboarding() {
     if (e.target.id === 'onbLg') { if (e.key === 'Enter') { e.preventDefault(); act('lgSave'); } else if (e.key === 'Escape') act('lgCancel'); return; }
     if (!tour || !$('modal').classList.contains('hid')) return;
     if (e.key === 'Escape') endTour();
-    else if (e.key === 'Enter' && !e.target.closest('button, input, select, textarea, a')) act('tourNext');
+    else if (e.key === 'Enter' && !e.target.closest('button, input, select, textarea, a, [role="button"], [role="tab"], [tabindex]')) act('tourNext');
   });
   window.addEventListener('resize', () => { if (tour) paintTour(); });
   document.addEventListener('fldialog', () => { if (tour) paintTour(); });
