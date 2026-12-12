@@ -170,6 +170,19 @@ test('NFL scoreboard still on last week: its finished games are not this week\'s
   assert.deepStrictEqual(s.byGame || {}, {});
 });
 
+test('RL-13: a postponed game is not final: its players keep their projection; a cancelled one is final', async () => {
+  const ev = (name, desc) => ({ events: [{ id: '9', date: '2026-10-04T17:00Z', week: { number: 5 }, season: { type: 2 }, status: { type: { state: 'post', shortDetail: desc, name, description: desc } },
+    competitions: [{ competitors: [{ homeAway: 'home', team: { id: '6', abbreviation: 'DAL' }, score: '0' }, { homeAway: 'away', team: { id: '2', abbreviation: 'BUF' }, score: '0' }] }] }] });
+  const L = league(); for (const m of L.score.schedule) for (const sd of [m.home, m.away]) for (const e of sd.rosterForCurrentScoringPeriod.entries) e.playerPoolEntry.player.stats = [{ scoringPeriodId: 5, statSourceId: 1, appliedTotal: 14 }];
+  for (const m of L.score.schedule) for (const sd of [m.home, m.away]) sd.totalPointsLive = 0;
+  fresh(L); mode.nfl = ev('STATUS_POSTPONED', 'Postponed');
+  let s = await load(), p = s.me.S[0];
+  assert.strictEqual(p.g.state, 'PRE'); assert.strictEqual(p.g.ppd, true); assert.strictEqual(p.live, 14, 'the projection stays'); assert.strictEqual(p.liveSrc, 'espn');
+  fresh(L); mode.nfl = ev('STATUS_CANCELED', 'Canceled');
+  s = await load(); p = s.me.S[0];
+  assert.strictEqual(p.g.state, 'FINAL'); assert.strictEqual(p.live, 0);
+});
+
 test('a team with no opponent is a bye', async () => {
   fresh(league({ bye: true }));
   const s = await load();

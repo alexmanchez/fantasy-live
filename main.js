@@ -776,9 +776,11 @@ function proGame(proId, nflByAb, sp, now) {
   const g0 = nflByAb[ab], g = g0 && (g0.stype == null || g0.stype === 2) && (g0.wk == null || g0.wk === sp) ? g0 : null;
   if (g) {
     const home = g.home.ab === ab, o = home ? g.away : g.home;
-    const state = g.state === 'pre' ? 'PRE' : g.state === 'post' ? 'FINAL' : 'LIVE';
+    // RL-13: ESPN sends a postponed game as 'post'. It has not been played: its players keep their projection (a cancelled game is final).
+    const ppd = g.state === 'post' && /POSTPONED/.test(g.stName || '');
+    const state = g.state === 'pre' || ppd ? 'PRE' : g.state === 'post' ? 'FINAL' : 'LIVE';
     const kick = new Date(g.date).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
-    const G = { ab, gid: g.id, state, frac: fracLeft(g), kick, kickTs: new Date(g.date).getTime(), vs: (home ? 'vs ' : '@') + o.ab, clock: g.detail };
+    const G = { ab, gid: g.id, state, frac: ppd ? 1 : fracLeft(g), kick, kickTs: new Date(g.date).getTime(), vs: (home ? 'vs ' : '@') + o.ab, clock: g.detail, ...(ppd ? { ppd: true } : {}) };
     if (state === 'LIVE') {   // for the live D/ST model: the opponent's score now and, when fresh spread/total ladders are cached, its implied final score
       G.oppPts = Number(o.score) || 0;
       const lc = g.kalshi && lineCache[g.kalshi.suffix], ln = lc && lc.v && now - lc.t < 120000 ? MPR.applyScore(lc.v, g) : null, f = ln && (home ? ln.away : ln.home);
@@ -1332,6 +1334,7 @@ function resetLeagueData(why) {
 //              league this account has loaded before: the sign-in has expired, CO-11; 'notMember' only for a league it never loaded).
 //              leagueId is null while no league is chosen. seasonAuto: the season setting is "auto". seasonBack: season on auto, ESPN had no
 //              league for the auto season, so seasonYear is the season before (CO-12); with auth 'leagueNotFound' both seasons were tried.
+//   player.g   ppd: true for a game ESPN lists as postponed: state 'PRE', frac 1, the projection kept (a cancelled game is 'FINAL'; RL-13).
 //   update     { v, url } when GitHub has a newer release than this app (update.js; checked at start and every 6 h); absent otherwise.
 async function buildSnapshot() {
   const t0 = Date.now();
