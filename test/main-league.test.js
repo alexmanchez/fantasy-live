@@ -7,6 +7,7 @@ const Module = require('module'), fs = require('fs'), os = require('os'), path =
 const net = require('../net');
 
 const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'fl-main-'));
+fs.writeFileSync(path.join(userData, 'config.json'), JSON.stringify({ leagueId: 1330096, season: 0 }));   // there is no default league (CO-04): the tests pick one
 let readyCb = null; const handlers = {};
 // The app reads the cookie jar once and again only after a cookie change (RL-12): assigning `cookies` here counts as that change.
 let jar = [], ckReads = 0, ckChanged = null, sysOnline = true;
