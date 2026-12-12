@@ -45,7 +45,7 @@ your sign-in and settings.
 ## Release (owner)
 1. Bump `version` in `package.json` and commit it.
 2. `git tag vX.Y.Z && git push origin vX.Y.Z` (the tag must equal the package.json version with a leading `v`, or the build fails).
-3. GitHub Actions runs the whole test suite (unit tests and the Electron smoke tests, on Linux and again on macOS), builds the Windows installer and the macOS disk image and attaches both to a new Release.
+3. GitHub Actions runs the whole test suite (unit tests and the Electron smoke tests; the unit tests again on Windows and macOS), builds the Windows installer and the macOS disk image and attaches both to a new Release.
    To rehearse without publishing, run the Release workflow by hand (Actions > Release > Run workflow): it stops after uploading the installer as a workflow artifact. Check with `gh release view vX.Y.Z` (or `gh run watch`).
 
 To build locally: `npm run dist` writes `dist/Fantasy-Live-Setup-<version>.exe`; `npm run dist:mac` (on a Mac only) writes `dist/Fantasy-Live-<version>-mac.dmg`; `npm run pack` makes an unpacked app in `dist/win-unpacked`.

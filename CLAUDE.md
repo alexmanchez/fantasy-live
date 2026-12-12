@@ -21,7 +21,7 @@ league 1330096, keep that league (`loadCfg`, `LEGACY_LEAGUE`). Each user's team 
   `npm run dist:mac` (macOS only) the Mac disk image (`dist/Fantasy-Live-<version>-mac.dmg`, universal, ad-hoc signed, not notarised:
   Gatekeeper's "Open Anyway" once). `npm run pack` builds the unpacked app. On macOS main.js sets a minimal app menu (`macMenu`: Quit,
   clipboard roles for the sign-in form, Cmd+R refresh, full screen); Windows has none. Pushing a tag `v<version>` (must match package.json)
-  runs `.github/workflows/release.yml`: full suite on ubuntu, then the installer on windows and the full suite + disk image on macos, then
+  runs `.github/workflows/release.yml`: full suite on ubuntu, then the installer on windows and the unit tests + disk image on macos, then
   a separate job (the only one with `contents: write`) publishes the GitHub Release with `gh`, its body `.github/RELEASE_NOTES.md`
   (install steps for leaguemates) above the generated notes. Run by hand it stops at the installer artifacts (dry run).
   Tags can't be pushed from the cloud sandbox: push them from Alex's PC.

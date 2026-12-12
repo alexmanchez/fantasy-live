@@ -130,9 +130,6 @@ app.whenReady().then(async () => {
   const win = new BrowserWindow({ width: 1500, height: 940, show: false, backgroundColor: '#0a0b0d',
     webPreferences: { preload: path.join(ROOT, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } });
   win.setMenuBarVisibility(false);
-  // macOS draws no frames for a window that was never shown (requestAnimationFrame stops), so the GameCast loop could not run there:
-  // show it without focus and fully transparent instead. Linux and Windows keep the hidden window.
-  if (process.platform === 'darwin') { win.setOpacity(0); win.showInactive(); }
   win.webContents.session.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (_d, cb) => { blocked++; cb({ cancel: true }); });
   win.webContents.on('console-message', (...a) => {
     // Electron 45 still passes the positional args (event, level, message, line, sourceId; level 3 is error); from 47 only the event object, read here too

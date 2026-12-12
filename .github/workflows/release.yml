@@ -100,12 +100,10 @@ jobs:
 
       - run: npm ci
 
-      # The whole suite on macOS too (real renderer; macOS runners have a display): the only Mac check before a leaguemate's.
-      - name: Download the Electron binary
-        run: node node_modules/electron/install.js
-
-      - name: Full suite on macOS
-        run: npm test
+      # Unit tests on macOS, as on Windows (they load main.js on darwin, menu included). The Electron smoke tests run on Linux in the
+      # test job: their hidden window gets no animation frames on macOS, and the runner's small screen clamps a shown one, so there
+      # they would test the runner, not the app.
+      - run: npm run test:unit
 
       # No Apple Developer ID: the app is ad-hoc signed ("identity": "-" in package.json), not notarised. Gatekeeper asks once
       # (System Settings > Privacy & Security > Open Anyway). CSC_IDENTITY_AUTO_DISCOVERY=false keeps a runner keychain out of it.
