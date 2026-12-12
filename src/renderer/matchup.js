@@ -23,7 +23,7 @@ export function render() {
   const d = S;
   const steps = [
     ['chrome', () => renderChrome(d)],
-    ['crumb', () => { $('crumb').textContent = d.week ? `${d.leagueName || 'League'} · Week ${d.week}` : 'NFL live'; }],
+    ['crumb', () => { $('crumb').textContent = d.week ? `${d.leagueName || 'League'} · ${wkLabel(d)}` : 'NFL live'; }],
     ['viewing', renderViewing], ['strip', renderStrip], ['hero', renderHero], ['feed', renderFeed], ['ticker', renderTicker], ['lineups', renderH2H],
     ['market', renderMarket], ['modal', refreshModal], ['props', renderProps], ['insights', renderInsights], ['league', renderLeague], ['games', renderGames], ['secnav', renderSecNav],
     ['players', () => { if (view === 'players') renderPlayers(); }],
@@ -58,6 +58,12 @@ function projCol(t) {
 }
 const part = (name, t) => { const b = []; if (t.liveN) b.push(`${t.liveN} playing`); if (t.leftN) b.push(`${t.leftN} to play`); return `${name}: ${b.join(', ') || 'none left'}`; };
 
+// The header's week: the NFL week (snap.week), and "Weeks 14-15 · week 1 of 2" for a matchup that spans several weeks.
+const mpOf = d => d.matchupPeriod ?? d.week;
+function wkLabel(d) {
+  const w = d.mpWeeks;
+  return Array.isArray(w) && w.length > 1 ? `Weeks ${w[0]}-${w[w.length - 1]} · week ${Math.max(1, w.indexOf(d.week) + 1)} of ${w.length}` : `Week ${d.week}`;
+}
 // the three states of a game for my players, as shape as well as colour: live = filled circle, done = filled square, upcoming = hollow circle
 const DOT = { LIVE: ['live', 'playing now'], PRE: ['pre', 'yet to play'], FINAL: ['done', 'done'], BYE: ['done', 'bye'] };
 function renderHero() {
@@ -65,7 +71,7 @@ function renderHero() {
   if (!d.me) { setH(el, emptyHero(d)); return; }
   const me = d.me, op = d.op, mine = !viewingOther(d), all = [...me.S, ...op.S];
   const anyLive = all.some(x => x.g.state === 'LIVE');
-  const allDone = all.length > 0 && all.every(x => x.g.state === 'FINAL' || x.g.state === 'BYE');
+  const allDone = !(d.weeksLeft > 0) && all.length > 0 && all.every(x => x.g.state === 'FINAL' || x.g.state === 'BYE');   // a two-week matchup is not over after its first week
   // between game windows (some starters done, some still to play, none live) the matchup is in progress, not upcoming
   const begun = all.some(x => x.g.state === 'FINAL');
   const pill = anyLive ? `<span class="pill"><i></i>LIVE</span>` : allDone ? `<span class="pill off"><i></i>FINAL</span>` : `<span class="pill off"><i></i>${begun ? 'IN PROGRESS' : 'UPCOMING'}</span>`;
@@ -96,7 +102,7 @@ function renderHero() {
 
 const ord = x => ({ LIVE: 0, PRE: 1, FINAL: 2, BYE: 3 }[x.g.state] ?? 4);
 // Every starter of both teams is done (final or on bye): the matchup is decided and nothing is "needed" any more.
-const matchupDone = d => { const all = [...d.me.S, ...d.op.S]; return all.length > 0 && all.every(x => x.g.state === 'FINAL' || x.g.state === 'BYE'); };
+const matchupDone = d => { const all = [...d.me.S, ...d.op.S]; return !(d.weeksLeft > 0) && all.length > 0 && all.every(x => x.g.state === 'FINAL' || x.g.state === 'BYE'); };
 // "Final: you won by 12.3" (escaped html; team names when another matchup is being viewed)
 function resultText(d) {
   const diff = d.me.act - d.op.act, a = esc(d.me.name), b = esc(d.op.name);
@@ -157,11 +163,13 @@ function renderLeague() {
   if (d.standingsOff) { setH($('standings'), `<div class="h"><span>Standings if this week plays out</span></div><div class="mut">Regular season is over. See the Season tab for the playoff picture.</div>`); return; }
   // records as W-L, with -T only when there is a tie
   const rec = (w, l, t) => w == null ? '–' : `${w}-${l}${t > 0 ? '-' + t : ''}`;
-  setH($('standings'), `<div class="h"><span>Standings if this week plays out</span><span class="sm hsub">top ${d.playoff} make it · ties broken by points for</span></div><table class="stbl"><thead><tr><th>#</th><th>Team</th><th class="r"${d.week > 1 ? ` title="Record after week ${d.week - 1}"` : ''}>Now</th><th class="r"${d.week ? ` title="Record if week ${d.week} ends as projected"` : ''}>Projected</th><th class="r" title="Season points for, with this week's projection added">Projected PF</th><th class="r" title="Season points against, with this week's opponent's projection added">Projected PA</th></tr></thead><tbody>${d.standings.map((r, i) => `<tr class="${r.id === d.myId ? 'me-row' : ''} ${i === d.playoff - 1 ? 'cut' : ''}"><td>${i + 1}</td><td><span class="tnm">${teamLogo(byId[r.id] || r)}<span class="ell">${esc(r.name)}</span></span></td><td class="r mut nw">${rec(r.w, r.l, r.t)}</td><td class="r nw"><b>${rec(r.pw, r.pl, r.pt)}</b></td><td class="r">${fmt1(r.pf)}</td><td class="r mut">${fmt1(r.pa)}</td></tr>`).join('')}</tbody></table>`);
+  setH($('standings'), `<div class="h"><span>Standings if this week plays out</span><span class="sm hsub">${d.playoff ? `top ${d.playoff} make it · ` : ''}ties broken by points for</span></div><table class="stbl"><thead><tr><th>#</th><th>Team</th><th class="r"${mpOf(d) > 1 ? ` title="Record after matchup ${mpOf(d) - 1}"` : ''}>Now</th><th class="r"${mpOf(d) ? ` title="Record if matchup ${mpOf(d)} ends as projected"` : ''}>Projected</th><th class="r" title="Season points for, with this week's projection added">Projected PF</th><th class="r" title="Season points against, with this week's opponent's projection added">Projected PA</th></tr></thead><tbody>${d.standings.map((r, i) => `<tr class="${r.id === d.myId ? 'me-row' : ''} ${i === d.playoff - 1 ? 'cut' : ''}"><td>${i + 1}</td><td><span class="tnm">${teamLogo(byId[r.id] || r)}<span class="ell">${esc(r.name)}</span></span></td><td class="r mut nw">${rec(r.w, r.l, r.t)}</td><td class="r nw"><b>${rec(r.pw, r.pl, r.pt)}</b></td><td class="r">${fmt1(r.pf)}</td><td class="r mut">${fmt1(r.pa)}</td></tr>`).join('')}</tbody></table>`);
 }
 
 /* ---------- head-to-head lineup ---------- */
-const SLOT_ORD = ['QB', 'RB', 'WR', 'TE', 'FLEX', 'D/ST', 'K'];
+// Lineup rows in this slot order; a slot label not listed here (an unknown ESPN slot, "Slot 24") follows at the end, never dropped.
+const SLOT_ORD = ['QB', 'TQB', 'RB', 'RB/WR', 'WR', 'WR/TE', 'TE', 'FLEX', 'OP', 'DT', 'DE', 'DL', 'LB', 'CB', 'S', 'DB', 'DP', 'D/ST', 'K', 'P', 'HC'];
+const slotOrder = (a, b) => [...SLOT_ORD, ...[...new Set([...a, ...b].map(x => x.slotName))].filter(n => !SLOT_ORD.includes(n))];
 export function mktTip(m) {
   const from = Array.isArray(m.coverage) ? m.coverage.filter(c => c.src === 'market').map(c => c.label) : m.cov || [];
   return `Market-implied from Kalshi props (${from.join(', ')}); everything else from ESPN. P10–P90 is the range 80% of simulated outcomes fall in.`;
@@ -231,7 +239,7 @@ function renderH2H() {
   $('tBench').onclick = () => { showBench = !showBench; renderH2H(); };
 }
 function h2hTable(me, op, bench) {
-  const rows = pairs(me.S, op.S, SLOT_ORD);
+  const rows = pairs(me.S, op.S, slotOrder(me.S, op.S));
   const cls = x => { const p = x && phase(x); return p && p.c === 'RZ' ? 'rz' : p && p.c === 'FIELD' ? 'of' : ''; };
   const row = ([sl, a, b], bench) => `<tr class="${a && a.g.state === 'LIVE' || b && b.g.state === 'LIVE' ? 'lv' : ''}">${pcell(a, false).replace('<td class="pc2', `<td class="${cls(a)} pc2`)}<td class="sl">${esc(bench ? 'BN' : sl)}</td>${pcell(b, true).replace('<td class="pc2', `<td class="${cls(b)} pc2`)}</tr>`;
   const bn = [];
@@ -364,7 +372,7 @@ export function focusTeam(tid) {
 function stripStatus(m) {
   const all = [...(m.h.S || []), ...(m.a.S || [])];
   if (all.some(x => x.g.state === 'LIVE')) return ['live', 'live'];
-  if (all.length && all.every(x => x.g.state === 'FINAL' || x.g.state === 'BYE')) return ['done', 'final'];
+  if (!(S.weeksLeft > 0) && all.length && all.every(x => x.g.state === 'FINAL' || x.g.state === 'BYE')) return ['done', 'final'];
   return ['pre', 'upcoming'];
 }
 function renderStrip() {

@@ -743,3 +743,41 @@ test('final game rows: every player chip is shown whole (SW-10)', () => {
   ]);
   expectClean(res);
 });
+
+test('CO-01: superflex, IDP and unknown-slot starters appear in the Lineups table under their own slot names', () => {
+  const res = run([
+    { send: 'snapshot-live.json', mut: `s.me.S[0].slotName = 'OP'; s.me.S.push({ ...s.me.S[1], id: 990001, n: 'I. Defender', pos: 'LB', slotName: 'LB' }); s.op.S.push({ ...s.op.S[1], id: 990002, n: 'U. Known', pos: 'LB', slotName: 'Slot 24' });` },
+    { text: { sel: '#h2h table.h2h', includes: ['OP', 'LB', 'Slot 24', 'I. Defender', 'U. Known'] } },
+    { eval: `[...document.querySelectorAll('#h2h table.h2h tbody tr td.sl')].map(t => t.textContent).filter(t => t === 'LB' || t === 'Slot 24' || t === 'OP').length === 3` }
+  ]);
+  expectClean(res);
+});
+
+test('CO-02 / CO-09: a two-week matchup is not FINAL after its first week, and the header names both weeks', () => {
+  const res = run([
+    { send: 'snapshot-final.json', mut: `s.matchupPeriod = s.week; s.mpWeeks = [s.week, s.week + 1]; s.weeksLeft = 1;` },
+    { text: { sel: '#hero .pill', notRe: 'FINAL' } },
+    { text: { sel: '#crumb', re: 'Weeks [0-9]+-[0-9]+ · week 1 of 2' } }
+  ]);
+  expectClean(res);
+});
+
+test('CO-10 / CO-08: after the championship the Season tab shows the champion and the real scores, no paused notice', () => {
+  const res = run([
+    { send: 'w4a-snapshot-postseason.json' },
+    { click: '#nSeason' },
+    { text: { sel: '#vSeason', includes: ['Season complete', 'Champion', 'Team C', '115.9', '112.4', '121.7'], re: '[Ww][Ee][Ee][Kk] 17', notRe: 'paused|NaN|undefined|where you finish|%' } }
+  ]);
+  expectClean(res);
+});
+
+test('CO-14: viewing another matchup, the Players filter and the ticker use that matchup, not "Mine" / "your"', () => {
+  const v = JSON.parse(fs.readFileSync(path.join(FIX, 'u2-viewing.json'), 'utf8'));
+  const res = run([
+    { send: 'u2-viewing.json', mut: 's.feed = [];' },
+    { click: '#nPlayers' },
+    { text: { sel: '#vPlayers .pfbar', includes: [v.me.name, v.op.name], notRe: 'Mine|Opponent' } },
+    { text: { sel: '#ticker2', re: 'this matchup', notRe: 'your matchup' } }
+  ]);
+  expectClean(res);
+});

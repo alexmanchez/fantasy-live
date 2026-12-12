@@ -23,10 +23,9 @@ let cfg = { ...DEF };
 let win = null, loginWin = null, timer = null, busy = false, again = false, prevSnap = null, seq = 0, epoch = 0;
 let proMap = null, proSp = null, stCache = null, lastH = null;
 let scoreC = null, nflC = null, kalC = null, fantasyErr = null, curSwid = null, lastCk = { s2: '', swid: '' }, seasonTried = 0;
-const lastAct = {}; const feed = []; let focusTid = null; let scoreW = null; const sxById = {};
+const lastAct = {}; const feed = []; let focusTid = null; let scoreW = null; const sxById = {}, eligById = {};
 const pmCache = {};
 
-const SLOT = { 0: 'QB', 2: 'RB', 4: 'WR', 6: 'TE', 16: 'D/ST', 17: 'K', 23: 'FLEX', 20: 'BN', 21: 'IR' };
 const POS = { 1: 'QB', 2: 'RB', 3: 'WR', 4: 'TE', 5: 'K', 16: 'D/ST' };
 const PRO = { 1: 'ATL', 2: 'BUF', 3: 'CHI', 4: 'CIN', 5: 'CLE', 6: 'DAL', 7: 'DEN', 8: 'DET', 9: 'GB', 10: 'TEN', 11: 'IND', 12: 'KC', 13: 'LV', 14: 'LAR', 15: 'MIA', 16: 'MIN', 17: 'NE', 18: 'NO', 19: 'NYG', 20: 'NYJ', 21: 'PHI', 22: 'ARI', 23: 'PIT', 24: 'LAC', 25: 'SF', 26: 'SEA', 27: 'TB', 28: 'WSH', 29: 'CAR', 30: 'JAX', 33: 'BAL', 34: 'HOU' };
 const KAL = { JAX: 'JAC', WSH: 'WAS' };
@@ -710,7 +709,7 @@ function buildFA(F, nfl, nflByAb, kal) {
   const counts = mine && lineupCounts();
   if (counts) for (const [k, n] of Object.entries(counts)) {
     const slot = Number(k); if (slot === 20 || slot === 21 || !(n > 0)) continue;
-    for (let i = mine.S.filter(p => p.slot === slot).length; i < n; i++) starters.push({ id: null, n: '', pid: null, slot, slotName: SLOT[slot] || 'FLEX', state: 'PRE', val: 0, empty: true });
+    for (let i = mine.S.filter(p => p.slot === slot).length; i < n; i++) starters.push({ id: null, n: '', pid: null, slot, slotName: FA.slotName(slot), state: 'PRE', val: 0, empty: true });
   }
   const ctx = { rows: faC.rows, sp: F.sp, w: scoreW, scoringItems: stCache && stCache.v.settings && stCache.v.settings.scoringSettings && stCache.v.settings.scoringSettings.scoringItems,
     gameOf: id => proGame(id, nflByAb, F.sp, now),
@@ -765,6 +764,8 @@ function proGame(proId, nflByAb, sp, now) {
   return { ab, gid: null, state, frac: state === 'PRE' ? 1 : state === 'FINAL' ? 0 : Math.max(0.05, 1 - hrs / 3.15), kick: new Date(pg.date).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }), vs: (pg.homeProTeamId === proId ? 'vs ' : '@') + (op ? op.ab : '?'),
     sched: op ? { date: pg.date, home: pg.homeProTeamId === proId ? ab : op.ab, away: pg.homeProTeamId === proId ? op.ab : ab } : null };
 }
+// W-L, and -T only when the team has a tie
+const recOf = t => `${t.w}-${t.l}${t.t > 0 ? '-' + t.t : ''}`;
 // Sync half: turns the last good ESPN data plus the current NFL games into the league model. Runs every tick.
 function assembleFantasy(raw, ck, nflByAb) {
   const { st, d, sp } = raw;
@@ -800,7 +801,8 @@ function assembleFantasy(raw, ck, nflByAb) {
     const { live, src: liveSrc, model: liveModel } = LP.playerLive({ pos: POS[p.defaultPositionId], out, act, proj, g, name: p.fullName, dst: g.state === 'LIVE' && p.defaultPositionId === 16 ? { w: dstW, ap: a && a.appliedStats, ast: a && a.stats, st: pr && pr.stats } : null });
     const brk = breakdown(POS[p.defaultPositionId], a);
     sxById[p.id] = { a: pick(a), pr: pick(pr) };
-    return { id: p.id, brk, n: short(p.fullName || '?'), full: p.fullName || '?', pid: p.defaultPositionId, pos: POS[p.defaultPositionId] || '', slot: e.lineupSlotId, slotName: SLOT[e.lineupSlotId] || '', act, proj, live, liveSrc, ...(liveModel ? { liveModel } : {}), rem: Math.max(0, live - act), g, out, inj: p.injuryStatus || '', head: p.id > 0 ? `https://a.espncdn.com/i/headshots/nfl/players/full/${p.id}.png` : `https://a.espncdn.com/i/teamlogos/nfl/500/${(proMap[p.proTeamId] && proMap[p.proTeamId].ab || PRO[p.proTeamId] || '').toLowerCase()}.png` };
+    if (Array.isArray(p.eligibleSlots)) eligById[p.id] = p.eligibleSlots;   // ESPN's own slot list: the lineup alerts match IDP slots through it
+    return { id: p.id, brk, n: short(p.fullName || '?'), full: p.fullName || '?', pid: p.defaultPositionId, pos: POS[p.defaultPositionId] || FA.posFromSlots(p.eligibleSlots), slot: e.lineupSlotId, slotName: FA.slotName(e.lineupSlotId), act, proj, live, liveSrc, ...(liveModel ? { liveModel } : {}), rem: Math.max(0, live - act), g, out, inj: p.injuryStatus || '', head: p.id > 0 ? `https://a.espncdn.com/i/headshots/nfl/players/full/${p.id}.png` : `https://a.espncdn.com/i/teamlogos/nfl/500/${(proMap[p.proTeamId] && proMap[p.proTeamId].ab || PRO[p.proTeamId] || '').toLowerCase()}.png` };
   };
   const side = s => {
     if (!s) return null;
@@ -811,15 +813,24 @@ function assembleFantasy(raw, ck, nflByAb) {
       varr: S.reduce((a, x) => a + (x.rem > 0 ? Math.pow(0.5 * x.rem + 2.5, 2) : 0), 0),
       leftN: S.filter(x => x.g.state === 'PRE').length, liveN: S.filter(x => x.g.state === 'LIVE').length, doneN: S.filter(x => x.g.state === 'FINAL' || x.g.state === 'BYE').length };
   };
+  // A matchup period may span several scoring periods (two-week playoff rounds, two-week matchups): scheduleSettings.matchupPeriods
+  // maps it to its NFL weeks. In a week before the last one, each side gets one more week of its current starters' ESPN projection and
+  // one week of spread (the Season tab's sd, else 24) per week still to come, so the matchup is never decided after its first week.
+  const ss = (st.settings && st.settings.scheduleSettings) || {}, mpW = ss.matchupPeriods && ss.matchupPeriods[mp];
+  const mpWeeks = Array.isArray(mpW) && mpW.length ? mpW.map(Number) : [sp], restN = mpWeeks.filter(w => w > sp).length;
+  const restSd = (seasonCache && seasonCache.sd) || 24;
+  const rest = s => { if (!s || !restN) return; const wk = s.S.reduce((t, x) => t + (x.out ? 0 : Number(x.proj) || 0), 0); s.restN = restN; s.restMean = restN * wk; s.live += s.restMean; s.varr += restN * restSd * restSd; };
   const ms = (d.schedule || []).filter(m => m.matchupPeriodId === mp).map(m => {
     const h = side(m.home), a = side(m.away);
     if (h) h.act = Math.max(h.act, h.sumAct); if (a) a.act = Math.max(a.act, a.sumAct);
     if (h) h.live = LP.teamLive(h.S, h.act); if (a) a.live = LP.teamLive(a.S, a.act);   // the one team "projected" total
+    rest(h); rest(a);
     let wp = 0.5, sd = 0;
     if (h && a) { sd = Math.sqrt(h.varr + a.varr); const diff = h.live - a.live; wp = sd < 0.5 ? (diff > 0 ? 1 : diff < 0 ? 0 : 0.5) : phi(diff / sd); }
     return { h, a, wp, sd };
   });
-  return { sp, mp, teams, myId, ms, playoff: (st.settings && st.settings.scheduleSettings && st.settings.scheduleSettings.playoffTeamCount) || 6, leagueName: (st.settings && st.settings.name) || '' };
+  // playoffTeamCount 0 is a league without playoffs (only a missing count defaults to 6)
+  return { sp, mp, mpWeeks, restN, teams, myId, ms, playoff: typeof ss.playoffTeamCount === 'number' ? ss.playoffTeamCount : 6, leagueName: (st.settings && st.settings.name) || '' };
 }
 
 // ---------- point-change feed: the play behind a change ----------
@@ -1175,7 +1186,7 @@ const watchOnline = () => { const on = online(); if (on && !wasOnline) wake('bac
 //   per player or ticker the user opened: bioCache, logCache, mhCache
 //       -> dropped when older than CACHE_IDLE_MS / 10 minutes, and never more than CACHE_MAX_N entries.
 // histMem (win-probability series) drops series with no point in CACHE_IDLE_MS (re-read from disk if wanted again); sxById (per-player
-// stat lines) is rebuilt when the fantasy week changes. Bounded elsewhere: feed (FEED_MAX), lastAct (cleared each week), net.js hosts
+// stat lines) and eligById (per-player ESPN eligibleSlots) are rebuilt when the fantasy week changes. Bounded elsewhere: feed (FEED_MAX), lastAct (cleared each week), net.js hosts
 // (a fixed handful), the *Busy / *Queued maps (deleted when their request ends), the log files (logfile.js).
 const CACHE_IDLE_MS = 6 * 3600000, CACHE_MAX_N = 300;
 let sweptSp = null;
@@ -1192,7 +1203,7 @@ function sweepCaches() {
   for (const o of [bioCache, logCache, mhCache]) cap(o, CACHE_MAX_N);
   for (const k in histMem) { const h = histMem[k], last = h[h.length - 1]; if (!histRw[k] && (!last || now - last.t > CACHE_IDLE_MS)) delete histMem[k]; }
   const sp = scoreC ? scoreC.sp : null;
-  if (sp !== sweptSp) { if (sweptSp != null) for (const k in sxById) delete sxById[k]; sweptSp = sp; }
+  if (sp !== sweptSp) { if (sweptSp != null) for (const o of [sxById, eligById]) for (const k in o) delete o[k]; sweptSp = sp; }
 }
 
 // Forget everything that belongs to the previous league, season or account (league/season change, logout, account switch).
@@ -1201,7 +1212,7 @@ function resetLeagueData(why) {
   stCache = null; proMap = null; proSp = null; seasonCache = null; scoreC = null; lastH = null; fantasyErr = null; faC = null; faView = null; faErr = null; faCtx = null; faOpenId = null;
   for (const k in espnBad) delete espnBad[k];
   feed.length = 0; feedWeek = null; feedPrimed = false; focusTid = null; prevSnap = null;
-  for (const o of [lastAct, histMem, logCache, sxById]) for (const k in o) delete o[k];
+  for (const o of [lastAct, histMem, logCache, sxById, eligById]) for (const k in o) delete o[k];
   for (const k in histRw) { clearTimeout(histRw[k]); delete histRw[k]; }
   Object.assign(SRC.espn, { ok: true, lastOk: null, err: null, fails: 0, failAt: 0 });
   LOG('league data reset:', why);
@@ -1252,7 +1263,14 @@ function resetLeagueData(why) {
 //   props      { me, op }: one row per starter who has prop items, { id, n, pos, slot, head, ab, state, clock, kick, act, box }. The items themselves
 //              are NOT repeated here: they are propsById[id] (the same arrays used to travel twice, about 120 KB a second).
 //   season     adds assumptions (plain sentence on who is left out of the lineup), degraded ('playoff weeks beyond the NFL schedule' when set),
-//              rounds may differ in length (bracket.rounds[].name carries each round's weeks).
+//              rounds may differ in length (bracket.rounds[].name carries each round's weeks). Any-league additions (w4a): divs ({ teamId: divisionId },
+//              only when division winners are seeded first), complete (true once the championship is decided: every bracket game is real),
+//              bracket game as / bs (real score of a decided game, points so far of one in progress) and live (game in progress); nPO 0 = no playoffs.
+//   week       the NFL week (scoring period). matchupPeriod: the fantasy matchup period (keys of the win-chance history). mpWeeks: the NFL
+//              weeks of that matchup period; weeksLeft: how many come after this one (>0: the matchup is not over even when every starter
+//              is done; side.live and the win chance then include one week of ESPN's projection of the current starters per week left).
+//   player.slotName  from the one slot table (freeagents.js SLOTS): every ESPN slot has a label, an unknown id is "Slot N".
+//   me/op rec  W-L, plus -T when the team has a tie. playoff: playoffTeamCount (0 = no playoffs).
 //   gamelog rows for a K or D/ST add brk { head, items:[{ l, n, pts, text }] } when the weekly entry has appliedStats.
 //   fa         free agents (freeagents.js): { t (ms the ESPN list was read, null while loading), week, loading, err (plain string | null),
 //              pos (the positions the league's lineup can hold, e.g. ['QB','RB','WR','TE','K','D/ST'], or null when unknown), rows, dst }.
@@ -1317,12 +1335,12 @@ async function buildSnapshot() {
     const fid = (focusTid && F.ms.some(m => (m.h && m.h.id === focusTid) || (m.a && m.a.id === focusTid))) ? focusTid : F.myId;
     snap.focusId = fid;
     const my = fid == null ? null : F.ms.find(m => (m.h && m.h.id === fid) || (m.a && m.a.id === fid));
-    snap.week = F.mp; snap.leagueName = F.leagueName; snap.myId = F.myId; snap.needTeam = F.myId == null;
+    snap.week = F.sp; snap.matchupPeriod = F.mp; snap.mpWeeks = F.mpWeeks; snap.weeksLeft = F.restN; snap.leagueName = F.leagueName; snap.myId = F.myId; snap.needTeam = F.myId == null;
     snap.teams = Object.values(T).map(t => ({ id: t.id, name: t.name, abbrev: t.abbrev, logo: t.logo }));
     if (my && my.h && my.a) {
       const meHome = my.h.id === fid, me = meHome ? my.h : my.a, op = meHome ? my.a : my.h;
       const wp = meHome ? my.wp : 1 - my.wp;
-      const pack = (s) => ({ id: s.id, name: T[s.id].name, abbrev: T[s.id].abbrev, logo: T[s.id].logo, rec: `${T[s.id].w}-${T[s.id].l}`, streak: T[s.id].streak, act: s.act, live: s.live, espn: s.espnProj, leftN: s.leftN, liveN: s.liveN, doneN: s.doneN, sd: Math.sqrt(s.varr), S: s.S, bn: s.bn, winProb: s.winProb });
+      const pack = (s) => ({ id: s.id, name: T[s.id].name, abbrev: T[s.id].abbrev, logo: T[s.id].logo, rec: recOf(T[s.id]), streak: T[s.id].streak, act: s.act, live: s.live, espn: s.espnProj, leftN: s.leftN, liveN: s.liveN, doneN: s.doneN, sd: Math.sqrt(s.varr), S: s.S, bn: s.bn, winProb: s.winProb });
       snap.me = pack(me); snap.op = pack(op); snap.wp = wp;
       const key = `${cfg.season}-${cfg.leagueId}-${fid}-w${F.mp}-espn`;
       snap.hist = me.winProb != null ? histForSnap(pushHist(key, { t: snap.t, wp: me.winProb, me: me.act, op: op.act })) : [];
@@ -1332,7 +1350,7 @@ async function buildSnapshot() {
       for (const s of me.S) if (s.g.state === 'BYE' || (s.out && s.g.state === 'PRE')) alerts.push({ lvl: 'red', kind: s.g.state === 'BYE' ? 'bye' : 'out', n: s.n, slot: s.slotName });
       const used = new Set();
       for (const s of me.S.filter(x => x.g.state === 'PRE').sort((a, b) => a.live - b.live)) {
-        const best = me.bn.filter(b => b.g.state === 'PRE' && !b.out && !used.has(b.id) && (FA.ELIG[s.slot] || []).includes(b.pid) && b.proj > s.live + 1.5).sort((a, b) => b.proj - a.proj)[0];
+        const best = me.bn.filter(b => b.g.state === 'PRE' && !b.out && !used.has(b.id) && FA.canPlay(s.slot, b.pid, eligById[b.id]) && b.proj > s.live + 1.5).sort((a, b) => b.proj - a.proj)[0];
         if (best) { used.add(best.id); alerts.push({ lvl: 'warn', kind: 'swap', n: best.n, pts: best.proj, over: s.n, overPts: s.live, slot: s.slotName, d: best.proj - s.live }); }
       }
       for (const s of me.S) if (s.inj && !s.out && s.inj !== 'ACTIVE' && s.g.state === 'PRE') alerts.push({ lvl: 'warn', kind: 'inj', n: s.n, inj: s.inj });
@@ -1351,12 +1369,12 @@ async function buildSnapshot() {
       snap.byGame = byGame;
     }
     const slim = p => ({ id: p.id, brk: p.brk, n: p.n, full: p.full, pos: p.pos, slotName: p.slotName, act: p.act, proj: p.proj, live: p.live, liveSrc: p.liveSrc, g: p.g, head: p.head, out: p.out, inj: p.inj, box: p.box });
-    const sideOut = sd => ({ id: sd.id, name: T[sd.id].name, logo: T[sd.id].logo, rec: `${T[sd.id].w}-${T[sd.id].l}`, streak: T[sd.id].streak, act: sd.act, live: sd.live, espn: sd.espnProj, winProb: sd.winProb, S: sd.S.map(slim), bn: sd.bn.map(slim) });
+    const sideOut = sd => ({ id: sd.id, name: T[sd.id].name, logo: T[sd.id].logo, rec: recOf(T[sd.id]), streak: T[sd.id].streak, act: sd.act, live: sd.live, espn: sd.espnProj, winProb: sd.winProb, S: sd.S.map(slim), bn: sd.bn.map(slim) });
     snap.league = F.ms.filter(m => m.h && m.a).map(m => ({ h: sideOut(m.h), a: sideOut(m.a), wp: m.wp }));
     // point-change feed across the whole league
     const realM = F.ms.find(m => m.h && m.a && (m.h.id === F.myId || m.a.id === F.myId));
     const opId = realM ? (realM.h.id === F.myId ? realM.a.id : realM.h.id) : null;
-    if (feedWeek !== F.mp) feedRestore(F.mp);
+    if (feedWeek !== F.sp) feedRestore(F.sp);   // per NFL week: a two-week matchup starts each week's player points from zero
     const mOf = {}; for (const m of F.ms) if (m.h && m.a) { mOf[m.h.id] = [m.h, m.a]; mOf[m.a.id] = [m.a, m.h]; }
     // A change seen after a gap in the readings (sleep, outage: more than FEED_GAP_MS between two reads of the scores) or in the first
     // comparison after a restore covers plays nobody watched: it is a catch-up item, with no play guessed and nothing announced.

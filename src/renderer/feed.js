@@ -74,7 +74,7 @@ function tickerPlays(feed) {
 const head = `<div class="tkh"><span>FANTASY</span>BIG PLAYS</div>`;
 function drawTicker() {
   const tk = $('ticker2'); if (!tk) return;
-  if (!TK.q.length) { TK.tr = null; setH(tk, `${head}<div class="tview"><div class="tempty">${TK.list.length ? '' : 'No point updates in your matchup yet. New scoring plays will roll here.'}</div></div>`); return; }
+  if (!TK.q.length) { TK.tr = null; setH(tk, `${head}<div class="tview"><div class="tempty">${TK.list.length ? '' : `No point updates in ${viewingOther(S) ? 'this' : 'your'} matchup yet. New scoring plays will roll here.`}</div></div>`); return; }
   const before = tk._h;
   setH(tk, `${head}<div class="tview" tabindex="0" role="region" aria-label="Big plays ticker"><div class="ttrack" data-ks>${TK.q.map(e => {
     if (e.sp) return `<div class="tsp" id="${e.id}" style="width:${e.w}px"></div>`;
@@ -141,7 +141,7 @@ function wireTicker(tk) {
 // reduced motion: the same items as a plain row that scrolls by hand, no crawl
 function drawStaticTicker(F) {
   const tk = $('ticker2');
-  setH(tk, `${head}<div class="tview tview-static" tabindex="0" role="region" aria-label="Big plays ticker">${F.length ? `<div class="ttrack">${F.map(x => `<div class="${tickerCls(x)}" data-k="${esc(x.k)}" ${RB} data-pid="${esc(x.id)}">${tickerInner(x)}</div>`).join('')}</div>` : '<div class="tempty">No point updates in your matchup yet. New scoring plays will show here.</div>'}</div>`);
+  setH(tk, `${head}<div class="tview tview-static" tabindex="0" role="region" aria-label="Big plays ticker">${F.length ? `<div class="ttrack">${F.map(x => `<div class="${tickerCls(x)}" data-k="${esc(x.k)}" ${RB} data-pid="${esc(x.id)}">${tickerInner(x)}</div>`).join('')}</div>` : `<div class="tempty">No point updates in ${viewingOther(S) ? 'this' : 'your'} matchup yet. New scoring plays will show here.</div>`}</div>`);
 }
 // Settings > Display: "Show the Big Plays ticker" (on by default). Off removes the bar and the space reserved for it (theme.js sets the attribute before first paint).
 export const tickerOn = () => document.documentElement.dataset.ticker !== 'off';

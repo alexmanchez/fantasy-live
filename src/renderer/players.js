@@ -1,7 +1,7 @@
 /* Players page: list, player page, bios and game log. */
 
 import { setH, $, C, esc, f1, RB, PR, liveTip, pct } from './core.js';
-import { S, view, selPlayer, setSelPlayer, faSel, closeFa, setView } from './state.js';
+import { S, view, selPlayer, setSelPlayer, faSel, closeFa, setView, viewingOther } from './state.js';
 import { dstModelH, upWords, faSeen } from './freeagents.js';
 import { mktTip, pts, stat } from './matchup.js';
 import { gamecast } from './gamecast.js';
@@ -94,7 +94,7 @@ export function renderPlayers() {
   const sec = (title, who) => { const st = P.filter(x => x.who === who && !x.bench && keep(x)), bn = P.filter(x => x.who === who && x.bench && keep(x)); return st.length || bn.length ? `<h2 class="side-h pv-sec">${esc(title)}</h2>${grid(st)}${bn.length ? `<div class="mut sm pv-bn">Bench</div>${grid(bn)}` : ''}` : ''; };
   const body = sec(S.me.name, 'me') + sec(S.op.name, 'op'), seg = (k, lbl) => `<button class="seg${pf.who === k ? ' on' : ''}" data-pf="${k}"${PR(pf.who === k)}>${lbl}</button>`;
   setH(el, `<div class="pv-h"><h1>Players</h1><span class="mut">Everyone in this matchup. Live players come first.</span></div>
-    <div class="pfbar"><span class="segs">${seg('all', 'All')}${seg('me', 'Mine')}${seg('op', 'Opponent')}${seg('live', 'Live now')}</span><label class="vh" for="pfQ">Search players</label><input id="pfQ" type="search" placeholder="Search by name, position or team" value="${esc(pf.q)}" autocomplete="off"></div>
+    <div class="pfbar"><span class="segs">${seg('all', 'All')}${seg('me', viewingOther(S) && S.me ? esc(S.me.name) : 'Mine')}${seg('op', viewingOther(S) && S.op ? esc(S.op.name) : 'Opponent')}${seg('live', 'Live now')}</span><label class="vh" for="pfQ">Search players</label><input id="pfQ" type="search" placeholder="Search by name, position or team" value="${esc(pf.q)}" autocomplete="off"></div>
     ${body || '<div class="card empty">No players match.</div>'}`);
   el.onclick = e => { const b = e.target.closest('[data-pf]'); if (b) { pf.who = b.dataset.pf; renderPlayers(); } };
   el.oninput = e => { if (e.target.id === 'pfQ') { pf.q = e.target.value; renderPlayers(); } };

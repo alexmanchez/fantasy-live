@@ -52,14 +52,16 @@ Main process (repo root):
   "vs your starter" always compares with MY lineup (valued inside `FA.view` by the same engine and ladders, whatever matchup is focused) and
   like with like (`up.espn`: both sides on ESPN's projection). The simulations are memoised on their inputs (`dstproj.project`,
   `mktproj.projectFull`), so a rebuild only recomputes what changed. List rows carry a short D/ST model; the parts, tiers and ladder (each
-  price with `src`/`wide`) travel only in `faPlayer`. `FA.ELIG` is the one slot-eligibility table (also used by the lineup alerts);
+  price with `src`/`wide`) travel only in `faPlayer`. `FA.SLOTS` / `FA.slotName` is the one slot-label table and `FA.ELIG` the one slot-eligibility table (offensive slots; IDP, P and HC slots
+  match through the player's ESPN `eligibleSlots`, `FA.canPlay`), used by main.js, the lineup alerts and seasonsim.js;
   `FA.positions` / `FA.requests` limit the tab and the ESPN requests to the positions the league's lineup holds.
   The free-agent view is "warm" (rebuilt every 4 s, Kalshi polled for the games only free agents play in) only for 5 minutes after the
   renderer last said the tab or a free agent's page is on screen (IPC `faview`, `faopen`); otherwise it is rebuilt once a minute from cached
   prices and makes no request. Lineup alerts (`snap.alerts`) are data (`{ lvl, kind, n, … }`); `matchup.js` `alertH` writes and escapes the sentence.
 - `liveproj.js` — the one rule for "projected" points (player and team): points so far + ESPN's projection for the time left, a live D/ST from
   the live D/ST model in `dstproj.js`. ESPN's own team projection is a separate number, always labelled ESPN's. Tested by `test/freeagents.test.js`.
-- `seasonsim.js` — season Monte Carlo (any playoff size, ties, real playoff results once played), week-in-progress standings,
+- `seasonsim.js` — season Monte Carlo (any playoff size or none, ties, divisions: winners seeded first, multi-week matchups and rounds from
+  `scheduleSettings.matchupPeriods`, real playoff results and scores once played, a complete season after the final), week-in-progress standings,
   game-log rows, K and D/ST breakdowns. Pure, tested by `test/season.test.js`.
 - `preload.js` — exposes `window.fl` (onData, refresh, focus, login, logout, getCfg, setCfg, player, gamelog, faopen, faview, mhist, history, drive, fullscreen, open).
   `faopen(id | null)` opens / closes a free agent's page (`snap.faPlayer`); `faview()` says the Free agents tab or such a page is on screen
