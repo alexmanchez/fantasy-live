@@ -18,9 +18,13 @@ league 1330096, keep that league (`loadCfg`, `LEGACY_LEAGUE`). Each user's team 
   after a snapshot change run `node test/fixtures/make-full.js` and review the diff.
 - CI: `.github/workflows/ci.yml` runs on pull requests and pushes to main (syntax check, `npm audit --omit=dev`, unit tests, then the full suite under xvfb).
 - `npm run dist` builds the Windows installer (`dist/Fantasy-Live-Setup-<version>.exe`, electron-builder NSIS, unsigned);
-  `npm run pack` builds the unpacked app. Pushing a tag `v<version>` (must match package.json) runs `.github/workflows/release.yml`:
-  full suite on ubuntu, then the installer on windows, then a separate job (the only one with `contents: write`) publishes the GitHub Release with `gh`.
-  Run by hand it stops at the installer artifact (dry run).
+  `npm run dist:mac` (macOS only) the Mac disk image (`dist/Fantasy-Live-<version>-mac.dmg`, universal, ad-hoc signed, not notarised:
+  Gatekeeper's "Open Anyway" once). `npm run pack` builds the unpacked app. On macOS main.js sets a minimal app menu (`macMenu`: Quit,
+  clipboard roles for the sign-in form, Cmd+R refresh, full screen); Windows has none. Pushing a tag `v<version>` (must match package.json)
+  runs `.github/workflows/release.yml`: full suite on ubuntu, then the installer on windows and the unit tests + disk image on macos, then
+  a separate job (the only one with `contents: write`) publishes the GitHub Release with `gh`, its body `.github/RELEASE_NOTES.md`
+  (install steps for leaguemates) above the generated notes. Run by hand it stops at the installer artifacts (dry run).
+  Tags can't be pushed from the cloud sandbox: push them from Alex's PC.
 - Logs and data: `%APPDATA%\fantasy-live\` holds `main.log`, `renderer.log` (console errors), `last.json` (last snapshot, every 30 s),
   `config.json` (+ `config.json.bak`, the previous good settings, never with cookie fields), `feed.json`, `history\*.jsonl`,
   `accuracy.json` (the market vs ESPN vs actual log, `acclog.js`). The folder name is pinned in main.js so packaged and dev builds share it.

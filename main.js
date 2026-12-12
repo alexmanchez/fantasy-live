@@ -1754,12 +1754,28 @@ function createWindow() {
   });
 }
 
+// The macOS menu: app (About, Hide, Quit), Edit (clipboard roles), View (refresh, full screen, developer tools), Window.
+function macMenu() {
+  return [
+    { role: 'appMenu' },
+    { role: 'editMenu' },
+    { label: 'View', submenu: [
+      { label: 'Refresh', accelerator: 'CmdOrCtrl+R', click: () => { LOOPS.fa.go(); tick(true); } },
+      { role: 'togglefullscreen' },
+      { role: 'toggleDevTools' }
+    ] },
+    { role: 'windowMenu' }
+  ];
+}
+
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', () => { if (win && !win.isDestroyed()) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } });
   app.whenReady().then(() => {
     loadCfg();
-    Menu.setApplicationMenu(null);
+    // Windows: no menu bar (F5 / F11 / F12 are handled in createWindow). macOS needs an application menu for Cmd+Q and for
+    // Cmd+C / Cmd+V / Cmd+A in text fields (the ESPN sign-in form): without one, paste does nothing there.
+    Menu.setApplicationMenu(process.platform === 'darwin' && typeof Menu.buildFromTemplate === 'function' ? Menu.buildFromTemplate(macMenu()) : null);
     LOG('started v' + (typeof app.getVersion === 'function' ? app.getVersion() : '?'), 'electron', process.versions.electron || '?', process.platform);
     // Inside Electron an uncaught error is logged and the app keeps running (the default is a raw error dialog). Not under plain node (the unit tests).
     if (process.versions.electron) {
