@@ -775,6 +775,7 @@ body.is-dragging,body.is-dragging *{user-select:none !important;-webkit-user-sel
 /* a 24 px tall hit area without changing the line: a pseudo-element the size of the term plus 6 px above and below */
 .term{position:relative}
 .term::after{content:"";position:absolute;left:0;right:0;top:-6px;bottom:-6px}
+#hero .term{z-index:1}   /* the 24 px hit area stays on top of the score block above it, whatever the font metrics */
 .mtag.term,.cb.term{border-bottom-style:solid}
 .flpop{position:fixed;z-index:60;max-width:280px;padding:8px 10px;border-radius:9px;background:var(--tip);border:1px solid var(--ctl);box-shadow:0 8px 24px var(--shadow);font-size:12px;line-height:1.4;color:var(--tx)}
 .mdet{display:inline-block;margin-left:6px}
