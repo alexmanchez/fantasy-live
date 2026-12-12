@@ -12,7 +12,7 @@ button.danger{background:var(--alert-box);border-color:var(--alert-box-line);col
 #banner.note{background:var(--card2);border-color:var(--line2);color:var(--tx2);font-size:12px;padding:6px 14px}
 
 /* header chip */
-.you-chip{display:inline-block;max-width:220px;margin-left:8px;padding:2px 9px;border-radius:999px;background:var(--me-bg);color:var(--me);font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
+.you-chip{display:inline-block;max-width:220px;margin-left:8px;padding:2px 9px;border-radius:999px;background:var(--me-bg);color:var(--me2);font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
 .you-chip:empty{display:none}
 .ball-ic{flex:none}
 @media (max-width:1150px){.you-chip{max-width:120px}#crumb{min-width:0;max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
