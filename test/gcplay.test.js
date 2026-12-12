@@ -87,3 +87,47 @@ test('newPlay: counts plays, so an edited previous text or an identical repeat s
   assert.strictEqual(newPlay([p(30, 42, 'pass, edited'), p(42, 45, 'run 2')], prev(a)), 1);
   assert.strictEqual(newPlay([a[0], p(30, 42, 'pass, edited')], prev(a)), -1, 'only the text of the last play changed: not a new play');
 });
+
+// RL-06: more of the play-by-play wording ESPN sends (the GameCast's input had no coverage beyond the cases above)
+test('kind: touchdowns whose text carries the try, in every form ESPN writes it', async () => {
+  const { kind, playHead } = await load();
+  const k = (t, ty = '') => kind({ t, ty });
+  const TWO_OK = ' TWO-POINT CONVERSION ATTEMPT. J.Cook rushes up the middle. ATTEMPT SUCCEEDS.', TWO_NO = ' TWO-POINT CONVERSION ATTEMPT. J.Allen pass to D.Kincaid is incomplete. ATTEMPT FAILS.';
+  const XP_NO = ' T.Bass extra point is No Good, Wide Right, Center-R.Ferguson, Holder-T.Doman.', XP_BLK = ' T.Bass extra point is BLOCKED (J.Phillips), Center-R.Ferguson, Holder-T.Doman.';
+  for (const tail of [XP, XP_NO, XP_BLK, TWO_OK, TWO_NO, ' (T.Bass kick)', '']) {
+    assert.strictEqual(k('(Shotgun) J.Allen pass deep middle to D.Kincaid for 28 yards, TOUCHDOWN.' + tail, 'Passing Touchdown'), 'pass', tail);
+    assert.strictEqual(k('J.Cook right end for 9 yards, TOUCHDOWN.' + tail, 'Rushing Touchdown'), 'rush', tail);
+    assert.strictEqual(k('J.Allen scrambles left end for 6 yards, TOUCHDOWN.' + tail), 'rush', 'a scramble with no play type: ' + tail);
+  }
+  assert.strictEqual(playHead('J.Cook right end for 9 yards, TOUCHDOWN.' + TWO_OK), 'J.Cook right end for 9 yards, ', 'the try is not part of the play');
+  assert.strictEqual(k('T.Bass 51 yard field goal is GOOD, Center-R.Ferguson, Holder-T.Doman.', 'Field Goal Good'), 'fg');
+  assert.strictEqual(k('T.Bass 55 yard field goal is No Good, Wide Left, Center-R.Ferguson, Holder-T.Doman.', 'Field Goal Missed'), 'fg');
+  assert.strictEqual(k('T.Bass 48 yard field goal is BLOCKED (Z.Sieler), RECOVERED by MIA-J.Phillips at MIA 40. J.Phillips for 60 yards, TOUCHDOWN.', 'Blocked Field Goal Touchdown'), 'fg');
+});
+
+test('kind: penalties, declined or enforced, with or without a play', async () => {
+  const { kind } = await load();
+  const k = (t, ty = '') => kind({ t, ty });
+  assert.strictEqual(k('PENALTY on MIA-J.Holland, Defensive Pass Interference, 32 yards, enforced at BUF 40 - No Play.', 'Penalty'), 'pen');
+  assert.strictEqual(k('(Shotgun) J.Allen pass deep left to K.Shakir for 30 yards. PENALTY on BUF-D.Dawkins, Offensive Holding, 10 yards, enforced at BUF 35 - No Play.'), 'pen', 'no play type: "No Play" in the text');
+  assert.strictEqual(k('Delay of Game, 5 yards, enforced at BUF 20 - No Play.', 'Penalty'), 'pen');
+  assert.strictEqual(k('J.Cook left guard to BUF 38 for 3 yards (J.Phillips). PENALTY on MIA-Z.Sieler, Unnecessary Roughness, 15 yards, enforced at BUF 38.', 'Rush'), 'rush', 'a penalty added to a run still animates the run');
+  assert.strictEqual(k('J.Allen pass short middle to D.Kincaid to BUF 45 for 8 yards. PENALTY on MIA-J.Holland, Defensive Holding, declined.', 'Pass Reception'), 'pass', 'a declined penalty: the play stands');
+});
+
+test('kind: sacks, interceptions, punts and kick returns', async () => {
+  const { kind } = await load();
+  const k = (t, ty = '') => kind({ t, ty });
+  assert.strictEqual(k('(Shotgun) J.Allen sacked at BUF 25 for -8 yards (sack split by Z.Sieler and C.Wilkins).', 'Sack'), 'sack');
+  assert.strictEqual(k('(Shotgun) J.Allen sacked at BUF 25 for -8 yards (Z.Sieler).'), 'sack', 'no play type');
+  assert.strictEqual(k('J.Allen sacked at BUF 30 for -5 yards (Z.Sieler). FUMBLES (Z.Sieler), recovered by BUF-D.Dawkins at BUF 28.', 'Sack'), 'sack', 'a sack-fumble the offense keeps');
+  assert.strictEqual(k('J.Allen pass short right intended for K.Shakir INTERCEPTED by J.Holland at MIA 35. J.Holland to MIA 48 for 13 yards (K.Shakir).', 'Pass Interception Return'), 'int');
+  assert.strictEqual(k('J.Allen pass deep left intended for K.Shakir INTERCEPTED by J.Holland at MIA 2. Touchback.'), 'int', 'no play type');
+  assert.strictEqual(k('J.Bailey punts 47 yards to BUF 13, Center-B.Ferguson. K.Shakir to BUF 25 for 12 yards (J.Bailey).', 'Punt'), 'punt');
+  assert.strictEqual(k('J.Bailey punts 52 yards to BUF 8, Center-B.Ferguson, out of bounds.'), 'punt');
+  assert.strictEqual(k('J.Bailey punts 40 yards to BUF 20, Center-B.Ferguson. K.Shakir MUFFS catch, RECOVERED by MIA-J.Holland at BUF 18.', 'Punt'), 'punt', 'a muffed punt');
+  assert.strictEqual(k('J.Bailey punt is BLOCKED by D.Hamlin, Center-B.Ferguson, RECOVERED by BUF-D.Hamlin at MIA 10.', 'Blocked Punt'), 'punt');
+  assert.strictEqual(k('T.Bass kicks 65 yards from BUF 35 to MIA 0. D.Achane to MIA 27 for 27 yards (T.Johnson).', 'Kickoff'), 'kick');
+  assert.strictEqual(k('T.Bass kicks 60 yards from BUF 35 to MIA 5. D.Achane for 95 yards, TOUCHDOWN.' + XP), 'kick', 'kick return touchdown with no play type');
+  assert.strictEqual(k('T.Bass kicks onside 12 yards from BUF 35 to BUF 47. RECOVERED by BUF-D.Dawkins.', 'Kickoff'), 'kick', 'onside kick');
+});

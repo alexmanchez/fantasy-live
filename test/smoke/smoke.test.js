@@ -278,6 +278,108 @@ test('signed out: sign-in button is visible and nothing errors', () => {
   expectClean(res);
 });
 
+const typeIn = (id, v) => ({ eval: `(() => { const i = document.getElementById(${JSON.stringify(id)}); if (!i) return false; i.value = ${JSON.stringify(v)}; i.dispatchEvent(new Event('input', { bubbles: true })); return true; })()` });
+const cfgOf = k => `window.fl.getCfg().then(c => c[${JSON.stringify(k)}])`;
+
+test('CO-04: with no league the welcome panel asks for it first and takes a pasted ESPN league link', () => {
+  const res = run([
+    { send: 'snapshot-signedout.json', set: { leagueId: null } },
+    { text: { sel: '#hero', includes: ['Welcome to Fantasy Live', 'Your ESPN league', 'Sign in to ESPN'] } },
+    { exists: '#hero #onbLg' }, { absent: '#hero [data-fl="lgCancel"]' },
+    { eval: `(() => { const t = document.getElementById('hero').innerText; return t.indexOf('Your ESPN league') < t.indexOf('Sign in to ESPN'); })()` },
+    typeIn('onbLg', 'https://fantasy.espn.com/football/players/add'), { click: '#hero [data-fl="lgSave"]' },
+    { text: { sel: '#onbLgH', includes: ['no league in it'] } },
+    typeIn('onbLg', 'https://fantasy.espn.com/football/league/standings?leagueId=424242&seasonId=2025'), { click: '#hero [data-fl="lgSave"]' },
+    { eval: cfgOf('leagueId'), want: 424242 }, { eval: cfgOf('season'), want: 2025 },
+    { text: { sel: '#hero', includes: ['424242'] } }
+  ]);
+  expectClean(res);
+});
+
+test('CO-04: signed in with no league, the hero asks which league; the other tabs say so', () => {
+  const res = run([
+    { send: 'snapshot-signedout.json', set: { leagueId: null, needLogin: false, auth: 'noLeague' } },
+    { text: { sel: '#hero', includes: ['Which league do you want to follow?'] } },
+    { absent: '#banner .bn' },
+    { click: '#nPlayers' }, { text: { sel: '#vPlayers', includes: ['Choose your league'] } },
+    { click: '#nMatch' },
+    typeIn('onbLg', '777001'), { click: '#hero [data-fl="lgSave"]' }, { eval: cfgOf('leagueId'), want: 777001 }
+  ]);
+  expectClean(res);
+});
+
+test('CO-11 / CO-12: an expired sign-in says so; a missing season is not blamed on the league id', () => {
+  const res = run([
+    { send: 'snapshot-notmember.json', set: { auth: 'expired' } },
+    { text: { sel: '#banner', includes: ['Your ESPN sign-in has expired', 'Sign in again'] } },
+    { send: 'snapshot-notmember.json', set: { auth: 'leagueNotFound', seasonAuto: false, seasonYear: 2024 } },
+    { text: { sel: '#banner', includes: ['has no 2024 season on ESPN', 'Pick another season'] } },
+    { send: 'snapshot-notmember.json', set: { auth: 'leagueNotFound', seasonAuto: true, seasonBack: true, seasonYear: 2025 } },
+    { text: { sel: '#banner', includes: ["wasn't found on ESPN for 2026 or 2025"] } },
+    { send: 'snapshot-live.json', set: { seasonAuto: true, seasonBack: true, seasonYear: 2025 } },
+    { text: { sel: '#banner', includes: ['has not been set up for 2026 on ESPN yet, so this is the 2025 season'] } }
+  ]);
+  expectClean(res);
+});
+
+test('RL-04 / CO-16: a newer release shows a quiet link in the top bar and a line in Settings; no notice without one', () => {
+  const res = run([
+    { send: 'snapshot-live.json' },
+    { absent: '#newVer .newv' },
+    { send: 'snapshot-live.json', set: { update: { v: '1.2.0', url: 'https://github.com/alexmanchez/fantasy-live/releases/tag/v1.2.0' } } },
+    { text: { sel: '#newVer', includes: ['New version'] } },
+    { eval: `document.querySelector('#newVer .newv').title.includes('1.2.0')` },
+    { click: '#newVer .newv' },
+    { click: '#bSet' },
+    { text: { sel: '#modal', includes: ['Fantasy Live', 'Version 1.2.0 is available', 'Open the release page'] } },
+    { click: '#sCancel' }
+  ]);
+  expectClean(res);
+});
+
+test('CO-04: Settings takes a pasted league link, fills in its season, and offers no season after the current one', () => {
+  const res = run([
+    { send: 'snapshot-live.json' },
+    { click: '#bSet' },
+    { eval: `[...document.getElementById('sSeason').options].every(o => Number(o.value) <= (new Date().getMonth() >= 5 ? new Date().getFullYear() : new Date().getFullYear() - 1))` },
+    typeIn('sLeague', 'https://fantasy.espn.com/football/league?leagueId=5150&seasonId=2024'),
+    { eval: `document.getElementById('sSeason').value`, want: '2024' },
+    { click: '#sSave' }, { absent: '#sSave' },
+    { eval: cfgOf('leagueId'), want: 5150 }, { eval: cfgOf('season'), want: 2024 }
+  ]);
+  expectClean(res);
+});
+
+test('RL-05 / RL-06: the full-shape fixture (as main.js builds it) renders every tab, its live game opens a GameCast that animates its own drive, with zero console errors', () => {
+  const full = JSON.parse(fs.readFileSync(path.join(FIX, 'snapshot-full.json'), 'utf8')), gid = full.games.find(g => g.state === 'in').id;
+  const res = run([
+    { send: 'snapshot-full.json', set: { 'sources.espn.lastOk': 'now', 'sources.nfl.lastOk': 'now', 'sources.kalshi.lastOk': 'now', 'sources.pm.lastOk': 'now' } },
+    { text: { sel: '#hero h1', includes: [full.me.name, full.op.name] } },
+    { text: { sel: '#newVer', includes: ['New version'] } },
+    ...TABS,
+    { click: '#nMatch' },
+    { click: `#games .gc[data-gid="${gid}"]` },
+    { exists: `.gcast[data-gcg="${gid}"]` },
+    { wait: 2000 },
+    { send: 'snapshot-full.json', as: 'string', set: { seq: full.seq + 1 } },
+    { wait: 500 },
+    { text: { sel: 'body', notRe: 'undefined|NaN' } }
+  ]);
+  expectClean(res);
+});
+
+test('SH-11: a player page says how much each prop line has traded, and tags a line with no trades yet', () => {
+  const full = JSON.parse(fs.readFileSync(path.join(FIX, 'snapshot-full.json'), 'utf8'));
+  const p = full.me.S.find(x => x.g.state === 'PRE' && (full.propsById[x.id] || []).some(it => it.ladder.some(r => r.vol === 0)));
+  const res = run([
+    { send: 'snapshot-full.json' },
+    { click: '#nPlayers' },
+    { click: `.pcard[data-pid="${p.id}"]` },
+    { text: { sel: '#vPlayers', includes: ['540 contracts', 'NO TRADES YET'] } }
+  ]);
+  expectClean(res);
+});
+
 test('all games final: hero shows FINAL and every tab renders', () => {
   const res = run([
     { send: 'snapshot-final.json' },

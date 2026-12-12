@@ -19,8 +19,9 @@ export function kind(pl) {
   if (pl._k) return pl._k;
   const T = pl.ty || '', t = playHead(pl.t), ty = T + ' ' + t; let k;
   const tdType = /touchdown/i.test(T);
-  // the type field wins: a penalty or "no play" is never a completed pass or run, whatever its text says
-  if (/penalty|no play/i.test(T) || /^\s*no play\b/i.test(t)) k = 'pen';
+  // the type field wins: a penalty or "no play" is never a completed pass or run, whatever its text says. Without a type (Kalshi's
+  // live last play) a "- No Play." anywhere in the text means the same: the pass or run before it was wiped out.
+  if (/penalty|no play/i.test(T) || /\bno play\b/i.test(t)) k = 'pen';
   else if (/kickoff/i.test(T) || /\bkicks\b.*\byards?\b/i.test(t)) k = 'kick';
   else if (/punt/i.test(T) || /\bpunts\b/i.test(t)) k = 'punt';
   else if (/field goal/i.test(ty)) k = 'fg';

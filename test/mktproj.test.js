@@ -327,3 +327,12 @@ test('AN-10: yards priced only at the low end stay with ESPN; a 99c rung is not 
   assert.strictEqual(r.det.rest.proj, 6, 'ESPN\'s 60 yards are kept');
   assert.strictEqual(MP._t.scan(L([['20+', 0.99], ['30+', 0.99], ['40+', 0.99]]), 'cont', 'KXNFLRECYDS', 0).nInf, 0);
 });
+
+test('AN-13: catches and touchdowns move together, so a receiver\'s range is wider than with them independent', () => {
+  const R = MP._t.RHO, keep = R['rec|td'];
+  assert.strictEqual(keep, 0.3);
+  const width = () => { const r = MP.project(wr, { w: W, act: 0, proj: 0, frac: 1 }); return r.p90 - r.p10; };
+  const withRho = width();
+  try { R['rec|td'] = 0; assert.ok(withRho > width(), `P10-P90 width ${withRho} should exceed ${width()} without the correlation`); }
+  finally { R['rec|td'] = keep; }
+});

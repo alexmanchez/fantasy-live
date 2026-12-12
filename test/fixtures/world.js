@@ -1,0 +1,238 @@
+'use strict';
+// A synthetic game-day world for the main process (RL-05, RL-06): main.js runs under plain node with `electron` mocked and `fetch`
+// answered from invented data in the raw shapes ESPN, Kalshi and Polymarket send. buildFull() returns the snapshot buildSnapshot then
+// emits: one live game (with drives, box score, Kalshi live data, spread/total ladders, props, Polymarket), one game before kickoff (with
+// team-total and D/ST-touchdown markets for the D/ST model), one final game and one team on bye; a 12-team league "Team A".."Team L"
+// with invented player names, a point feed, lineup alerts, the season simulation, free agents and an open free agent's page.
+// Used by test/fixtures/make-full.js (writes snapshot-full.json) and test/fixture-shape.test.js (the fixture keeps the build's shape).
+const Module = require('module'), fs = require('fs'), os = require('os'), path = require('path');
+const SL = require('./s-league');
+
+const ROOT = path.join(__dirname, '..', '..');
+const SWID = '{F00D-0001}';
+const SP = 14;
+const LETTERS = 'ABCDEFGHIJKL';
+const FIRST = ['Avery', 'Blake', 'Corin', 'Dorian', 'Ellis', 'Finley', 'Gray', 'Harlan', 'Idris', 'Jules', 'Kellan', 'Lennox', 'Marlo', 'Nash', 'Orrin', 'Pax', 'Quill', 'Rowan', 'Soren', 'Tobin', 'Ulric', 'Vance', 'Wynn', 'Xander'];
+const LAST = ['Ashgrove', 'Brightwater', 'Coldbrook', 'Dunmore', 'Everhart', 'Fairweather', 'Galloway', 'Hollins', 'Ironwood', 'Juniper', 'Kingsley', 'Larkspur', 'Merriweather', 'Northcott', 'Oakhurst', 'Pennywhistle', 'Quarry', 'Redfern', 'Stonebridge', 'Thistlewood', 'Underhill', 'Valemont', 'Westbrook', 'Yarrow'];
+
+// NFL teams in play (ESPN pro team ids). GB plays no game this week: its players are on bye.
+const PRO = { BUF: 2, MIA: 15, KC: 12, DEN: 7, PHI: 21, DAL: 6, GB: 9 };
+const PRONAME = { BUF: ['Buffalo', 'Bills'], MIA: ['Miami', 'Dolphins'], KC: ['Kansas City', 'Chiefs'], DEN: ['Denver', 'Broncos'], PHI: ['Philadelphia', 'Eagles'], DAL: ['Dallas', 'Cowboys'], GB: ['Green Bay', 'Packers'] };
+const AB_OF = Object.fromEntries(Object.entries(PRO).map(([a, id]) => [id, a]));
+
+function world(now) {
+  const H = 3600000;
+  const games = [
+    { id: '401990001', away: 'BUF', home: 'MIA', state: 'in', date: new Date(now - 1.6 * H).toISOString(), as: 17, hs: 14 },
+    { id: '401990002', away: 'KC', home: 'DEN', state: 'pre', date: new Date(now + 3 * H).toISOString(), as: 0, hs: 0 },
+    { id: '401990003', away: 'PHI', home: 'DAL', state: 'post', date: new Date(now - 26 * H).toISOString(), as: 27, hs: 20 }
+  ];
+  const MON = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+  const etDay = iso => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(iso));
+  const kc = ab => ({ JAX: 'JAC', WSH: 'WAS' }[ab] || ab);
+  for (const g of games) { const [y, m, d] = etDay(g.date).split('-'); g.suffix = `${y.slice(2)}${MON[Number(m) - 1]}${d}${kc(g.away)}${kc(g.home)}`; g.day = `${y}-${m}-${d}`; }
+  const gameOfAb = ab => games.find(g => g.away === ab || g.home === ab);
+
+  // ---------- players ----------
+  let pid = 5001, ni = 0;
+  const name = () => { const n = `${FIRST[ni % 24]} ${LAST[(5 * (ni % 24) + Math.floor(ni / 24)) % 24]}`; ni++; return n; };   // unique for the first 576
+  const used = new Set();
+  const uniqueName = () => { let n; do n = name(); while (used.has(n)); used.add(n); return n; };
+  const POSID = { QB: 1, RB: 2, WR: 3, TE: 4, K: 5, 'D/ST': 16 };
+  const statsFor = (pos, ab, scale) => {   // ESPN stat ids: 3 pass yds, 4 pass TD, 24 rush yds, 25 rush TD, 42 rec yds, 43 rec TD, 53 receptions, 58 targets
+    const g = gameOfAb(ab), played = g && g.state !== 'pre' ? (g.state === 'post' ? 1 : 0.55) : 0;
+    const proj = pos === 'QB' ? { 3: 245 * scale, 4: 1.7 * scale, 24: 14 } : pos === 'RB' ? { 24: 68 * scale, 25: 0.5 * scale, 42: 22, 53: 2.8 } : pos === 'WR' || pos === 'TE' ? { 42: 64 * scale, 43: 0.45 * scale, 53: 5.1 * scale, 58: 7.4 } : pos === 'K' ? { 80: 1.6, 86: 2.4 } : { 99: 2.4, 95: 0.8, 120: 21, 127: 330 };
+    const ptsOf = s => Math.round(((s[3] || 0) * 0.04 + (s[4] || 0) * 4 + (s[24] || 0) * 0.1 + (s[25] || 0) * 6 + (s[42] || 0) * 0.1 + (s[43] || 0) * 6 + (s[53] || 0) + (s[80] || 0) * 3 + (s[86] || 0) + (s[99] || 0) + (s[95] || 0) * 2) * 10) / 10;
+    const out = [{ seasonId: 2026, scoringPeriodId: SP, statSourceId: 1, statSplitTypeId: 1, appliedTotal: pos === 'D/ST' ? 7.5 : ptsOf(proj), stats: proj }];
+    if (played) {
+      const act = Object.fromEntries(Object.entries(proj).map(([k, v]) => [k, Math.round(v * played * (k === '120' ? 1 : 1.1))]));
+      out.push({ seasonId: 2026, scoringPeriodId: SP, statSourceId: 0, statSplitTypeId: 1, appliedTotal: pos === 'D/ST' ? 4 : ptsOf(act), stats: act, appliedStats: pos === 'K' ? { 80: 3, 86: 2 } : pos === 'D/ST' ? { 99: 2, 95: 2 } : null });
+    }
+    out.push({ seasonId: 2026, scoringPeriodId: 0, statSourceId: 0, statSplitTypeId: 0, appliedTotal: 150 * scale, appliedAverage: 11.5 * scale });
+    return out;
+  };
+  const mkPlayer = (pos, ab, scale = 1, extra = {}) => {
+    const dst = pos === 'D/ST', full = dst ? `${PRONAME[ab][1]} D/ST` : uniqueName();
+    const id = dst ? -16000 - PRO[ab] : pid++;
+    return { id, fullName: full, defaultPositionId: POSID[pos], proTeamId: PRO[ab], injuryStatus: 'ACTIVE', stats: statsFor(pos, ab, scale), ownership: { percentOwned: 50 + (id % 40), percentChange: (id % 7) - 3 }, ...extra };
+  };
+  // lineup slot ids: 0 QB, 2 RB, 4 WR, 6 TE, 23 FLEX, 16 D/ST, 17 K, 20 bench, 21 IR
+  const ABS = ['BUF', 'MIA', 'KC', 'DEN', 'PHI', 'DAL'], DSTS = ['KC', 'DEN', 'PHI', 'DAL', 'BUF', 'MIA'];
+  const teams = [];
+  for (let t = 1; t <= 12; t++) {
+    const a = i => ABS[(t + i) % ABS.length];
+    const ros = [
+      [0, mkPlayer('QB', t === 1 ? 'BUF' : a(0), 1.05 - t * 0.01)], [2, mkPlayer('RB', t === 1 ? 'MIA' : a(1))], [2, mkPlayer('RB', t === 1 ? 'GB' : a(2), 0.9)],
+      [4, mkPlayer('WR', t === 1 ? 'BUF' : a(3))], [4, mkPlayer('WR', t === 1 ? 'KC' : a(4), 0.95, t === 1 ? { injuryStatus: 'QUESTIONABLE' } : {})], [6, mkPlayer('TE', t === 1 ? 'DEN' : a(5))],
+      [23, mkPlayer('WR', t === 1 ? 'PHI' : a(2), 0.6)], [16, mkPlayer('D/ST', DSTS[(t - 1) % DSTS.length])], [17, mkPlayer('K', t === 1 ? 'MIA' : a(1))],
+      [20, mkPlayer('WR', t === 1 ? 'DEN' : a(0), 1.3)], [20, mkPlayer('RB', t === 1 ? 'KC' : a(3))], [21, mkPlayer('TE', a(4), 0.5, { injuryStatus: 'OUT' })]
+    ];
+    if (t <= 6) ros.find(r => r[1].defaultPositionId === 16)[1] = mkPlayer('D/ST', DSTS[t - 1]);
+    teams.push({ id: t, name: 'Team ' + LETTERS[t - 1], abbrev: 'T' + LETTERS[t - 1], logo: '', owners: [t === 1 ? SWID : `{OWNER-${t}}`], ros,
+      record: { overall: { wins: 13 - t, losses: t, ties: t === 6 ? 1 : 0, pointsFor: 1500 - t * 20, pointsAgainst: 1400 + t * 5, streakType: t % 2 ? 'WIN' : 'LOSS', streakLength: 1 + (t % 3) } } });
+  }
+  const scoringItems = [[3, 0.04], [4, 4], [20, -2], [24, 0.1], [25, 6], [42, 0.1], [43, 6], [53, 1], [72, -2], [80, 3], [86, 1], [99, 1], [95, 2], [96, 2], [98, 2], [101, 6], [89, 5], [90, 4], [91, 3], [92, 1], [121, 0], [122, -1], [123, -3], [124, -4], [125, -5]].map(([statId, points]) => ({ statId, points }));
+  const lineupSlotCounts = { 0: 1, 2: 2, 4: 2, 6: 1, 23: 1, 16: 1, 17: 1, 20: 6, 21: 1 };
+  const settings = { name: 'Test League', scheduleSettings: { playoffTeamCount: 6, matchupPeriodCount: 14 }, scoringSettings: { scoringItems }, rosterSettings: { lineupSlotCounts } };
+  const status = { scoringPeriodId: SP, seasonId: 2026, status: { currentMatchupPeriod: SP }, settings, teams: teams.map(t => ({ id: t.id, name: t.name, abbrev: t.abbrev, logo: t.logo, owners: t.owners, record: t.record })) };
+  const bump = {};   // extra points per player id (the feed's score changes)
+  const side = t => ({ teamId: t.id, totalProjectedPointsLive: 110 + t.id, winProbability: 0.5 + (t.id % 2 ? 0.08 : -0.08),
+    rosterForCurrentScoringPeriod: { entries: t.ros.map(([slot, p]) => {
+      const st = p.stats.map(s => (s.statSourceId === 0 && s.scoringPeriodId === SP && bump[p.id] ? { ...s, appliedTotal: Math.round((s.appliedTotal + bump[p.id]) * 10) / 10 } : s));
+      return { lineupSlotId: slot, playerPoolEntry: { appliedStatTotal: 0, player: { ...p, stats: st } } };
+    }) } });
+  const score = () => ({ schedule: [1, 2, 3, 4, 5, 6].map(i => ({ matchupPeriodId: SP, home: side(teams[i * 2 - 2]), away: side(teams[i * 2 - 1]) })) });
+  const proTeams = Object.entries(PRO).map(([ab, id]) => {
+    const g = gameOfAb(ab);
+    return { id, abbrev: ab, proGamesByScoringPeriod: g ? { [SP]: [{ date: Date.parse(g.date), homeProTeamId: PRO[g.home], awayProTeamId: PRO[g.away] }] } : {} };
+  });
+  // the season simulation's league (mMatchup view): the synthetic league of the season tests, named like this one
+  const season = SL.league({ n: 12, nPO: 6, regN: 14, cur: SP });
+  for (const t of season.teams) { t.name = 'Team ' + LETTERS[t.id - 1]; t.abbrev = 'T' + LETTERS[t.id - 1]; }
+  season.settings = { ...season.settings, name: 'Test League', scoringSettings: { scoringItems } };
+  // free agents (kona_player_info): available players in the open games, a kicker, and every D/ST (one rostered)
+  const fas = [mkPlayer('WR', 'BUF', 0.8), mkPlayer('RB', 'DEN', 0.85), mkPlayer('TE', 'KC', 0.7), mkPlayer('QB', 'MIA', 0.9), mkPlayer('K', 'KC'), mkPlayer('WR', 'GB', 0.7)];
+  const faPlayers = [...fas.map(p => ({ status: 'FREEAGENT', onTeamId: 0, player: p })), ...Object.keys(PRO).map(ab => ({ status: ab === 'KC' ? 'ONTEAM' : 'FREEAGENT', onTeamId: ab === 'KC' ? 1 : 0, player: mkPlayer('D/ST', ab) }))];
+
+  // ---------- NFL scoreboard and game summary ----------
+  const comp = (g, ab, home) => ({ homeAway: home ? 'home' : 'away', score: String(home ? g.hs : g.as), records: [{ summary: home ? '8-5' : '9-4' }], linescores: [{ value: 7 }, { value: home ? 7 : 10 }],
+    team: { id: String(PRO[ab]), abbreviation: ab, shortDisplayName: PRONAME[ab][1], name: PRONAME[ab][1], location: PRONAME[ab][0], color: '0b2265', alternateColor: 'a71930', logo: '' } });
+  const STATUS = { in: { state: 'in', shortDetail: '8:12 - 3rd', name: 'STATUS_IN_PROGRESS', description: 'In Progress' }, pre: { state: 'pre', shortDetail: 'Sun 4:25 PM', name: 'STATUS_SCHEDULED', description: 'Scheduled' }, post: { state: 'post', shortDetail: 'Final', name: 'STATUS_FINAL', description: 'Final' } };
+  const my = teams[0].ros.map(r => r[1]), qb = my[0], rb = my[1], wr = my[3];
+  const abbr = p => p.fullName[0] + '.' + p.fullName.split(' ').pop();
+  const scoreboard = () => ({ week: { number: SP }, season: { type: 2 }, events: games.map(g => ({ id: g.id, date: g.date, week: { number: SP }, season: { type: 2 },
+    status: { type: STATUS[g.state], period: g.state === 'in' ? 3 : g.state === 'post' ? 4 : 0, displayClock: g.state === 'in' ? '8:12' : '0:00', clock: g.state === 'in' ? 492 : 0 },
+    competitions: [{ competitors: [comp(g, g.home, true), comp(g, g.away, false)], broadcasts: [{ names: ['CBS'] }],
+      situation: g.state === 'in' ? { downDistanceText: '2nd & 7 at MIA 35', shortDownDistanceText: '2nd & 7', possession: String(PRO.BUF), possessionText: 'MIA 35', down: 2, distance: 7, isRedZone: false,
+        lastPlay: { text: `${abbr(qb)} pass short right to ${abbr(wr)} for 12 yards`, probability: { homeWinPercentage: 0.41 }, drive: { start: { text: 'BUF 25' }, description: '6 plays, 40 yards, 3:01' } } } : {} }] })) });
+  const play = (s, e, t, ty, sc = false) => ({ start: { yardsToEndzone: s, downDistanceText: '1st & 10' }, end: { yardsToEndzone: e }, statYardage: s - e, text: t, type: { text: ty }, scoringPlay: sc });
+  const drv = (id, ab, q, result, plays, cur) => ({ id, team: { id: String(PRO[ab]), abbreviation: ab, logos: [{ href: '' }] }, description: `${plays.length} plays, ${plays[0].start.yardsToEndzone - plays[plays.length - 1].end.yardsToEndzone} yards`, displayResult: cur ? '' : result, isScore: result === 'Touchdown',
+    start: { period: { number: q }, text: `${ab} ${100 - plays[0].start.yardsToEndzone}`, yardLine: 100 - plays[0].start.yardsToEndzone }, end: { text: cur ? '' : 'MIA 0' }, plays });
+  const summary = { drives: {
+    previous: [
+      drv('d1', 'BUF', 1, 'Touchdown', [play(75, 68, `${abbr(rb)} up the middle to BUF 32 for 7 yards (A.Tackler).`, 'Rush'), play(68, 0, `${abbr(qb)} pass deep left to ${abbr(wr)} for 68 yards, TOUCHDOWN. B.Kicker extra point is GOOD.`, 'Passing Touchdown', true)]),
+      drv('d2', 'MIA', 2, 'Punt', [play(80, 82, `${abbr(rb)} sacked at MIA 18 for -2 yards (C.Rusher).`, 'Sack'), play(82, 40, 'D.Punter punts 42 yards to BUF 40, fair catch by E.Returner.', 'Punt')])
+    ],
+    current: drv('d3', 'BUF', 3, '', [play(75, 65, `${abbr(qb)} pass short right to ${abbr(wr)} for 10 yards (F.Corner).`, 'Pass Reception'), play(65, 35, `${abbr(qb)} scrambles right end to MIA 35 for 30 yards.`, 'Rush')], true)
+  }, boxscore: { players: [{ statistics: [
+    { name: 'passing', labels: ['C/ATT', 'YDS', 'TD', 'INT'], athletes: [{ athlete: { id: String(qb.id) }, stats: ['14/21', '190', '1', '0'] }] },
+    { name: 'rushing', labels: ['CAR', 'YDS', 'TD', 'LONG'], athletes: [{ athlete: { id: String(rb.id) }, stats: ['11', '48', '0', '12'] }] },
+    { name: 'receiving', labels: ['REC', 'YDS', 'TD', 'LONG', 'TGTS'], athletes: [{ athlete: { id: String(wr.id) }, stats: ['5', '96', '1', '68', '7'] }] },
+    { name: 'kicking', labels: ['FG', 'XP'], athletes: [{ athlete: { id: String(my[8].id) }, stats: ['1/1', '2/2'] }] }] }] } };
+
+  // ---------- Kalshi ----------
+  const q = (p, w = 0.02) => ({ yes_bid_dollars: (p - w / 2).toFixed(4), yes_ask_dollars: (p + w / 2).toFixed(4), last_price_dollars: p.toFixed(4), previous_price_dollars: (p - 0.03).toFixed(4), previous_yes_bid_dollars: (p - 0.04).toFixed(4), previous_yes_ask_dollars: (p - 0.02).toFixed(4), volume_fp: '1200', volume_24h_fp: '300', open_interest_fp: '800', status: 'active' });
+  const open = games.filter(g => g.state !== 'post');
+  const gameEvents = open.map(g => ({ event_ticker: 'KXNFLGAME-' + g.suffix, markets: [{ ticker: `KXNFLGAME-${g.suffix}-${kc(g.away)}`, ...q(0.56) }, { ticker: `KXNFLGAME-${g.suffix}-${kc(g.home)}`, ...q(0.44), no_ask_dollars: '0.57' }] }));
+  const seg = (p, ab) => kc(ab) + p.fullName.split(' ').pop().toUpperCase().replace(/[^A-Z]/g, '') + (p.id % 10);
+  const LADDER = { KXNFLPASSYDS: [[199.5, '200+', 0.7], [224.5, '225+', 0.55], [249.5, '250+', 0.4], [274.5, '275+', 0.25]], KXNFLPASSTDS: [[0.5, '1+', 0.85], [1.5, '2+', 0.5], [2.5, '3+', 0.18]],
+    KXNFLRSHYDS: [[39.5, '40+', 0.72], [59.5, '60+', 0.5], [79.5, '80+', 0.3]], KXNFLRECYDS: [[39.5, '40+', 0.7], [59.5, '60+', 0.5], [79.5, '80+', 0.3], [99.5, '100+', 0.15]],
+    KXNFLREC: [[2.5, '3+', 0.8], [4.5, '5+', 0.5], [6.5, '7+', 0.22]], KXNFLTD: [[0.5, '1+', 0.38], [1.5, '2+', 0.08]], KXNFLFFPTS: [[9.5, 'Over 9.5', 0.62], [14.5, 'Over 14.5', 0.4], [19.5, 'Over 19.5', 0.2]] };
+  const SERIES_OF = { 1: ['KXNFLPASSYDS', 'KXNFLPASSTDS', 'KXNFLTD', 'KXNFLFFPTS'], 2: ['KXNFLRSHYDS', 'KXNFLREC', 'KXNFLTD', 'KXNFLFFPTS'], 3: ['KXNFLRECYDS', 'KXNFLREC', 'KXNFLTD', 'KXNFLFFPTS'], 4: ['KXNFLRECYDS', 'KXNFLREC', 'KXNFLTD'] };
+  const everyone = [...teams.flatMap(t => t.ros.map(r => r[1])), ...fas];
+  const props = (ser, g) => everyone.filter(p => SERIES_OF[p.defaultPositionId] && SERIES_OF[p.defaultPositionId].includes(ser) && [g.away, g.home].includes(AB_OF[p.proTeamId]))
+    .flatMap(p => LADDER[ser].map(([x, line, pr], i) => ({ ticker: `${ser}-${g.suffix}-${seg(p, AB_OF[p.proTeamId])}-${line.replace(/\D/g, '')}`, yes_sub_title: `${p.fullName}: ${line}`, floor_strike: x, ...q(pr, i === LADDER[ser].length - 1 ? 0.2 : 0.02), volume_fp: i === 1 ? '0' : '540' })));
+  const spread = g => [3.5, 6.5, 9.5].flatMap(x => [{ ticker: `KXNFLSPREAD-${g.suffix}-${kc(g.away)}${x - 0.5}`, floor_strike: x, ...q(x < 5 ? 0.45 : x < 8 ? 0.3 : 0.15) }, { ticker: `KXNFLSPREAD-${g.suffix}-${kc(g.home)}${x - 0.5}`, floor_strike: x, ...q(x < 5 ? 0.32 : x < 8 ? 0.2 : 0.1) }]);
+  const total = g => [[40.5, 0.7], [44.5, 0.52], [47.5, 0.38], [51.5, 0.2]].map(([x, p]) => ({ ticker: `KXNFLTOTAL-${g.suffix}-${x - 0.5}`, floor_strike: x, ...q(p) }));
+  const teamTotal = g => [g.away, g.home].flatMap(ab => [[13.5, 0.85], [17.5, 0.7], [20.5, 0.55], [23.5, 0.4], [27.5, 0.22], [30.5, 0.12], [34.5, 0.05]].map(([x, p]) => ({ ticker: `KXNFLTEAMTOTAL-${g.suffix}-${kc(ab)}${x - 0.5}`, floor_strike: x, ...q(p) })));
+  const kalshi = url => {
+    if (/series_ticker=KXNFLGAME/.test(url)) return { events: gameEvents };
+    let m = /\/events\/(KX[A-Z]+)-([0-9A-Z]+)\?/.exec(url);
+    if (m) {
+      const g = open.find(x => x.suffix === m[2]); if (!g) return null;
+      const ser = m[1], ms = LADDER[ser] ? props(ser, g) : ser === 'KXNFLSPREAD' ? spread(g) : ser === 'KXNFLTOTAL' ? total(g) : ser === 'KXNFLTEAMTOTAL' ? teamTotal(g) : ser === 'KXNFLDSTTD' ? [{ ticker: `KXNFLDSTTD-${g.suffix}`, ...q(0.24) }] : null;
+      return ms ? { event: { event_ticker: `${ser}-${g.suffix}`, markets: ms } } : null;
+    }
+    if (/milestones\?/.test(url)) return { milestones: [{ id: 'ms-401990001', type: 'football_game', details: { home_team_id: 'k-mia', away_team_id: 'k-buf' } }] };
+    if (/live_data\/football_game\/milestone\//.test(url)) return { live_data: { details: { away_points: 17, home_points: 14, clock: '8:12', quarter: 3, status: 'inprogress', is_under_review: false, away_timeouts_remaining: 2, home_timeouts_remaining: 3,
+      situation: { down: 2, yfd: 7, yardline: 35, side_team_id: 'k-mia', possession_team_id: 'k-buf', goal_to_go: false }, last_play: { description: `${abbr(qb)} scrambles right end to MIA 35 for 30 yards.`, occurence_ts: Math.floor(now / 1000) - 40 }, last_updated_ts: Math.floor(now / 1000) - 5 } } };
+    if (/candlesticks/.test(url)) return { candlesticks: [] };
+    return null;
+  };
+  // ---------- Polymarket ----------
+  const pmMk = (type, q2, outs, bid, ask, line) => ({ sportsMarketType: type, question: q2, outcomes: JSON.stringify(outs), outcomePrices: JSON.stringify([String((bid + ask) / 2), String(1 - (bid + ask) / 2)]), clobTokenIds: '["101","102"]', bestBid: bid, bestAsk: ask, lastTradePrice: (bid + ask) / 2, oneHourPriceChange: 0.01, volumeNum: 25000, active: true, acceptingOrders: true, closed: false, ...(line != null ? { line } : {}) });
+  const pm = url => {
+    const m = /slug=([a-z0-9-]+)/.exec(url); if (!m) return [];
+    const g = games.find(x => m[1].startsWith(`nfl-${x.away.toLowerCase()}-${x.home.toLowerCase()}-${x.day}`)); if (!g) return [];
+    if (m[1].endsWith('-player-props')) return [{ slug: m[1], markets: everyone.filter(p => [g.away, g.home].includes(AB_OF[p.proTeamId]) && p.defaultPositionId <= 4).slice(0, 6).map(p => ({ ...pmMk('anytime_touchdowns', `${p.fullName}: Anytime Touchdown`, ['Yes', 'No'], 0.36, 0.4), question: `${p.fullName}: Anytime Touchdown` })) }];
+    const [A, Hm] = [PRONAME[g.away][1], PRONAME[g.home][1]];
+    return [{ slug: m[1], markets: [pmMk('moneyline', `${A} vs. ${Hm}`, [A, Hm], 0.55, 0.57), pmMk('spreads', `Spread: ${A} (-2.5)`, [A, Hm], 0.49, 0.52, -2.5), pmMk('totals', `${A} vs. ${Hm}: O/U 44.5`, ['Over', 'Under'], 0.48, 0.51, 44.5)] }];
+  };
+  return { games, teams, status, score, proTeams, season, faPlayers, scoreboard, summary, kalshi, pm, bump, my, fas, SWID };
+}
+
+// Loads main.js like test/main-snapshot.test.js (electron mocked, fetch stubbed), runs every loop and queue until the world has reached
+// the snapshot, and returns it. The test-only exports are appended to the source as in the other main-process tests.
+async function buildFull() {
+  const now = Date.now(), W = world(now);
+  const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'fl-world-'));
+  fs.writeFileSync(path.join(userData, 'config.json'), JSON.stringify({ leagueId: 424242, season: 2026 }));
+  let readyCb = null; const handlers = {}; const noop = () => {};
+  const cookies = [{ name: 'espn_s2', value: 'world-s2', domain: '.espn.com' }, { name: 'SWID', value: W.SWID, domain: '.espn.com' }];
+  const electron = {
+    app: { whenReady: () => ({ then: cb => { readyCb = cb; } }), on: noop, quit: noop, getPath: () => userData, setPath: noop, setAppUserModelId: noop, requestSingleInstanceLock: () => true, getVersion: () => '1.1.0' },
+    BrowserWindow: function () { this.webContents = { on: noop, setWindowOpenHandler: noop, send: noop }; this.setMenuBarVisibility = noop; this.loadFile = noop; this.isDestroyed = () => false; },
+    ipcMain: { handle: (n, f) => { handlers[n] = f; } },
+    session: { fromPartition: () => ({ cookies: { get: async () => cookies, on: noop }, clearStorageData: async () => {} }) },
+    Notification: { isSupported: () => false }, shell: {}, Menu: { setApplicationMenu: noop }, net: { isOnline: () => true }
+  };
+  const ok = body => ({ ok: true, status: 200, headers: { get: () => null }, json: async () => body });
+  const nf = { ok: false, status: 404, headers: { get: () => null }, json: async () => ({}) };
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async url => {
+    url = String(url);
+    if (/api\.github\.com/.test(url)) return ok({ tag_name: 'v1.2.0', html_url: 'https://github.com/alexmanchez/fantasy-live/releases/tag/v1.2.0' });
+    if (/\/summary\?event=401990001/.test(url)) return ok(W.summary);
+    if (/espn\.com\/apis\/site\/v2\/sports\/football\/nfl\/scoreboard/.test(url)) return ok(W.scoreboard());
+    if (/kalshi\.com/.test(url)) { const v = W.kalshi(url); return v ? ok(v) : nf; }
+    if (/gamma-api\.polymarket\.com/.test(url)) return ok(W.pm(url));
+    if (/lm-api-reads/.test(url)) {
+      if (/proTeamSchedules/.test(url)) return ok({ settings: { proTeams: W.proTeams } });
+      if (/view=kona_player_info/.test(url)) return ok({ players: W.faPlayers });
+      if (/scoringPeriodId=\d+&view=mScoreboard/.test(url)) return ok(W.score());
+      if (/view=mMatchup&/.test(url)) return ok(W.season);
+      if (/view=mStatus&view=mSettings&view=mTeam/.test(url)) return ok(W.status);
+    }
+    return nf;
+  };
+  const orig = Module.prototype.require;
+  Module.prototype.require = function (n) { return n === 'electron' ? electron : orig.apply(this, arguments); };
+  const file = path.join(ROOT, 'main.js');
+  const src = fs.readFileSync(file, 'utf8') + `
+module.exports = { buildSnapshot, kickAll, checkUpdate, LOOPS, focus: v => { focusTid = v; }, faPace: v => { faPace = v; }, faWarm: () => { faSeen = Date.now(); },
+  idle: () => Promise.all([lineQ, propQ]), seasonBusy: () => seasonBusy, feedPrimed: () => { feedPrimed = true; },
+  stop: () => { loopsOn = false; clearTimeout(timer); clearTimeout(updTimer); tick = async () => {}; for (const k in LOOPS) clearTimeout(LOOPS[k].timer); } };`;
+  const m = new Module(file); m.filename = file; m.paths = Module._nodeModulePaths(path.dirname(file)); m._compile(src, file);
+  Module.prototype.require = orig;
+  const M = m.exports;
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const dbg = (...a) => { if (process.env.WORLD_DEBUG) console.error('[world]', Date.now() % 100000, ...a); };
+  try {
+    readyCb(); M.stop(); M.faPace(0); M.faWarm();
+    dbg('ready'); await M.checkUpdate(); dbg('upd');
+    await M.kickAll(); dbg('kick'); await M.LOOPS.fa.go(); dbg('fa');
+    let s = null;
+    const settle = async (n = 12) => { for (let i = 0; i < n; i++) { s = await M.buildSnapshot(); dbg('built'); await M.idle(); dbg('idle'); await sleep(60); } };
+    await settle(4);
+    M.feedPrimed();
+    // score changes for the feed: a touchdown that fits a play (the QB and his receiver), a change with no play, and a correction
+    const [qb, rb, , wr] = W.my;
+    W.bump[qb.id] = 6; W.bump[wr.id] = 12.8; await M.kickAll(); await settle(2);
+    W.bump[rb.id] = 3.4; await M.kickAll(); await settle(2);
+    W.bump[rb.id] = 3.0; await M.kickAll(); await settle(2);
+    // an open free agent's page (faPlayer) and the whole thing settled again
+    await handlers.faopen({}, -16000 - 7);   // the Broncos D/ST (a free agent before kickoff): the page carries the full D/ST model
+    for (let i = 0; i < 40 && (M.seasonBusy() || !s.season || !s.games.some(g => g.klive && g.drives && g.pm) || !s.me.S.some(p => p.mkt) || !s.fa || !s.fa.dst.some(d => d.model)); i++) await settle(1);
+    await settle(3);
+    return JSON.parse(JSON.stringify(s));   // what the renderer receives (the app sends one JSON string): undefined fields drop out
+  } finally { M.stop(); globalThis.fetch = origFetch; fs.rmSync(userData, { recursive: true, force: true }); }
+}
+
+// Every key path of a snapshot: array items share "[]", ids used as keys (player ids, team ids) become "#".
+function keyPaths(v, pre = '', out = new Set()) {
+  if (Array.isArray(v)) { for (const x of v) keyPaths(x, pre + '[]', out); return out; }
+  if (v && typeof v === 'object') for (const k of Object.keys(v)) { const p = pre + (pre ? '.' : '') + (/^-?\d+$/.test(k) ? '#' : k); out.add(p); keyPaths(v[k], p, out); }
+  return out;
+}
+
+module.exports = { world, buildFull, keyPaths, LETTERS };

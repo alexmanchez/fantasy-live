@@ -6,6 +6,8 @@ const Module = require('module'), fs = require('fs'), os = require('os'), path =
 const net = require('../net');
 
 const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'fl-main-'));
+// a user of the app's league (there is no default league since 1.1, CO-04)
+fs.writeFileSync(path.join(userData, 'config.json'), JSON.stringify({ leagueId: 1330096, season: 0 }));
 let readyCb = null; const handlers = {};
 // The app reads the cookie jar once and again only after a cookie change (RL-12): assigning `cookies` here counts as that change.
 let jar = [], ckReads = 0, ckChanged = null, sysOnline = true;
@@ -22,7 +24,7 @@ const orig = Module.prototype.require;
 Module.prototype.require = function (n) { return n === 'electron' ? electron : orig.apply(this, arguments); };
 const file = path.join(__dirname, '..', 'main.js');
 const src = fs.readFileSync(file, 'utf8') + `
-module.exports = { ckDirty, espnBad, espnSettle, sweepCaches, sendSnap, FAIL, buildSnapshot, kickAll, loadCfg, resetLeagueData, SRC, faGo: () => LOOPS.fa.go(), faFlush: () => { faView = null; }, lineIdle: () => lineQ, propIdle: () => propQ,
+module.exports = { checkUpdate, ckDirty, espnBad, espnSettle, sweepCaches, sendSnap, FAIL, buildSnapshot, kickAll, loadCfg, resetLeagueData, SRC, faGo: () => LOOPS.fa.go(), faFlush: () => { faView = null; }, lineIdle: () => lineQ, propIdle: () => propQ,
   focus: v => { focusTid = v; }, plain, readHist, histPath,
   // makes every current run of failures look sustained (old enough, enough runs): the next failing run then marks its source as failing
   age: (ms = 120000) => { for (const o of [...Object.values(SRC), ...Object.values(espnBad)]) if (o.failAt) { o.failAt -= ms; o.fails += 3; } },
@@ -53,6 +55,7 @@ function league({ pts = [0, 5, 6, 7, 8], bye = false } = {}) {
 const mode = { fantasy: null, nfl: { events: [] }, kalshi: { events: [] }, hang: false, fa: 404, faCalls: [] };
 globalThis.fetch = async (url, opt) => {
   if (mode.hang) return new Promise(() => {});
+  if (/api\.github\.com/.test(url)) return typeof mode.gh === 'number' ? bad(mode.gh) : mode.gh ? ok(mode.gh) : bad(404);
   if (/site\.api\.espn\.com/.test(url)) return typeof mode.nfl === 'number' ? bad(mode.nfl) : ok(mode.nfl);
   if (/kalshi\.com/.test(url)) { if (typeof mode.kalshi === 'function') { const v = mode.kalshi(url); return v ? ok(v) : bad(404); } return typeof mode.kalshi === 'number' ? bad(mode.kalshi) : ok(mode.kalshi); }
   if (/lm-api-reads/.test(url)) {
@@ -109,11 +112,29 @@ test('ESPN failing after one good load keeps me/op/league and marks the snapshot
 });
 
 test('401 is notMember, 404 is leagueNotFound, other failure with no data is error', async () => {
-  fresh(401); let s = await load();
+  const NEW = '{NEVER-LOADED-THIS-LEAGUE}';
+  fresh(401, NEW); let s = await load();
   assert.strictEqual(s.auth, 'notMember'); assert.strictEqual(s.needLogin, false); assert.ok(!s.league); assert.ok(s.errors.length);
-  fresh(403); assert.strictEqual((await load()).auth, 'notMember');
+  fresh(403, NEW); assert.strictEqual((await load()).auth, 'notMember');
+  // CO-11: the same 401 for a league this account has loaded before is an expired sign-in, not "not a member"
+  fresh(league()); await load(); fresh(401); s = await load();
+  assert.strictEqual(s.auth, 'expired'); assert.ok(s.errors.includes('Your ESPN sign-in has expired'));
+  // CO-12: season on auto, no league for the auto season: the previous season is tried before the league is called "not found"
+  handlers['cfg:set']({}, { season: 0 }); M.stop();
   fresh(404); s = await load();
-  assert.strictEqual(s.auth, 'leagueNotFound'); assert.ok(s.errors.some(e => /not found/.test(e)));
+  assert.strictEqual(s.auth, 'ok', 'first 404: no error yet, the previous season is being tried'); assert.strictEqual(s.seasonBack, true); assert.strictEqual(s.seasonAuto, true);
+  const auto = s.seasonYear + 1;
+  s = await load();
+  assert.strictEqual(s.auth, 'leagueNotFound'); assert.ok(s.errors.some(e => e.includes(`not found for season ${auto - 1} or ${auto}`)), JSON.stringify(s.errors));
+  fresh(league()); s = await load();
+  assert.strictEqual(s.auth, 'ok'); assert.strictEqual(s.seasonBack, true, 'last season loads and says so'); assert.ok(s.me);
+  handlers['cfg:set']({}, { season: 0 }); M.stop();
+  assert.strictEqual((await M.buildSnapshot()).seasonBack, false, 'saving the season again tries the current season');
+  // a season picked by hand is not changed behind the user's back
+  handlers['cfg:set']({}, { season: 2024 }); M.stop();
+  fresh(404); s = await load(); s = await load();
+  assert.strictEqual(s.auth, 'leagueNotFound'); assert.strictEqual(s.seasonBack, false); assert.strictEqual(s.seasonYear, 2024); assert.strictEqual(s.seasonAuto, false);
+  handlers['cfg:set']({}, { season: 0 }); M.stop();
   fresh(500); assert.strictEqual((await load()).auth, 'ok', 'one failed first load is still loading, not an error');
   M.age(); assert.strictEqual((await load()).auth, 'error');
 });
@@ -147,6 +168,19 @@ test('NFL scoreboard still on last week: its finished games are not this week\'s
   s = await load();
   assert.notStrictEqual(s.me.S[0].g.state, 'FINAL'); assert.strictEqual(s.me.S[0].g.gid, null);
   assert.deepStrictEqual(s.byGame || {}, {});
+});
+
+test('RL-13: a postponed game is not final: its players keep their projection; a cancelled one is final', async () => {
+  const ev = (name, desc) => ({ events: [{ id: '9', date: '2026-10-04T17:00Z', week: { number: 5 }, season: { type: 2 }, status: { type: { state: 'post', shortDetail: desc, name, description: desc } },
+    competitions: [{ competitors: [{ homeAway: 'home', team: { id: '6', abbreviation: 'DAL' }, score: '0' }, { homeAway: 'away', team: { id: '2', abbreviation: 'BUF' }, score: '0' }] }] }] });
+  const L = league(); for (const m of L.score.schedule) for (const sd of [m.home, m.away]) for (const e of sd.rosterForCurrentScoringPeriod.entries) e.playerPoolEntry.player.stats = [{ scoringPeriodId: 5, statSourceId: 1, appliedTotal: 14 }];
+  for (const m of L.score.schedule) for (const sd of [m.home, m.away]) sd.totalPointsLive = 0;
+  fresh(L); mode.nfl = ev('STATUS_POSTPONED', 'Postponed');
+  let s = await load(), p = s.me.S[0];
+  assert.strictEqual(p.g.state, 'PRE'); assert.strictEqual(p.g.ppd, true); assert.strictEqual(p.live, 14, 'the projection stays'); assert.strictEqual(p.liveSrc, 'espn');
+  fresh(L); mode.nfl = ev('STATUS_CANCELED', 'Canceled');
+  s = await load(); p = s.me.S[0];
+  assert.strictEqual(p.g.state, 'FINAL'); assert.strictEqual(p.live, 0);
 });
 
 test('a team with no opponent is a bye', async () => {
@@ -539,4 +573,21 @@ test('RL-09: when the fantasy week rolls over the free-agent list is fetched aga
   mode.fantasy = { ...mode.fantasy, status: { ...mode.fantasy.status, scoringPeriodId: 6 } };
   await M.kickAll(); await M.faIdle();
   assert.ok(mode.faCalls.length > n, 'the list for the new week was requested');
+});
+
+test('RL-04 / CO-16: a newer GitHub release reaches the snapshot and cfg:get; a failed check changes nothing and is silent', async () => {
+  fresh(league());
+  const v = handlers['cfg:get']().version;
+  assert.strictEqual(v, require('../package.json').version, 'Settings can show the app version');
+  mode.gh = { tag_name: 'v99.0.0', html_url: 'https://github.com/alexmanchez/fantasy-live/releases/tag/v99.0.0' };
+  await M.checkUpdate();
+  let s = await load();
+  assert.deepStrictEqual(s.update, { v: '99.0.0', url: 'https://github.com/alexmanchez/fantasy-live/releases/tag/v99.0.0' });
+  assert.deepStrictEqual(handlers['cfg:get']().update, s.update);
+  mode.gh = 503; await M.checkUpdate(); s = await load();
+  assert.strictEqual(s.update.v, '99.0.0', 'a failed check keeps the last answer');
+  assert.ok(!s.errors.length && !('github' in s.sources), 'and never reaches the banner or the source dots');
+  net.reset(); mode.gh = { tag_name: 'v' + v }; await M.checkUpdate(); s = await load();   // (after the 503 net.js pauses GitHub for a while)
+  assert.ok(!('update' in s), 'the same version: no notice');
+  mode.gh = null;
 });

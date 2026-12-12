@@ -1,9 +1,10 @@
 # Fantasy Live — project guide for Claude Code
 
 Standalone Electron desktop app: a live game-day viewer for an ESPN fantasy football league, styled like Kalshi.
-The default league is 1330096 ("Year 13 PDT"); the league ID is editable on first run and in Settings, and each user's team is
-detected from their ESPN login or picked from a list (there is no default team). No AI runs at runtime; the app talks to ESPN,
-Kalshi and Polymarket directly.
+There is no default league: the welcome panel asks for it (the league ID, or the league's ESPN web address pasted whole, from which
+`leagueId` and `seasonId` are taken; `src/renderer/leagueid.js`), and Settings changes it. Users of versions before 1.1, which defaulted to
+league 1330096, keep that league (`loadCfg`, `LEGACY_LEAGUE`). Each user's team is detected from their ESPN login or picked from a list
+(there is no default team). No AI runs at runtime; the app talks to ESPN, Kalshi and Polymarket directly, and checks GitHub for a newer release.
 
 ## Run, test, release
 - Electron 45 (`npm start` or the first `npm test` downloads the binary: since Electron 42 `npm ci` alone does not; `node node_modules/electron/install.js` fetches it explicitly). Node 22.12+.
@@ -11,6 +12,10 @@ Kalshi and Polymarket directly.
 - `npm test` = unit tests (`node --test test/*.test.js`) + Electron smoke tests (`test/smoke`, real renderer in a hidden window fed
   sanitised snapshots from `test/fixtures`; fails on any console error). `npm run test:unit` runs only the unit tests.
   The smoke tests need a display: on Linux without one, `ELECTRON_DISABLE_SANDBOX=1 xvfb-run -a npm test`.
+  `test/fixtures/snapshot-full.json` is the snapshot main.js itself builds from the synthetic world in `test/fixtures/world.js` (invented
+  players, "Team A".."Team L", live / upcoming / final games, a bye, drives, Kalshi live data, props, market projections, D/ST model, season,
+  free agents). `test/fixture-shape.test.js` rebuilds it and fails when `buildSnapshot` emits a key the fixture lacks or drops one it has:
+  after a snapshot change run `node test/fixtures/make-full.js` and review the diff.
 - CI: `.github/workflows/ci.yml` runs on pull requests and pushes to main (syntax check, `npm audit --omit=dev`, unit tests, then the full suite under xvfb).
 - `npm run dist` builds the Windows installer (`dist/Fantasy-Live-Setup-<version>.exe`, electron-builder NSIS, unsigned);
   `npm run pack` builds the unpacked app. Pushing a tag `v<version>` (must match package.json) runs `.github/workflows/release.yml`:
@@ -40,6 +45,11 @@ Main process (repo root):
   show (this app's own `index.html`), the hosts a link may be opened on in the system browser (`open` IPC and `window.open`: https, espn.com,
   kalshi.com, polymarket.com, github.com), and the shape of ids from the renderer (Kalshi ticker, ESPN ids). Pure, `test/guards.test.js`.
   main.js also refuses every browser permission request on both sessions and reloads a crashed renderer (at most 3 times a minute).
+- `update.js` — "new version available": GitHub's latest release of alexmanchez/fantasy-live (`api.github.com/repos/…/releases/latest`)
+  against `package.json`'s version (semver, drafts and pre-releases ignored), through `net.getJSON` on its own timer in main.js (30 s after
+  start, then every 6 h, never in the tick). A newer one is `snap.update` / `cfg:get` `update` = `{ v, url }`: a small "New version" link in the
+  top bar and a line in Settings (which also shows the app version) open the release page via the `open` IPC. Nothing is downloaded or
+  installed; a failed check is silent (logged once). `test/update.test.js`.
 - `logfile.js` — the log writer for `main.log` / `renderer.log` (repeat counting, rotation by size). Pure Node, `test/logfile.test.js`.
 - `mktprice.js` — the one pricing rule (`fair()`: mid of a two-sided book, else last trade clamped into the quote, else no price) and the
   pure market helpers (Kalshi event/prop matching, spread/total ladders, Polymarket parsing, candles). Its "MARKET CONTRACT" comment
@@ -58,6 +68,7 @@ Main process (repo root):
   The free-agent view is "warm" (rebuilt every 4 s, Kalshi polled for the games only free agents play in) only for 5 minutes after the
   renderer last said the tab or a free agent's page is on screen (IPC `faview`, `faopen`); otherwise it is rebuilt once a minute from cached
   prices and makes no request. Lineup alerts (`snap.alerts`) are data (`{ lvl, kind, n, … }`); `matchup.js` `alertH` writes and escapes the sentence.
+- `mathutil.js` — the shared numeric helpers (`erf`, `Phi`, seeded `rng`, `hash`, `cholesky`) used by `mktproj.js`, `dstproj.js` and main.js. Pure, `test/mathutil.test.js`.
 - `liveproj.js` — the one rule for "projected" points (player and team): points so far + ESPN's projection for the time left, a live D/ST from
   the live D/ST model in `dstproj.js`. ESPN's own team projection is a separate number, always labelled ESPN's. Tested by `test/freeagents.test.js`.
 - `seasonsim.js` — season Monte Carlo (any playoff size or none, ties, divisions: winners seeded first, multi-week matchups and rounds from
@@ -78,7 +89,7 @@ Renderer (`index.html` loads `theme.js`, `morphdom.js` and one ES-module entry, 
   `kind()`, yard-line and direction helpers, `test/gcplay.test.js`),
   `markets.js` (game market chart/table, chart modal), `props.js`, `players.js`, `mktview.js` (Projections tab), `freeagents.js` (Free agents tab), `season.js`,
   `feed.js` (point updates + bottom ticker), `celebrations.js`, `layout.js` (drag-and-drop), `settings.js`, `onboarding.js`
-  (welcome panel, team picker, banner, tour), `status.js` (per-source status dots), `dialog.js` (shared modal behaviour),
+  (welcome panel with the league box, team picker, banner, tour), `leagueid.js` (what the league box accepts, pure, `test/leagueid.test.js`), `status.js` (per-source status dots), `dialog.js` (shared modal behaviour),
   `pop.js` (click/focus popovers for term explanations), `a11y.js` (one delegated keyboard handler), `motion.js` (reduced motion).
 - Styles: `styles.css` (theme variables for Primetime dark / Daylight light, base and widgets), `onboarding.css`, `markets.css`.
 - `morphdom.js` is vendored (2.7.4); `theme.js` applies the saved theme before first paint.

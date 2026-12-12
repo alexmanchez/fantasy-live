@@ -48,6 +48,10 @@ test('dst score distribution: follows the ladder exactly at every strike and nee
   assert.strictEqual(DST.pmfFromLadder([{ x: 3.5, p: 0.99 }, { x: 7.5, p: 0.99 }, { x: 10.5, p: 0.985 }, { x: 14.5, p: 0.99 }, { x: 40.5, p: 0.01 }]), null);
   const pm2 = DST.pmfFromMean(17.5), mean = pm2.reduce((a, p, k) => a + p * k, 0);
   assert.ok(Math.abs(mean - 17.5) < 0.05, 'the fallback distribution has the implied mean');
+  // AN-12: and the spread the constant says (9.5 points; the score prior used to narrow it to about 7), except near zero where scores cannot go below 0
+  const sdOf = pm => { const m = pm.reduce((a, p, k) => a + p * k, 0); return Math.sqrt(pm.reduce((a, p, k) => a + p * (k - m) ** 2, 0)); };
+  for (const mu of [17.5, 21, 27, 35]) assert.ok(Math.abs(sdOf(DST.pmfFromMean(mu)) - 9.5) < 0.1, `sd at ${mu}: ${sdOf(DST.pmfFromMean(mu))}`);
+  for (const mu of [4, 8]) { const pm = DST.pmfFromMean(mu); assert.ok(Math.abs(pm.reduce((a, p, k) => a + p * k, 0) - mu) < 0.06 && sdOf(pm) < 9.5, 'low totals keep their mean'); }
   assert.strictEqual(DST.pmfFromMean(null), null);
 });
 
