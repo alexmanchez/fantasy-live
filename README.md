@@ -4,8 +4,9 @@ A live, Kalshi-style desktop viewer for ESPN fantasy football: live scores and p
 Kalshi and Polymarket game prices, Kalshi player props, a GameCast field with every play of the drive,
 free agents, season simulations and playoff odds.
 
-## For leaguemates: install (Windows only)
-The app runs on **Windows 10 or 11, 64-bit**. There is no Mac, Linux or phone version.
+## For leaguemates: install
+The app runs on **Windows 10 or 11, 64-bit** and on **macOS 12 Monterey or newer** (Apple Silicon or Intel).
+There is no Linux or phone version. On a Mac, see "On a Mac" below for steps 1 to 3.
 
 1. Open the [Releases page](../../releases/latest) and download `Fantasy-Live-Setup-<version>.exe` (under **Assets**).
 2. Run it. The installer is not code-signed, so Windows shows a blue "Windows protected your PC" box (SmartScreen):
@@ -19,8 +20,15 @@ The app runs on **Windows 10 or 11, 64-bit**. There is no Mac, Linux or phone ve
    **League** box on the welcome panel (the league ID, the number after `leagueId=`, works too). Settings changes it later.
 6. If your ESPN login owns a team in that league, the app finds it. If not, it asks which team is yours.
 
+**On a Mac:** download `Fantasy-Live-<version>-mac.dmg` from the same page, open it and drag **Fantasy Live** into
+**Applications**, then open it from there. The app is not signed with an Apple Developer ID, so macOS says it "could not verify" it:
+click **Done**, open **System Settings > Privacy & Security**, scroll to "Fantasy Live was blocked" and click **Open Anyway**
+(before macOS 15, right-click the app and choose **Open** instead). This is needed once. Then continue with step 4.
+The data folder is `~/Library/Application Support/fantasy-live`; to uninstall, drag the app to the Trash.
+Shortcuts on a Mac: Cmd+R refreshes, Control-Cmd+F is full screen.
+
 When a newer version is out, a small **New version** link appears in the top bar (and in Settings). It opens the Releases page:
-download the new installer and run it over the old one. Your sign-in and settings are kept. The app never downloads or installs anything by itself.
+download the new installer and run it over the old one (on a Mac, drag the new app over the old one). Your sign-in and settings are kept. The app never downloads or installs anything by itself.
 
 Your ESPN login is stored only on your own computer, in `%APPDATA%\fantasy-live` with your settings and logs. Nothing is sent
 anywhere except ESPN, Kalshi, Polymarket and GitHub (only to check for a newer version). **Sign out** in the app removes the ESPN session. To uninstall, use Windows
@@ -37,7 +45,7 @@ your sign-in and settings.
 ## Release (owner)
 1. Bump `version` in `package.json` and commit it.
 2. `git tag vX.Y.Z && git push origin vX.Y.Z` (the tag must equal the package.json version with a leading `v`, or the build fails).
-3. GitHub Actions runs the whole test suite (unit tests and the Electron smoke tests), builds the installer and attaches it to a new Release.
+3. GitHub Actions runs the whole test suite (unit tests and the Electron smoke tests, on Linux and again on macOS), builds the Windows installer and the macOS disk image and attaches both to a new Release.
    To rehearse without publishing, run the Release workflow by hand (Actions > Release > Run workflow): it stops after uploading the installer as a workflow artifact. Check with `gh release view vX.Y.Z` (or `gh run watch`).
 
-To build locally: `npm run dist` writes `dist/Fantasy-Live-Setup-<version>.exe`; `npm run pack` makes an unpacked app in `dist/win-unpacked`.
+To build locally: `npm run dist` writes `dist/Fantasy-Live-Setup-<version>.exe`; `npm run dist:mac` (on a Mac only) writes `dist/Fantasy-Live-<version>-mac.dmg`; `npm run pack` makes an unpacked app in `dist/win-unpacked`.

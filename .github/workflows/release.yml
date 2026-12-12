@@ -1,8 +1,8 @@
 name: Release
 
-# A tag v<version> (it must equal package.json's version) runs the whole test suite, builds the Windows installer and attaches it
-# to a GitHub Release. Run by hand (workflow_dispatch) it does the same up to the installer, which is kept as a workflow artifact:
-# use that as a dry run before tagging.
+# A tag v<version> (it must equal package.json's version) runs the whole test suite, builds the Windows installer and the macOS
+# disk image and attaches both to a GitHub Release. Run by hand (workflow_dispatch) it does the same up to the installers, which are
+# kept as workflow artifacts: use that as a dry run before tagging.
 on:
   push:
     tags: ['v*']
@@ -83,10 +83,57 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  build-mac:
+    name: Build the macOS disk image (universal, ad-hoc signed)
+    needs: test
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      # The whole suite on macOS too (real renderer; macOS runners have a display): the only Mac check before a leaguemate's.
+      - name: Download the Electron binary
+        run: node node_modules/electron/install.js
+
+      - name: Full suite on macOS
+        run: npm test
+
+      # No Apple Developer ID: the app is ad-hoc signed ("identity": "-" in package.json), not notarised. Gatekeeper asks once
+      # (System Settings > Privacy & Security > Open Anyway). CSC_IDENTITY_AUTO_DISCOVERY=false keeps a runner keychain out of it.
+      - name: Build disk image
+        run: npx electron-builder --mac dmg --universal --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+      - name: Check the app's signature and architectures
+        run: |
+          app="$(ls -d dist/mac-universal/*.app | head -1)"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          codesign -dv "$app" 2>&1 | grep -E 'Signature|Identifier|Format'
+          lipo -archs "$app/Contents/MacOS/Fantasy Live"
+          ls -la dist/*.dmg
+
+      - name: Upload disk image as workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer-mac
+          path: dist/*.dmg
+          if-no-files-found: error
+          retention-days: 14
+
   publish:
     name: Publish the GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [build, build-mac]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -101,11 +148,12 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: installer
+          pattern: installer*
           path: dist
+          merge-multiple: true
 
       # GitHub's own CLI (already on the runner) creates the release: no third-party action holds the write token.
       - name: Create GitHub Release
-        run: gh release create "$GITHUB_REF_NAME" dist/*.exe --repo "$GITHUB_REPOSITORY" --title "Fantasy Live $GITHUB_REF_NAME" --notes-file .github/RELEASE_NOTES.md --generate-notes --verify-tag
+        run: gh release create "$GITHUB_REF_NAME" dist/*.exe dist/*.dmg --repo "$GITHUB_REPOSITORY" --title "Fantasy Live $GITHUB_REF_NAME" --notes-file .github/RELEASE_NOTES.md --generate-notes --verify-tag
         env:
           GH_TOKEN: ${{ github.token }}

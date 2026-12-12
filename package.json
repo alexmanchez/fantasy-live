@@ -1,7 +1,7 @@
 {
   "name": "fantasy-live",
   "productName": "Fantasy Live",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Live fantasy football game-day viewer",
   "author": "Alex Sanchez",
   "license": "UNLICENSED",
@@ -11,7 +11,8 @@
     "test": "node --test test/*.test.js test/smoke/*.test.js",
     "test:unit": "node --test test/*.test.js",
     "dist": "electron-builder --win nsis --publish never",
-    "pack": "electron-builder --win --dir"
+    "pack": "electron-builder --win --dir",
+    "dist:mac": "electron-builder --mac dmg --universal --publish never"
   },
   "build": {
     "appId": "com.fantasylive.app",
@@ -45,6 +46,17 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "Fantasy Live"
+    },
+    "mac": {
+      "target": [{ "target": "dmg", "arch": ["universal"] }],
+      "icon": "build/icon.png",
+      "category": "public.app-category.sports",
+      "identity": "-",
+      "hardenedRuntime": false
+    },
+    "dmg": {
+      "artifactName": "Fantasy-Live-${version}-mac.${ext}",
+      "title": "Fantasy Live"
     }
   },
   "devDependencies": {

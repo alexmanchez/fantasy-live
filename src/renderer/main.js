@@ -55,6 +55,7 @@ window.fl.onData(d => {
 initMotion();
 $('bLogin').onclick = () => window.fl.login();
 $('bFs').onclick = () => window.fl.fullscreen();
+if (/Mac/.test(navigator.platform || '')) $('bFs').title = 'Full screen (Control-Command-F)';
 initTheme();
 $('bSet').onclick = () => openSettings();
 $('nMatch').onclick = () => setView('match');
