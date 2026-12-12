@@ -1083,6 +1083,28 @@ test('BR-08: a Projections tab that keeps failing logs its error once, not on ev
   assert.strictEqual(res.consoleErrors.length, 1, JSON.stringify(res.consoleErrors));
 });
 
+// ---------- review fixes: lineup row clock, BYE once, week label, one clock format, market change chip, player page without Retry ----------
+const ROW_CLOCKS = `[...document.querySelectorAll('#h2h .lr1')].filter(r => r.querySelector('.lr-k')).map(r => { const k = r.querySelector('.lr-k').getBoundingClientRect(), b = r.getBoundingClientRect();
+  return k.width > 0 && k.left >= b.left - 1 && k.right <= b.right + 1 && r.querySelector('.lr-k').scrollWidth <= r.querySelector('.lr-k').clientWidth + 1; })`;
+// an opponent shown is shown whole: either its text fits or it sits on the hidden second line
+const ROW_OPPS = `[...document.querySelectorAll('#h2h .lr-o')].every(o => { const c = o.querySelector('.lr-c'); return c.offsetTop - o.offsetTop >= o.clientHeight || c.getBoundingClientRect().right <= o.getBoundingClientRect().right + 0.5 && c.getBoundingClientRect().left >= o.getBoundingClientRect().left - 0.5; })`;
+test('lineup rows at 1280 px: the game clock or kickoff is always whole; a bye says BYE once; the clock reads "Q3 8:12"', () => {
+  const res = run([
+    { eval: `(localStorage.setItem('fl.tour', '1'), true)` },
+    { size: '1280x720' },
+    { send: 'snapshot-full.json' },
+    { eval: `${ROW_CLOCKS}.length >= 10` },
+    { eval: `${ROW_CLOCKS}.every(Boolean)` },
+    { eval: ROW_OPPS },
+    { eval: `[...document.querySelectorAll('#h2h .lr-k')].map(k => k.textContent).filter(t => /\\d:\\d\\d/.test(t) && !/AM|PM/.test(t)).every(t => /^Q3 8:12$/.test(t))` },
+    { eval: `[...document.querySelectorAll('#h2h tbody tr')].filter(r => /BYE/.test(r.innerText)).map(r => r.innerText.match(/BYE/gi).length)`, want: [1] },
+    { size: '1920x1080' },
+    { eval: `${ROW_CLOCKS}.every(Boolean)` },
+    { eval: ROW_OPPS }
+  ]);
+  expectClean(res);
+});
+
 test('one clock format ("Q3 8:12") on the matchup, the game cards, the Players and Free agents tabs', () => {
   const ESPN_CLOCK = '\\d:\\d\\d - (1st|2nd|3rd|4th)';
   const res = run([

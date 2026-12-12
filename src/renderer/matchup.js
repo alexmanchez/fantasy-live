@@ -256,24 +256,26 @@ export function stat(x) {
   const brk = x.brk && x.g.state !== 'PRE' ? `<div class="bl2">${esc(x.brk.head)}</div><div class="brk">${x.brk.items.map(i => `<span class="${i.pts > 0 ? 'up' : i.pts < 0 ? 'dn' : 'mut'}">${esc(i.text ?? i.l)} ${i.pts > 0 ? '+' : ''}${(Math.round(i.pts * 10) / 10)}</span>`).join('')}</div>` : '';
   return `${chip}<span class="mut sm">${esc(x.g.vs)} · ${esc(when)}</span>${brk || (x.box && x.box.line ? `<div class="bl2">${esc(x.box.line)}</div>` : '')}`;
 }
-// One lineup row side, 44 px: line 1 name, position · team, injury, a 6 px state dot and the game clock; line 2 the stat line (one line,
+// One lineup row side, 44 px: line 1 name, position · team, injury, a 6 px state dot, the opponent and the game clock (the clock never
+// shrinks; when the line is too narrow the opponent drops out whole, then the name is cut); line 2 the stat line (one line,
 // cut with an ellipsis, the whole of it in the tooltip). The state words (red zone, on field, ...) stay in the dot's label and tooltip;
 // words that change what the reader must do (OUT, BYE, delays) stay visible.
 const LOUD = new Set(['OUT', 'BYE', 'DELAYED', 'WEATHER DELAY', 'POSTPONED']);
 function rowWho(x) {
   const ph = phase(x), when = x.g.state === 'PRE' ? x.g.kick : x.g.state === 'LIVE' ? clockQ(x.g.clock || 'live') : x.g.state === 'FINAL' ? 'Final' : '';
   const word = ph ? ph.t : x.g.state === 'LIVE' ? 'playing' : x.g.state === 'PRE' ? 'yet to play' : x.g.state === 'FINAL' ? 'final' : '';
-  const dc = ph ? ph.c : x.g.state, dot = x.g.state === 'FINAL' && (!ph || ph.c === 'FINAL') ? '' : `<i class="sdot ${esc(dc)}" role="img" aria-label="${esc(word)}" title="${esc(word)}"></i>`;
+  const bye = x.g.state === 'BYE';   // a bye says so once, in its chip (no dot, no "bye" opponent, a dash for points)
+  const dc = ph ? ph.c : x.g.state, dot = bye || (x.g.state === 'FINAL' && (!ph || ph.c === 'FINAL')) ? '' : `<i class="sdot ${esc(dc)}" role="img" aria-label="${esc(word)}" title="${esc(word)}"></i>`;
   const loud = ph && LOUD.has(ph.t) ? `<span class="chip ${esc(ph.c)}">${esc(ph.t)}</span>` : '';
   const line = x.brk && x.g.state !== 'PRE' ? x.brk.head : x.box && x.box.line ? x.box.line : '';
   const full = x.brk && x.g.state !== 'PRE' ? `${x.brk.head}: ${x.brk.items.map(i => `${i.text ?? i.l} ${i.pts > 0 ? '+' : ''}${Math.round(i.pts * 10) / 10}`).join(', ')}` : line;
-  return `<div class="lr1"><span class="lnk ell" ${RB} data-pid="${esc(x.id)}"><b>${esc(x.n)}</b></span><span class="lr-t">${esc(x.pos)} · ${esc(x.g.ab)}</span>${x.inj && x.inj !== 'ACTIVE' ? `<span class="inj" title="${esc(String(x.inj).replace(/_/g, ' ').toLowerCase())}">${esc(x.inj[0])}</span>` : ''}${loud}${dot}<span class="lr-c">${esc(x.g.vs)}${when ? ' · ' + esc(when) : ''}</span></div>
+  return `<div class="lr1"><span class="lnk ell" ${RB} data-pid="${esc(x.id)}"><b>${esc(x.n)}</b></span><span class="lr-t">${esc(x.pos)} · ${esc(x.g.ab)}</span>${x.inj && x.inj !== 'ACTIVE' ? `<span class="inj" title="${esc(String(x.inj).replace(/_/g, ' ').toLowerCase())}">${esc(x.inj[0])}</span>` : ''}${loud}${dot}${bye ? '' : `<span class="lr-o">&#8203;<span class="lr-c">${esc(x.g.vs)}${when ? ' ·' : ''}</span></span>${when ? `<span class="lr-k" title="${esc(x.g.vs)}">${esc(when)}</span>` : ''}`}</div>
     <div class="lr2 ell"${full ? ` title="${esc(full)}"` : ''}>${esc(line) || '&nbsp;'}</div>`;
 }
 // points (18 px) and one secondary number under them: "proj 17.0" before and during the game, nothing once final. When a market projection
 // exists, "proj" opens one popover with the market number, its likely range and whether it is thin (one tab stop per player).
 function rowPts(x) {
-  if (x.g.state === 'BYE') return `<span class="pts dim">BYE</span>`;
+  if (x.g.state === 'BYE') return `<span class="pts dim" title="Bye week: no game">–</span>`;
   const p = x.g.state === 'PRE' ? x.proj : x.live, m = x.g.state !== 'FINAL' && x.mkt;
   const sec = x.g.state === 'FINAL' ? '' : m ? termH(`proj ${f1(p)}`, `Projected ${f1(p)} (points so far plus ESPN's projection for the time left). Market ${f1(m.mean)}${m.quality === 'thin' ? ', thin market (few or wide prices)' : ''}. Likely range ${f1(m.p10 ?? m.floor)}–${f1(m.p90 ?? m.ceil)}. ${mktTip(m)}`, 'lr-p lr-pm') : `<span class="lr-p">proj ${f1(p)}</span>`;
   return `<span class="pts${x.g.state === 'PRE' ? ' dim' : ''}">${x.g.state === 'PRE' ? '–' : f1(x.act)}</span>${sec}`;

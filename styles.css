@@ -261,7 +261,11 @@ td.r,th.r{text-align:right}
 .lr1 .lnk{flex:0 1 auto;min-width:48px;font-size:var(--fs-1)}
 .lr1 .lnk b{font-weight:600}
 .lr-t{flex:none;font-size:var(--fs-2);color:var(--mut)}
-.lr-c{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:var(--fs-2);color:var(--mut)}
+/* the opponent: shown whole or not at all (too narrow, it wraps onto a hidden second line), never as "@…" */
+.lr-o{flex:0 10000 auto;min-width:0;height:17px;overflow:hidden;white-space:normal;margin-right:-6px}   /* hidden, it takes no gap */
+.lr-c{display:inline-block;white-space:nowrap;padding-right:6px;font-size:var(--fs-2);color:var(--mut)}
+.lr-k{flex:none;font-size:var(--fs-2);color:var(--mut)}
+.cell.r .lr-o{order:1}
 .lr1 .chip{margin-right:0}
 .lr2{font-size:var(--fs-2);line-height:16px;color:var(--tx2);font-variant-numeric:tabular-nums}
 .sdot{flex:none;width:6px;height:6px;border-radius:50%;background:var(--live)}
