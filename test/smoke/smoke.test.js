@@ -895,6 +895,8 @@ const ROWS = `[...document.querySelectorAll('#h2h table.h2h tbody tr:not(.tot)')
 const HEADER_WHOLE = `(() => { const c = document.getElementById('crumb'), a = document.querySelector('.top .actions').getBoundingClientRect();
   return c.scrollWidth <= c.clientWidth && [...document.querySelectorAll('.top .nav .seg')].every(b => b.scrollWidth <= b.clientWidth && b.getBoundingClientRect().right <= a.left)
     && [...document.querySelectorAll('.top .actions > *')].filter(e => e.getClientRects().length).every(e => e.getBoundingClientRect().right <= innerWidth); })()`;
+const SECNAV_FLUSH = `(() => { const n = document.querySelector('.secnav'), m = document.querySelector('#hero .sbmini'), bg = getComputedStyle(n).backgroundColor;
+  return Math.abs(n.getBoundingClientRect().top - m.getBoundingClientRect().bottom) <= 1 && (/^rgb\\(/.test(bg) || /, ?1\\)$/.test(bg)); })()`;
 test('DS-01 / DS-02 / DS-11: at 1280x720 the scorebug is about 132 px, lineup rows are 44 px, most starters are on the first screen and the header is whole', () => {
   const res = run([
     { eval: `(localStorage.setItem('fl.tour', '1'), true)` },
@@ -910,6 +912,8 @@ test('DS-01 / DS-02 / DS-11: at 1280x720 the scorebug is about 132 px, lineup ro
     { eval: `(window.scrollTo(0, 900), true)` },
     { eval: `document.body.classList.contains('sbstuck') && Math.abs(document.querySelector('#hero .sbmini').getBoundingClientRect().top - document.querySelector('.top').offsetHeight) <= 1` },
     { text: { sel: '#hero .sbmini', includes: ['107.2', 'TRAIL 17.9', '125.1', '31%'] } },
+    // the section bar sits flush under the stuck scorebug (no gap) and is opaque in both themes, so rows never show through it
+    { eval: SECNAV_FLUSH }, { theme: 'light' }, { eval: SECNAV_FLUSH }, { theme: 'dark' },
     { eval: `(window.scrollTo(0, 0), true)` },
     { eval: `!document.body.classList.contains('sbstuck')` }
   ]);

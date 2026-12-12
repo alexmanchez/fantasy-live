@@ -185,7 +185,7 @@ body.sbstuck #hero .sbmini{position:fixed;z-index:4;top:var(--hh,51px);left:var(
 .sbmini .sb-mg{font-size:var(--num-s);padding:4px 8px}
 .sbmini .ell{max-width:22%}
 .sb-mw{margin-left:auto}
-body.sbstuck .secnav{top:calc(var(--hh,51px) + 52px)}
+body.sbstuck .secnav{top:calc(var(--hh,51px) + 48px)}   /* flush under the 48 px .sbmini */
 /* win chance bars (Season) and the win chance chart */
 .wpt{height:8px;border-radius:99px;background:var(--opp);overflow:hidden;box-shadow:inset 0 0 0 1px var(--ctl)}
 .wpt i{display:block;height:100%;background:var(--me)}
@@ -340,7 +340,7 @@ td.r,th.r{text-align:right}
 .vbar .seg{margin-left:auto;border-color:var(--ctl)}
 
 /* section nav under the hero */
-.secnav{position:sticky;top:var(--hh,51px);z-index:4;display:flex;gap:4px;padding:3px 6px;border:1px solid var(--line);border-radius:10px;background:var(--veil);backdrop-filter:blur(8px);overflow-x:auto}
+.secnav{position:sticky;top:var(--hh,51px);z-index:4;display:flex;gap:4px;padding:3px 6px;border:1px solid var(--line);border-radius:10px;background:var(--bg);overflow-x:auto}   /* opaque: rows scroll under it */
 .secnav:empty{display:none}
 .secnav .seg.on{background:var(--hov);border-color:var(--ctl);color:var(--tx);font-weight:700}
 #w-h2h,#w-market,#mk-chart,#w-props,#w-lg{scroll-margin-top:calc(var(--hh,51px) + 60px)}
