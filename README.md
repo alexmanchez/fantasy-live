@@ -15,14 +15,15 @@ The app runs on **Windows 10 or 11, 64-bit**. There is no Mac, Linux or phone ve
 3. The app installs for your user only (no admin prompt), adds a desktop shortcut and a Start-menu shortcut named
    "Fantasy Live", and starts.
 4. Click **Sign in to ESPN** and log in with your own ESPN account, in the app's own sign-in window.
-5. Pick the league. The app opens on the league ID it was built for; for another league click **Edit** next to
-   "League ID" on the welcome panel (or open Settings) and enter the number after `leagueId=` in your league's ESPN address.
+5. Enter your league: open the league on espn.com, copy the address from the browser's address bar and paste it into the
+   **League** box on the welcome panel (the league ID, the number after `leagueId=`, works too). Settings changes it later.
 6. If your ESPN login owns a team in that league, the app finds it. If not, it asks which team is yours.
 
-The app does not update itself: for a newer version, download the latest installer from the Releases page and run it over the old one.
+When a newer version is out, a small **New version** link appears in the top bar (and in Settings). It opens the Releases page:
+download the new installer and run it over the old one. Your sign-in and settings are kept. The app never downloads or installs anything by itself.
 
 Your ESPN login is stored only on your own computer, in `%APPDATA%\fantasy-live` with your settings and logs. Nothing is sent
-anywhere except ESPN, Kalshi and Polymarket. **Sign out** in the app removes the ESPN session. To uninstall, use Windows
+anywhere except ESPN, Kalshi, Polymarket and GitHub (only to check for a newer version). **Sign out** in the app removes the ESPN session. To uninstall, use Windows
 Settings > Apps > Installed apps > Fantasy Live > Uninstall; delete `%APPDATA%\fantasy-live` too if you also want to remove
 your sign-in and settings.
 
