@@ -1,4 +1,9 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webFrame } = require('electron');
+// Large windows scale the whole page (DS-10): from 1900 px wide (window pixels, not CSS pixels) by 1.15, from 2400 px by 1.4, so text and
+// numbers grow with the screen and the layout keeps the widths it was designed for. Page zoom keeps every measurement in one coordinate space.
+const zoomFor = w => (w >= 2400 ? 1.4 : w >= 1900 ? 1.15 : 1);
+const fitZoom = () => { try { const z0 = webFrame.getZoomFactor(), z = zoomFor(Math.round(window.innerWidth * z0)); if (Math.abs(z - z0) > 0.001) webFrame.setZoomFactor(z); } catch {} };
+window.addEventListener('resize', fitZoom); window.addEventListener('DOMContentLoaded', fitZoom); fitZoom();
 contextBridge.exposeInMainWorld('fl', {
   onData: cb => ipcRenderer.on('data', (_e, d) => cb(d)),
   refresh: () => ipcRenderer.invoke('refresh'),
