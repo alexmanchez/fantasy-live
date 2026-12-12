@@ -7,6 +7,8 @@ const MPR = require('./mktprice');
 const net = require('./net');
 const SIM = require('./seasonsim');
 const FA = require('./freeagents');
+const DIS = require('./disagree');
+const ACC = require('./acclog');
 const DST = require('./dstproj');
 const LP = require('./liveproj');
 const { logFile } = require('./logfile');
@@ -175,6 +177,25 @@ function feedRestore(week) {
   } catch {}
   feedWeek = week; feedFirst = true; feedReadAt = null;
 }
+// ---------- who was closer: market vs ESPN vs actual (acclog.js), accuracy.json ----------
+let accS = null, accTimer = null, accIO = Promise.resolve(), accSum = null, accSumKey = '';
+function accStore() {
+  if (!accS) { try { accS = ACC.clean(JSON.parse(fs.readFileSync(ud('accuracy.json'), 'utf8'))); } catch { accS = ACC.empty(); } }
+  return accS;
+}
+// Readings change with every price move before kickoff: at most one write every 30 s, off the tick.
+function accSave() {
+  accSum = null;
+  if (accTimer) return;
+  accTimer = setTimeout(() => { accTimer = null; const body = JSON.stringify(accS); accIO = accIO.then(() => fsp.writeFile(ud('accuracy.json'), body)).catch(() => {}); }, 30000);
+  if (accTimer.unref) accTimer.unref();
+}
+function accScore(ctx) {
+  const key = ctx.season + '|' + ctx.leagueId;
+  if (!accSum || accSumKey !== key) { accSum = ACC.score(accStore(), ctx); accSumKey = key; }
+  return accSum;
+}
+
 function feedSave() {
   const body = JSON.stringify({ week: feedWeek, league: cfg.leagueId, season: cfg.season, feed, lastAct });
   feedIO = feedIO.then(() => fsp.writeFile(ud('feed.json'), body)).catch(() => {});
@@ -807,7 +828,7 @@ function proGame(proId, nflByAb, sp, now) {
   const hrs = (now - pg.date) / 3.6e6;
   const state = hrs < 0 ? 'PRE' : hrs > 3.4 ? 'FINAL' : 'LIVE';
   const op = proMap[pg.homeProTeamId === proId ? pg.awayProTeamId : pg.homeProTeamId];
-  return { ab, gid: null, state, frac: state === 'PRE' ? 1 : state === 'FINAL' ? 0 : Math.max(0.05, 1 - hrs / 3.15), kick: new Date(pg.date).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }), vs: (pg.homeProTeamId === proId ? 'vs ' : '@') + (op ? op.ab : '?'),
+  return { ab, gid: null, state, frac: state === 'PRE' ? 1 : state === 'FINAL' ? 0 : Math.max(0.05, 1 - hrs / 3.15), kick: new Date(pg.date).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }), kickTs: new Date(pg.date).getTime(), vs: (pg.homeProTeamId === proId ? 'vs ' : '@') + (op ? op.ab : '?'),
     sched: op ? { date: pg.date, home: pg.homeProTeamId === proId ? ab : op.ab, away: pg.homeProTeamId === proId ? op.ab : ab } : null };
 }
 // W-L, and -T only when the team has a tie
@@ -1365,6 +1386,19 @@ function resetLeagueData(why) {
 //   fa rows    src also 'partial' (mostly ESPN: only touchdown ladders, or under half of the points to come, are priced; mkt.tdOnly / mkt.mktShare say which)
 //              and 'live' (in progress, no market: the app's estimate, not ESPN's). A D/ST in progress is 'model' with
 //              model { mean, p10, p90, live: true, oppPts, oppSrc }.
+// Market vs ESPN (disagree.js, acclog.js):
+//   player.dis  { d, pct, flag: 'up' | 'down' | null, big, thin, why?: { label, kind, mkt, espn, pts } }: the market-implied projection minus ESPN's
+//              projection, league scoring, only before kickoff and never for a player who is out. flag: the gap is at least 2 points and 15% of
+//              ESPN's number and the market projection can carry it (quality 'good', not touchdown ladders alone, at least half of the points
+//              priced); big: 4 points and 25%; thin: the market number is the weak one (never flagged). why: the priced stat behind most of the
+//              gap (roster players and faPlayer only). Free-agent rows carry dis too (without why). Model output: always labelled as such.
+//   alerts     kind 'swap' adds id / overId and, when both players have a flag-grade market projection, mktD (the market's lead of the bench
+//              player over the starter; negative = the market has it the other way). kind 'mktswap' { n, pts, over, overPts, slot, d, espnD }:
+//              the market projects a bench player at least 2 points above a starter he can replace and ESPN's projections alone did not
+//              say so (pts / overPts / d are market numbers, espnD is ESPN's lead for the same pair).
+//   acc        the season's scorecard { n, mkt, espn, tie, maeMkt, maeEspn, weeks, flagged: { n, mkt, espn, tie } }: of the players whose last
+//              reading before kickoff was logged and whose game is final, how often the market number / ESPN's was closer to the points scored
+//              (thin readings and ones taken over 24 h before kickoff are left out). Kept in accuracy.json; absent before a league is set.
 //   errors     also 'Settings file was unreadable and has been reset' (once) and 'Fantasy Live had a problem reading the latest data' (a failed build repeats the last good snapshot with this appended).
 //   auth       also 'noLeague' (signed in, no league chosen yet: there is no default league, CO-04) and 'expired' (ESPN answers 401/403 for a
 //              league this account has loaded before: the sign-in has expired, CO-11; 'notMember' only for a league it never loaded).
@@ -1424,7 +1458,7 @@ async function buildSnapshot() {
       const used = new Set();
       for (const s of me.S.filter(x => x.g.state === 'PRE').sort((a, b) => a.live - b.live)) {
         const best = me.bn.filter(b => b.g.state === 'PRE' && !b.out && !used.has(b.id) && FA.canPlay(s.slot, b.pid, eligById[b.id]) && b.proj > s.live + 1.5).sort((a, b) => b.proj - a.proj)[0];
-        if (best) { used.add(best.id); alerts.push({ lvl: 'warn', kind: 'swap', n: best.n, pts: best.proj, over: s.n, overPts: s.live, slot: s.slotName, d: best.proj - s.live }); }
+        if (best) { used.add(best.id); alerts.push({ lvl: 'warn', kind: 'swap', id: best.id, overId: s.id, n: best.n, pts: best.proj, over: s.n, overPts: s.live, slot: s.slotName, d: best.proj - s.live }); }
       }
       for (const s of me.S) if (s.inj && !s.out && s.inj !== 'ACTIVE' && s.g.state === 'PRE') alerts.push({ lvl: 'warn', kind: 'inj', n: s.n, inj: s.inj });
       snap.alerts = alerts;
@@ -1532,6 +1566,14 @@ async function buildSnapshot() {
         if (skip.length) p.mktSkip = skip;
       } catch (e) { LOG('mkt err', e && e.stack); }
     }
+    // market vs ESPN (disagree.js): the gap per player and, for my lineup, what the market adds to the lineup advice
+    for (const p of roster) { const dis = DIS.gap({ mkt: p.mkt, espn: p.proj, state: p.g.state, out: p.out }); if (dis) p.dis = dis; }
+    if (Array.isArray(snap.alerts)) {
+      const byId = Object.fromEntries([...snap.me.S, ...snap.me.bn].map(p => [p.id, p]));
+      const espnSwaps = snap.alerts.filter(a => a.kind === 'swap');
+      for (const a of espnSwaps) { const v = DIS.swapView(byId[a.id], byId[a.overId]); if (v != null) a.mktD = v; }
+      snap.alerts.push(...DIS.swaps({ starters: snap.me.S, bench: snap.me.bn, canPlay: (slot, pid, id) => FA.canPlay(slot, pid, eligById[id]), espnSwaps }));
+    }
     for (const s of [snap.me, snap.op]) {
       const fit = s.S.filter(p => p.mkt);
       s.mktN = fit.length; s.mkt = s.S.reduce((a, p) => a + (p.mkt ? p.mkt.mean : p.live), 0);
@@ -1556,6 +1598,16 @@ async function buildSnapshot() {
     if (pl) { snap.faPlayer = pl.p; if (pl.items.length && !(snap.propsById && snap.propsById[pl.p.id])) (snap.propsById || (snap.propsById = {}))[pl.p.id] = pl.items; }
     else if (faOpenId != null && !snap.fa.loading) snap.faPlayer = { id: faOpenId, gone: true };   // he left the list while his page was open: the page keeps its last data and says so
   } catch (e) { if (Date.now() - (failLogged.faView || 0) >= 60000) { failLogged.faView = Date.now(); LOG('free agents view error', e && e.stack); } } }
+
+  // who was closer (acclog.js): the last reading before kickoff of every player with both numbers, settled when his game is final
+  if (F && cfg.leagueId) { try {
+    const ctx = { season: cfg.season, leagueId: cfg.leagueId, week: F.sp };
+    const ps = [];
+    if (snap.me) for (const p of [...snap.me.S, ...snap.op.S, ...snap.me.bn, ...snap.op.bn]) ps.push({ id: p.id, n: p.n, pos: p.pos, state: p.g.state, act: p.act, mkt: p.mkt && p.mkt.mean, espn: p.proj, dis: p.dis, kt: p.g.kickTs });
+    if (snap.fa) for (const x of snap.fa.rows || []) ps.push({ id: x.id, n: x.n, pos: x.pos, state: x.state, act: x.act, mkt: x.mkt && x.mkt.mean, espn: x.espn, dis: x.dis, kt: x.kickTs });
+    if (ACC.track(accStore(), ctx, ps, t0)) accSave();
+    snap.acc = accScore(ctx);
+  } catch (e) { if (Date.now() - (failLogged.acc || 0) >= 60000) { failLogged.acc = Date.now(); LOG('accuracy log error', e && e.stack); } } }
 
   snap.sources = { espn: sourceView('espn'), nfl: sourceView('nfl'), kalshi: sourceView('kalshi'), pm: sourceView('pm') };
   if (snap.auth === 'notMember') snap.errors.push(`This ESPN account is not a member of league ${cfg.leagueId}`);

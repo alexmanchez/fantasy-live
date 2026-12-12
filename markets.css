@@ -111,3 +111,10 @@ tr.stl td.ct,tr.stl td.ct *,tr.stl td.sm,tr.stl td.sm *{color:var(--dim) !import
 .fa-parts th.l{text-align:left} .fa-parts .r{text-align:right;padding-right:0;padding-left:10px}
 .fa-tot td{border-top:2px solid var(--ctl)!important}
 .fa-px{display:inline-block;margin:1px 6px 1px 0;padding:1px 6px;border-radius:6px;background:var(--card2);border:1px solid var(--line);font-size:12px;white-space:nowrap}
+
+/* Market vs ESPN (src/renderer/dis.js): a flagged gap between the market-implied projection and ESPN's. Market colours, like every market number. */
+.dchip{display:inline-block;padding:1px 6px;border-radius:5px;font:600 11px/15px Inter,sans-serif;white-space:nowrap;background:var(--mkt-bg);color:var(--mkt);border:1px solid transparent}
+.dchip.big{font-weight:700;border-color:var(--mkt)}
+.dline{margin-top:8px}
+.acc{margin:0 10px 8px;display:grid;gap:3px}
+.fa-dis{min-width:64px}

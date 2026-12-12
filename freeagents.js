@@ -26,6 +26,7 @@ const MP = require('./mktproj');
 const DST = require('./dstproj');
 const LP = require('./liveproj');
 const { pickProps } = require('./mktprice');
+const DIS = require('./disagree');
 
 const POS = { 1: 'QB', 2: 'RB', 3: 'WR', 4: 'TE', 5: 'K', 16: 'D/ST' };
 // lineup slot ids -> how many available players to ask for (best projected this week first)
@@ -143,7 +144,10 @@ function view(o) {
     const c = skillCalc(o, rec(r), g);
     if (c.m) { const m = c.m; x.mkt = { mean: m.mean, floor: m.floor, ceil: m.ceil, p10: m.p10, p90: m.p90, quality: m.quality, cov: m.cov, tdOnly: !!m.tdOnly, mktShare: m.mktShare, asOf: c.asOf }; x.best = m.mean;
       // 'market' only when the market prices most of what is still to come; a touchdown price on top of ESPN's yards and catches is 'partial'
-      x.src = srcOf(m); }
+      x.src = srcOf(m);
+      // market vs ESPN (disagree.js): the gap and whether it is flagged; only before kickoff, never for a player who is out
+      const dis = DIS.gap({ mkt: x.mkt, espn: x.espn, state: x.state, out: x.out });
+      if (dis) x.dis = dis; }
     return x;
   });
 
@@ -226,6 +230,8 @@ function player(o, id) {
   }
   const c = skillCalc(o, rec(r), g);
   if (c.m) p.mkt = { ...c.m, asOf: c.asOf };
+  const dis = DIS.gap({ mkt: p.mkt, espn: r.pr && typeof r.pr.appliedTotal === 'number' ? r1(r.pr.appliedTotal) : null, state: g.state, out: r.out });
+  if (dis) p.dis = dis;
   if (c.skip.length) p.mktSkip = c.skip;
   return { p, items: c.items };
 }

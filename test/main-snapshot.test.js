@@ -484,7 +484,7 @@ test('BR-02 / NF-03: lineup alerts cross IPC as data, never as HTML; a flex slot
   const s = await load();
   assert.ok(Array.isArray(s.alerts) && s.alerts.length === 3, JSON.stringify(s.alerts));
   assert.deepStrictEqual(s.alerts[0], { lvl: 'red', kind: 'out', n: 'P. <img src=x onerror=alert(1)>', slot: 'WR' });
-  assert.deepStrictEqual(s.alerts[1], { lvl: 'warn', kind: 'swap', n: 'B. Bench', pts: 11, over: 'P. <img src=x onerror=alert(1)>', overPts: 0, slot: 'WR', d: 11 });
+  assert.deepStrictEqual(s.alerts[1], { lvl: 'warn', kind: 'swap', id: 4, overId: 1, n: 'B. Bench', pts: 11, over: 'P. <img src=x onerror=alert(1)>', overPts: 0, slot: 'WR', d: 11 });
   assert.deepStrictEqual(s.alerts[2], { lvl: 'warn', kind: 'inj', n: 'T. End', inj: 'QUESTIONABLE' });
   for (const a of s.alerts) assert.strictEqual(a.html, undefined);
   // the RB/WR slot (id 3) was missing from the table the swap advice used: with the out WR fixed, the bench WR goes to that slot
