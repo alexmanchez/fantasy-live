@@ -24,7 +24,7 @@ const orig = Module.prototype.require;
 Module.prototype.require = function (n) { return n === 'electron' ? electron : orig.apply(this, arguments); };
 const file = path.join(__dirname, '..', 'main.js');
 const src = fs.readFileSync(file, 'utf8') + `
-module.exports = { ckDirty, espnBad, espnSettle, sweepCaches, sendSnap, FAIL, buildSnapshot, kickAll, loadCfg, saveCfg, resetLeagueData, SRC, WD, mkLoop, tick, LOOPS, loadKalshi, propsForGame, propsCached, propCache, pmFor, pmCache, pmPropsCached, pmPropCache,
+module.exports = { cfgIdle: () => cfgIO, ckDirty, espnBad, espnSettle, sweepCaches, sendSnap, FAIL, buildSnapshot, kickAll, loadCfg, saveCfg, resetLeagueData, SRC, WD, mkLoop, tick, LOOPS, loadKalshi, propsForGame, propsCached, propCache, pmFor, pmCache, pmPropsCached, pmPropCache,
   tickReal: () => realTick(), feed, feedChange, ringAdd, ringUpdate, matchPlay, tdRole, playRing, ud, pickTeam,
   getCfg: () => ({ ...cfg }), mhSize: () => Object.keys(mhCache).length, state: () => ({ busy }), setWin: w => { win = w; }, hook: fn => { buildSnapshot = fn; }, unhook: () => { buildSnapshot = realBuild; },
   focus: v => { focusTid = v; }, nflHostSet: i => { nflHost = i; }, kal: () => ({ kalUse, kalFails }), T_KAL, T_KAL_ALT,
@@ -142,18 +142,18 @@ test('identity: cfg:set {leagueId, teamId} together picks in the new league', as
 test('identity: a legacy bare teamId in config.json migrates once, only when this account owns no different team', async () => {
   const cfgPath = path.join(userData, 'config.json');
   // owns a different team: dropped
-  fs.writeFileSync(cfgPath, JSON.stringify({ leagueId: 100, season: 0, teamId: 3 })); M.loadCfg(); fresh(F, A);
+  await M.cfgIdle(); fs.writeFileSync(cfgPath, JSON.stringify({ leagueId: 100, season: 0, teamId: 3 })); M.loadCfg(); fresh(F, A);
   assert.strictEqual(M.getCfg().teamId, 3);
   let s = await load(); assert.strictEqual(s.myId, 1);
   assert.ok(!('teamId' in M.getCfg()) && !M.getCfg().pick, 'removed without becoming a pick');
   // owns nothing: the legacy id is dropped and the picker asks (a non-member must never inherit someone else's team)
-  fs.writeFileSync(cfgPath, JSON.stringify({ leagueId: 100, season: 0, teamId: 3 })); M.loadCfg(); fresh(F, '{NOBODY}');
+  await M.cfgIdle(); fs.writeFileSync(cfgPath, JSON.stringify({ leagueId: 100, season: 0, teamId: 3 })); M.loadCfg(); fresh(F, '{NOBODY}');
   s = await load(); assert.strictEqual(s.myId, null); assert.strictEqual(s.needTeam, true);
   const k = M.getCfg(); assert.ok(!('teamId' in k) && !k.pick);
-  await sleep(100);
+  await M.cfgIdle();   // the save is queued on cfgIO: wait for it, not for a fixed time
   const saved = JSON.parse(fs.readFileSync(cfgPath, 'utf8')); assert.ok(!saved.pick && !('teamId' in saved));
   // owns the same team: migrated
-  fs.writeFileSync(cfgPath, JSON.stringify({ leagueId: 100, season: 0, teamId: 1 })); M.loadCfg(); fresh(F, A);
+  await M.cfgIdle(); fs.writeFileSync(cfgPath, JSON.stringify({ leagueId: 100, season: 0, teamId: 1 })); M.loadCfg(); fresh(F, A);
   s = await load(); assert.strictEqual(s.myId, 1); assert.strictEqual(M.getCfg().pick.teamId, 1);
   // a migrated pick follows the same rules afterwards
   set({ leagueId: 200 }); assert.strictEqual(get().teamId, 0);
