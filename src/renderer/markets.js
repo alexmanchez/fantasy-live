@@ -30,8 +30,9 @@ export function chanceH(o) {
 }
 export const chanceTxt = o => { const q = fairOf(o); return q.p == null ? '–' : pct(q.p) + (SRC_TAG[q.src] ? ` (${SRC_TAG[q.src][0]})` : '') + (q.wide ? ' (wide spread)' : ''); };
 // Change in points and its baseline: always the snapshot's chg (the one change rule, mktprice.change), never recomputed here, so a chip
-// and its ladder row can not disagree. Kalshi's baseline (chgBase 'prevClose') is its price of 24 hours ago.
-const CHG_BASE = { prevClose: ['24 hours ago', 'vs 24h ago', 'The change in points over the last 24 hours'], '1h': ['1 hour ago', '1h', 'The change in points in the last hour'] };
+// and its ladder row can not disagree. Kalshi's baseline (chgBase 'prevClose') is its price of 24 hours ago. The chip's suffix is the short
+// baseline ("▲3 24h", it fits a game card column); its popover and the chip's title say it in full.
+const CHG_BASE = { prevClose: ['24 hours ago', '24h', 'The change in points vs the price of 24 hours ago'], '1h': ['1 hour ago', '1h', 'The change in points in the last hour'] };
 const CHG_KIND = { quote: ' (midpoint vs midpoint)', trade: ' (last trade vs last trade)' };
 export function chgPts(o) { return o ? chgRound(o.chg) : null; }
 export function chgH(o, opt = {}) {

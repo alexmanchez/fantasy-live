@@ -1126,3 +1126,17 @@ test('one clock format ("Q3 8:12") on the matchup, the game cards, the Players a
   ]);
   expectClean(res);
 });
+
+test('game card market rows: the Kalshi change chip names its baseline and stays inside its column at 1280 and 1920', () => {
+  const FITS = `(() => { const c = [...document.querySelectorAll('#games .mk .px .chg')]; return c.length >= 2 && c.every(x => { const p = x.closest('.px').getBoundingClientRect(), r = x.getBoundingClientRect(); return r.right <= p.right + 0.5 && r.left >= p.left - 0.5; }); })()`;
+  const res = run([
+    { eval: `(localStorage.setItem('fl.tour', '1'), true)` },
+    { size: '1280x720' },
+    { send: 'snapshot-full.json' },
+    { eval: FITS },
+    { eval: `[...document.querySelectorAll('#games .mk .px .chg.up, #games .mk .px .chg.dn')].every(x => /24h$/.test(x.textContent) && /vs 24 hours ago/.test(x.title) && !!x.querySelector('.cb[data-pop]'))` },
+    { size: '1920x1080' },
+    { eval: FITS }
+  ]);
+  expectClean(res);
+});
