@@ -1,6 +1,6 @@
 /* GameCast view: the canvas field wrapper, drive list and play controls (the engine itself is gcengine.js). */
 
-import { esc, ORD, RB, PR } from './core.js';
+import { esc, ORD, RB, PR, SEG } from './core.js';
 import { view, selPlayer } from './state.js';
 import { spot, field, toPips, kl, mg, renderGames } from './games.js';
 import { renderMarket } from './markets.js';
@@ -25,7 +25,7 @@ export function gcField(id, G, viewing, mini, pre) {
   const cv = `<div class="gcbox${mini ? ' mini' : ''}" style="position:relative;overflow:hidden;aspect-ratio:1000/${mini ? 300 : 420}"><canvas class="gcfx" id="gcfx-${esc(key)}" data-gc="${esc(key)}" style="position:absolute;inset:0;width:100%;height:100%"></canvas></div>`;
   if (mini) return cv;
   return `${cv}
-    <div class="gcopt"><span class="gckey" title="Each bar on the field is one play of this drive. Hover a bar for the play, click it to watch it."><span><i></i>Run</span><span><i class="pa"></i>Pass</span><span><i class="pe"></i>Penalty</span><span><i class="ki"></i>Kick</span><span><i class="lo"></i>Loss</span><span><i class="sc"></i>Score</span></span><span class="segs"><button class="seg ${o.skin !== 'retro' ? 'on' : ''}" data-gcskin="cast"${PR(o.skin !== 'retro')}>Sky Cam</button><button class="seg ${o.skin === 'retro' ? 'on' : ''}" data-gcskin="retro"${PR(o.skin === 'retro')}>Arcade</button></span><button class="seg ${o.players ? 'on' : ''}" data-gcpl="1"${PR(o.players)} title="Players are a stylized formation, not real tracking">Players</button></div>`;
+    <div class="gcopt"><span class="gckey" title="Each bar on the field is one play of this drive. Hover a bar for the play, click it to watch it."><span><i></i>Run</span><span><i class="pa"></i>Pass</span><span><i class="pe"></i>Penalty</span><span><i class="ki"></i>Kick</span><span><i class="lo"></i>Loss</span><span><i class="sc"></i>Score</span></span><span class="segs"><button class="seg ${o.skin !== 'retro' ? 'on' : ''}" data-gcskin="cast"${SEG(o.skin !== 'retro')}>Sky Cam</button><button class="seg ${o.skin === 'retro' ? 'on' : ''}" data-gcskin="retro"${SEG(o.skin === 'retro')}>Arcade</button></span><button class="seg ${o.players ? 'on' : ''}" data-gcpl="1"${PR(o.players)} title="Players are a stylized formation, not real tracking">Players</button></div>`;
 }
 // pre = canvas key prefix: 'g' on the Matchup tab, 'p' on a player page (both can be in the DOM at once)
 export function gamecast(g, pre = 'g') {
@@ -79,7 +79,7 @@ export function gamecast(g, pre = 'g') {
       <div class="gcside">
         <table class="lsc"><thead><tr><th></th><th>1</th><th>2</th><th>3</th><th>4</th><th>OT</th><th>T</th></tr></thead><tbody>
           <tr><td><b>${esc(G0.away.ab)}</b></td>${ls(G0.away)}</tr><tr><td><b>${esc(G0.home.ab)}</b></td>${ls(G0.home)}</tr></tbody></table>
-        <div class="segs dtabs"><button class="seg ${dfilter === 'all' ? 'on' : ''}" data-gcf="all"${PR(dfilter === 'all')}>All drives</button><button class="seg ${dfilter === 'score' ? 'on' : ''}" data-gcf="score"${PR(dfilter === 'score')}>Scoring</button>${qs.map(q => `<button class="seg ${dfilter === 'q' + q ? 'on' : ''}" data-gcf="q${q}"${PR(dfilter === 'q' + q)}>${q > 4 ? 'OT' : ORD(q)}</button>`).join('')}</div>
+        <div class="segs dtabs"><button class="seg ${dfilter === 'all' ? 'on' : ''}" data-gcf="all"${SEG(dfilter === 'all')}>All drives</button><button class="seg ${dfilter === 'score' ? 'on' : ''}" data-gcf="score"${SEG(dfilter === 'score')}>Scoring</button>${qs.map(q => `<button class="seg ${dfilter === 'q' + q ? 'on' : ''}" data-gcf="q${q}"${SEG(dfilter === 'q' + q)}>${q > 4 ? 'OT' : ORD(q)}</button>`).join('')}</div>
         <div class="dlist">${dl.map((d, i) => `<div class="drow ${d.id === selId ? 'on' : ''} ${d.isScore ? 'score' : ''}" ${RB} aria-expanded="${d.id === selId}" data-gcd="${esc(d.id)}">${d.logo ? `<img src="${esc(d.logo)}" alt="">` : ''}<div><b>${esc(d.ab)}</b> <span class="mut">${esc(d.desc)}</span><div class="sm"><span class="${d.isScore ? 'gold' : 'mut'}">${esc(d.result || (i === 0 && G0.state === 'in' ? 'In progress' : ''))}</span> <span class="dim">· ${d.q > 4 ? 'OT' : ORD(d.q || 1)} Qtr · ${esc(d.startText)}${d.endText ? ' → ' + esc(d.endText) : ''}</span></div></div><span class="dchev">${d.id === selId ? '▾' : '▸'}</span></div>${d.id === selId ? drivePlays(g.id, viewing, failed) : ''}`).join('') || `<div class="mut sm">${G0.state === 'post' ? 'No drive list for this game.' : G0.state === 'in' ? 'The first drive shows up as soon as it starts.' : 'Drives show up once the game starts.'}</div>`}</div>
       </div>
     </div>

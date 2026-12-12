@@ -967,3 +967,118 @@ test('DS-16 / DS-13: no lower-case text under 12 px on Matchup, a popover term i
   ]);
   expectClean(res);
 });
+const CONTRAST = `(() => {
+  const probe = document.createElement('i'); document.body.appendChild(probe);
+  const rgba = v => { probe.style.color = ''; probe.style.color = 'var(--' + v + ')'; const m = getComputedStyle(probe).color.match(/[\\d.]+/g).map(Number); return [m[0], m[1], m[2], m.length > 3 ? m[3] : 1]; };
+  const over = (f, b) => [0, 1, 2].map(i => f[i] * f[3] + b[i] * (1 - f[3])).concat(1);
+  const lum = c => { const a = c.slice(0, 3).map(x => { x /= 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); }); return 0.2126 * a[0] + 0.7152 * a[1] + 0.0722 * a[2]; };
+  const cr = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+  const card = rgba('card'), bad = [];
+  const pairs = [['tx','card'],['tx2','card'],['mut','card'],['mut','bg'],['dim','card'],['dim','card2'],['dim','bg'],['me','card'],['opp','card'],['live','card'],['live','live-bg'],
+    ['up','up-bg'],['up-mark','card'],['dn','card'],['mkt','card'],['mkt','mkt-bg'],['warn','card'],['warn','warn-bg'],['alert-tx','card'],['pre','card'],['axis','card'],['chart-a','card'],['chart-b','card'],
+    ['me2','me-bg'],['warn-box-tx','warn-box'],['alert-box-tx','alert-box'],['good-box-tx','good-box'],['focus','card',3],['focus','bg',3],['ctl','card',3]];
+  for (const [f, b, min = 4.5] of pairs) { const bg = over(rgba(b), card), r = cr(over(rgba(f), bg), bg); if (r < min) bad.push(f + ' on ' + b + ' ' + r.toFixed(2)); }
+  probe.remove(); return bad;
+})()`;
+const TOKEN = v => `getComputedStyle(document.documentElement).getPropertyValue('--${v}').trim()`;
+
+test('colour: every text token passes WCAG AA in both themes, and each colour has one meaning (DS-03, DS-17, DS2-17)', () => {
+  const res = run([
+    { send: 'snapshot-live.json' },
+    { theme: 'dark' }, { eval: CONTRAST, want: [] },
+    { eval: `${TOKEN('up')} !== ${TOKEN('live')} && ${TOKEN('up-bg')} !== ${TOKEN('live-bg')}` },
+    { eval: `${TOKEN('chart-b')} !== ${TOKEN('dn')} && ${TOKEN('focus')} !== ${TOKEN('warn')} && ${TOKEN('s3')} !== ${TOKEN('warn')}` },
+    { theme: 'light' }, { eval: CONTRAST, want: [] },
+    { eval: `${TOKEN('up')} !== ${TOKEN('live')} && ${TOKEN('chart-b')} !== ${TOKEN('dn')} && ${TOKEN('focus')} !== ${TOKEN('warn')}` }
+  ]);
+  expectClean(res);
+});
+
+test('colour: Season paints only my matchup in my / opponent colours; stale market numbers are dimmed by colour, not opacity (DS-03c, DS-17a)', () => {
+  const res = run([
+    { send: 'snapshot-live.json' },
+    { click: '#nSeason' },
+    { count: { sel: '#vSeason .schtbl .wpt', min: 2 } },
+    { eval: `[...document.querySelectorAll('#vSeason .schtbl tr')].every(r => r.classList.contains('me-row') === !r.querySelector('.wpt.neu'))` },
+    { eval: `document.getElementById('strip').classList.contains('hid')` },
+    { click: '#nMatch' },
+    { eval: `(() => { const d = document.createElement('span'), e = document.createElement('span'); d.className = 'dim'; e.className = 'stl'; document.body.append(d, e); const r = getComputedStyle(e).opacity + ' ' + (getComputedStyle(e).color === getComputedStyle(d).color); d.remove(); e.remove(); return r; })()`, want: '1 true' }
+  ]);
+  expectClean(res);
+});
+
+test('silence: no age narration anywhere, and the feed shows the game clock of the change (DS-08)', () => {
+  // an age, not a baseline: "vs 24h ago" labels a change and stays (market numbers say what they are)
+  const AGE = '\\b\\d+ ?(s|m|min|minutes?|seconds?) ago\\b|\\b\\d+ ?(s|min|h) old\\b|refreshes every|Last updated|press F5|Retry now|since the app opened';
+  const res = run([
+    { send: 'snapshot-live.json', mut: `s.feed[0].clk = 'Q2 4:12'; s.feed[0].mine = true; for (const x of s.feed.slice(1)) delete x.clk;` },
+    { text: { sel: '#feed', includes: ['Q2 4:12'] } },
+    { absent: '[data-ago]' },
+    { text: { sel: 'body', re: '\\S', notRe: AGE } },
+    { click: '#nMarket' }, { text: { sel: 'body', re: '\\S', notRe: AGE } },
+    { click: '#nPlayers' }, { text: { sel: 'body', re: '\\S', notRe: AGE } },
+    // the feed's when-label does not tick: the same text a few seconds later
+    { click: '#nMatch' },
+    { eval: `(window.__fd = document.querySelector('#feed .fd .fclk').textContent, true)` },
+    { wait: 2200 },
+    { eval: `document.querySelector('#feed .fd .fclk').textContent === window.__fd` }
+  ]);
+  expectClean(res);
+});
+
+test('tour: never over the team picker or a banner; starts once a team is set and no banner shows (DS-06)', () => {
+  const res = run([
+    { send: 'snapshot-needteam.json' },
+    { wait: 300 },
+    { eval: `document.getElementById('tour').classList.contains('hid') && localStorage.getItem('fl.tour') !== '1'` },
+    { send: 'snapshot-live.json', set: { errors: ['ESPN did not answer'] } },
+    { text: { sel: '#banner', re: '\\S' } },
+    { eval: `document.getElementById('tour').classList.contains('hid') && localStorage.getItem('fl.tour') !== '1'` },
+    { send: 'snapshot-live.json' },
+    { visible: '#tour' },
+    // a banner that comes up mid-tour hides it
+    { send: 'snapshot-live.json', set: { errors: ['ESPN did not answer'] } },
+    { eval: `document.getElementById('tour').classList.contains('hid')` }
+  ]);
+  expectClean(res);
+});
+
+const STOPS = `[...document.querySelectorAll('a[href],button,input,select,textarea,[tabindex]')].filter(e => e.tabIndex >= 0 && !e.disabled && e.getClientRects().length)`;
+test('keyboard: skip link, one Tab stop per tab list and toggle group, arrow keys, focus clear of the ticker (DS-07, DS2-13)', () => {
+  const key = (k, sel) => `(document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: '${k}', bubbles: true, cancelable: true })), document.activeElement.id || document.activeElement.textContent)`;
+  const res = run([
+    { send: 'snapshot-live.json' },
+    { eval: `localStorage.setItem('fl.tour', '1') || true` },
+    { exists: '#h2h .lnk' },
+    // the skip link is the first stop and lands on the lineups
+    { eval: `${STOPS}[0].matches('a.skip')` },
+    { click: 'a.skip' },
+    { eval: `document.activeElement.id` , want: 'h2h' },
+    // one stop for the five view tabs, one per toggle group, none for a repeated "likely range"
+    { eval: `${STOPS}.filter(e => e.matches('[role=tab]')).map(e => e.id)`, want: ['nMatch'] },
+    { eval: `[...document.querySelectorAll('.segs')].filter(g => g.getClientRects().length).every(g => [...g.querySelectorAll(':scope > button')].filter(b => b.tabIndex >= 0).length === 1)` },
+    { eval: `${STOPS}.length <= 80` },
+    { eval: `getComputedStyle(document.documentElement).scrollPaddingBottom`, want: '56px' },
+    { eval: `document.querySelectorAll('main').length`, want: 1 },
+    { eval: `document.querySelectorAll('[role=tabpanel]').length`, want: 5 },
+    // arrow keys move along the tab list and open the tab
+    { eval: `(document.getElementById('nMatch').focus(), true)` },
+    { eval: key('ArrowRight'), want: 'nPlayers' },
+    { eval: `document.getElementById('nPlayers').getAttribute('aria-selected') === 'true' && document.getElementById('nPlayers').tabIndex === 0 && document.getElementById('nMatch').tabIndex === -1 && !document.getElementById('vPlayers').classList.contains('hid')` },
+    { eval: key('End'), want: 'nSeason' },
+    { eval: key('ArrowRight'), want: 'nMatch' },
+    { eval: key('ArrowLeft'), want: 'nSeason' },
+    { eval: key('Home'), want: 'nMatch' },
+    // arrow keys inside a toggle group move focus between its buttons
+    { eval: `(document.querySelector('#feed .segs button.on').focus(), true)` },
+    { eval: key('ArrowRight'), want: 'League' }
+  ]);
+  expectClean(res);
+});
+
+test('BR-08: a Projections tab that keeps failing logs its error once, not on every snapshot', () => {
+  const bad = { send: 'snapshot-live.json', mut: `s.me.S[0].mkt = { mean: 9, floor: 1, ceil: 20, cov: ['x'], det: { stats: 5, sims: 1 } };` };
+  const res = run([bad, { click: '#nMarket' }, { text: { sel: '#vMarket', includes: ['hit an error'] } }, bad, bad, bad, { wait: 400 }]);
+  assert.deepStrictEqual(res.failures, []);
+  assert.strictEqual(res.consoleErrors.length, 1, JSON.stringify(res.consoleErrors));
+});

@@ -17,7 +17,9 @@ export function setView(v) {
   // a free agent's page lives on the Players and Projections tabs: leaving them closes it
   if (v !== 'players' && v !== 'market' && faSel != null) { if (selPlayer === faSel) selPlayer = null; closeFa(); }
   view = v;
-  for (const [k, n, b] of TABS) { const nb = $(n), vb = $(b); if (vb) vb.classList.toggle('hid', v !== k); if (nb) { nb.classList.toggle('on', v === k); nb.setAttribute('aria-selected', v === k ? 'true' : 'false'); } }
+  for (const [k, n, b] of TABS) { const nb = $(n), vb = $(b); if (vb) vb.classList.toggle('hid', v !== k); if (nb) { nb.classList.toggle('on', v === k); nb.setAttribute('aria-selected', v === k ? 'true' : 'false'); nb.tabIndex = v === k ? 0 : -1; } }
+  // the league matchup strip picks the matchup on screen: it belongs to the views that show one, not over Season or Free agents (DS2-18)
+  { const st = $('strip'); if (st) st.classList.toggle('hid', v === 'season' || v === 'fa'); }
   if (v === 'market' && S && window.mktView) window.mktView.render();
   if (v === 'players' && S) renderPlayers();
   if (v === 'season' && S) renderSeason();

@@ -12,8 +12,9 @@
 <script src="theme.js"></script>
 </head>
 <body>
+<a class="skip" href="#content" data-skip="1">Skip to content</a>
 <header class="top">
-  <div class="brand"><span class="ball-ic" aria-hidden="true"></span><b>FANTASY LIVE</b><span class="sep" aria-hidden="true">/</span><span id="crumb" class="mut">Loading…</span><span id="youChip" class="you-chip" title="Your team in this league. To change it, open Settings and pick a team under League."></span><nav class="nav" role="tablist" aria-label="Views"><button id="nMatch" class="seg on" role="tab" aria-selected="true" aria-controls="vMatch">Matchup</button><button id="nPlayers" class="seg" role="tab" aria-selected="false" aria-controls="vPlayers">Players</button><button id="nMarket" class="seg" role="tab" aria-selected="false" aria-controls="vMarket">Projections</button><button id="nFA" class="seg" role="tab" aria-selected="false" aria-controls="vFA">Free agents</button><button id="nSeason" class="seg" role="tab" aria-selected="false" aria-controls="vSeason">Season</button></nav></div>
+  <div class="brand"><span class="ball-ic" aria-hidden="true"></span><b>FANTASY LIVE</b><span class="sep" aria-hidden="true">/</span><span id="crumb" class="mut">Loading…</span><span id="youChip" class="you-chip" title="Your team in this league. To change it, open Settings and pick a team under League."></span><nav class="nav" role="tablist" aria-label="Views"><button id="nMatch" class="seg on" role="tab" aria-selected="true" aria-controls="vMatch" tabindex="0">Matchup</button><button id="nPlayers" class="seg" role="tab" aria-selected="false" aria-controls="vPlayers" tabindex="-1">Players</button><button id="nMarket" class="seg" role="tab" aria-selected="false" aria-controls="vMarket" tabindex="-1">Projections</button><button id="nFA" class="seg" role="tab" aria-selected="false" aria-controls="vFA" tabindex="-1">Free agents</button><button id="nSeason" class="seg" role="tab" aria-selected="false" aria-controls="vSeason" tabindex="-1">Season</button></nav></div>
   <div class="actions">
     <span id="upd" class="mut sm"></span>
     <span id="newVer"></span>
@@ -28,7 +29,8 @@
 <div id="viewing"></div>
 <div id="strip" class="strip" role="group" aria-label="League matchups"></div>
 <div id="banner"></div>
-<main class="grid" id="vMatch">
+<main id="content" tabindex="-1">
+<div class="grid" id="vMatch" role="tabpanel" aria-labelledby="nMatch">
   <section class="col-main">
     <div id="hero" class="card"></div>
     <nav id="secnav" class="secnav" aria-label="Matchup sections"></nav>
@@ -50,11 +52,12 @@
     <div class="wdg" id="w-games"><div class="side-h"><span id="gTitle">Your games</span><span class="mut sm" id="gcount"></span></div><div id="games"></div></div>
     <div class="wdg" id="w-nfl"><div class="side-h"><span>Around the NFL</span></div><div id="ticker" class="card tight"></div></div>
   </aside>
+</div>
+<div id="vPlayers" class="pview hid" role="tabpanel" aria-labelledby="nPlayers"></div>
+<div id="vSeason" class="pview hid" role="tabpanel" aria-labelledby="nSeason"></div>
+<div id="vMarket" class="pview hid" role="tabpanel" aria-labelledby="nMarket"></div>
+<div id="vFA" class="pview hid" role="tabpanel" aria-labelledby="nFA"></div>
 </main>
-<main id="vPlayers" class="pview hid"></main>
-<main id="vSeason" class="pview hid"></main>
-<main id="vMarket" class="pview hid"></main>
-<main id="vFA" class="pview hid"></main>
 <div id="modal" class="modal hid"></div>
 <div id="tour" class="tour hid" role="dialog" aria-label="Quick tour"></div>
 <div id="ticker2" class="tbar"></div>

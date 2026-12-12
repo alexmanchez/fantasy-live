@@ -4,11 +4,11 @@
 .mkp{font-weight:700;font-variant-numeric:tabular-nums}
 .mkp.mlast{color:var(--mut);font-weight:600}
 .mtag{display:inline-block;font-style:normal;font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;line-height:1;padding:2px 4px;margin-left:4px;border-radius:4px;vertical-align:1px;background:var(--card2);color:var(--mut);border:1px solid var(--ctl);cursor:help}
-.mtag.mwide,.mtag.thin{background:var(--gold-bg);color:var(--gold);border-color:transparent}
+.mtag.mwide,.mtag.thin{background:var(--warn-bg);color:var(--warn);border-color:transparent}
 .chip.venue{font-size:12px;background:var(--card2);color:var(--mut);border:1px solid var(--ctl);text-transform:none;letter-spacing:0;font-weight:600}
 
 /* change arrows carry their baseline: tiny suffix where there is room */
-.chg .cb{font-style:normal;font-size:12px;font-weight:600;margin-left:2px;opacity:.7}
+.chg .cb{font-style:normal;font-size:12px;font-weight:600;margin-left:2px;color:var(--mut)}
 .chg{white-space:nowrap}
 
 /* Yes / No asks: an empty book is a quiet dash, never a price */
@@ -20,13 +20,14 @@
 
 /* implied lines on the game card */
 .mk .src.impl{line-height:1.15;white-space:normal}
-.mk .src.impl.stale{opacity:.6}
+.mk .src.impl.stale{color:var(--dim)}
 .mk .mcap{font-size:12px;color:var(--dim);text-align:right}
 .age{font-size:12px;color:var(--dim);font-weight:500;margin-left:4px}
 /* a market number that has stopped refreshing: dimmed, with a "delayed" tag (never an age) */
-.stl{opacity:.5}
-.age.delayed{font-style:normal;text-transform:uppercase;letter-spacing:.04em;font-size:11px;font-weight:700;color:var(--gold)}
-tr.stl{opacity:1}tr.stl td.ct,tr.stl td.sm{opacity:.5}
+:not(tr).stl,:not(tr).stl *{color:var(--dim) !important}
+.age.delayed{font-style:normal;text-transform:uppercase;letter-spacing:.04em;font-size:11px;font-weight:700;color:var(--warn)}
+tr.stl td.ct,tr.stl td.ct *,tr.stl td.sm,tr.stl td.sm *{color:var(--dim) !important}
+.stl .age.delayed{color:var(--warn) !important}
 
 /* Kalshi live tag next to the clock, only when its values are the ones on screen */
 .ktag{display:inline-block;font-style:normal;font-size:11px;font-weight:800;letter-spacing:.06em;margin-left:5px;padding:2px 4px;border-radius:4px;background:var(--live-bg);color:var(--live);vertical-align:1px}
@@ -83,7 +84,7 @@ tr.stl{opacity:1}tr.stl td.ct,tr.stl td.sm{opacity:.5}
 .fa-bar b{position:absolute;top:-3px;bottom:-3px;width:2px;margin-left:-1px;background:var(--mkt)}
 /* the break between players who would start for me and the rest */
 .fa-g th{text-align:left;padding:9px 8px 7px;font:600 11px/1.2 Inter,sans-serif;letter-spacing:.07em;text-transform:uppercase;color:var(--tx2);background:var(--card2);border-top:2px solid var(--line2)}
-.fa-g.go th{box-shadow:inset 3px 0 0 var(--up)}
+.fa-g.go th{box-shadow:inset 3px 0 0 var(--up-mark)}
 .fa-g .mut{font-weight:500;letter-spacing:0}
 .fa-tg{float:right;min-height:24px;padding:2px 10px;font-size:12px;text-transform:none;letter-spacing:0}
 .fa-more td{padding:10px 8px;color:var(--mut);border-top:1px solid var(--line)}

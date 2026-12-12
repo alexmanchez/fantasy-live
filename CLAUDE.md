@@ -92,9 +92,12 @@ Renderer (`index.html` loads `theme.js`, `morphdom.js` and one ES-module entry, 
   `markets.js` (game market chart/table, chart modal), `props.js`, `players.js`, `mktview.js` (Projections tab), `freeagents.js` (Free agents tab), `season.js`,
   `feed.js` (point updates + bottom ticker), `celebrations.js`, `layout.js` (drag-and-drop), `settings.js`, `onboarding.js`
   (welcome panel with the league box, team picker, banner, tour), `leagueid.js` (what the league box accepts, pure, `test/leagueid.test.js`), `status.js` (per-source status dots), `dialog.js` (shared modal behaviour),
-  `pop.js` (click/focus popovers for term explanations), `a11y.js` (one delegated keyboard handler), `motion.js` (reduced motion).
+  `pop.js` (click/focus popovers for term explanations), `a11y.js` (keyboard: Enter/Space on role=button, arrow keys on the view tablist
+  (roving tabindex) and inside `.segs` toggle groups (one Tab stop each, `core.js` `SEG`), the skip link), `motion.js` (reduced motion).
+  `index.html` has one `<main id="content">` holding the five view panels (`role="tabpanel"`).
 - Styles: `styles.css` (theme variables for Primetime dark / Daylight light, size tokens: five-step type scale `--fs-*`, numbers `--num-*`,
-  spacing `--sp-*`, radii `--r-*`; base and widgets), `onboarding.css`, `markets.css`.
+  spacing `--sp-*`, radii `--r-*`; base and widgets; its PALETTE ROLES comment gives each
+  colour token one meaning, and every text token passes WCAG AA in both themes, pinned by a smoke test), `onboarding.css`, `markets.css`.
 - `morphdom.js` is vendored (2.7.4); `theme.js` applies the saved theme before first paint.
 
 ## Data sources (all fetched in the main process; renderer has CSP script-src 'self')
@@ -124,7 +127,7 @@ Renderer (`index.html` loads `theme.js`, `morphdom.js` and one ES-module entry, 
 - A failing source must not blank the UI: serve last good data and report it through `snap.sources` / `snap.stale`.
   A source is "failing" only after a sustained period without a success (several runs in a row and 45 to 60 s); one failed request is silent.
 - The app updates and reconnects silently: the UI states what is happening ("Reconnecting to ESPN"), never how old the data is, and has no
-  Retry or Refresh buttons.
+  Retry or Refresh buttons. Feed and ticker rows show the game clock of the change (feed item `clk`), never a counting age.
 - The feed never guesses: no play text unless it names the player and fits the change, no celebration or desktop notification for
   catch-up items, negative changes or a touchdown that was taken back. One celebration per play.
 - A game card shows one source at a time (`mg()` in `games.js`: Kalshi when fresh, else ESPN) for score, clock, down, possession, red zone.

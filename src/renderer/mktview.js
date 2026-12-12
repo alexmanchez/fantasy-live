@@ -2,7 +2,7 @@
    Publishes window.mktView = { render, select }, which state.js (setView) and main.js (the player click handler) call.
    The numbers come from p.mkt.det, computed by mktproj.js in the main process on every tick. */
 
-import { setH, $, esc, f1, RB, ageWords, pct } from './core.js';
+import { setH, $, esc, f1, RB, pct, isDelayed, delayedH, logOnce } from './core.js';
 import { S, view } from './state.js';
 import { allPlayers } from './players.js';
 import { emptyMsg } from './onboarding.js';
@@ -42,11 +42,11 @@ function mktHist(det, mean, espn, avg) {
   }).join('');
   // marker lines only; values go in a legend row on top so labels never cross other lines
   const mark = (v, col, dash) => v == null ? '' : `<line x1="${X(v)}" x2="${X(v)}" y1="22" y2="${H - 22}" stroke="${col}" stroke-width="2" stroke-dasharray="${dash}"/>`;
-  const leg = [[mean, 'var(--mkt)', 'mkt', ''], [espn, 'var(--mut)', 'ESPN', '4 3'], [avg, 'var(--gold)', 'season avg', '2 3']].filter(x => x[0] != null);
+  const leg = [[mean, 'var(--mkt)', 'mkt', ''], [espn, 'var(--mut)', 'ESPN', '4 3'], [avg, 'var(--tx2)', 'season avg', '2 3']].filter(x => x[0] != null);
   let lx = P;
   const legend = leg.map(([v, col, lab, dash]) => { const t = `<line x1="${lx}" x2="${lx + 16}" y1="9" y2="9" stroke="${col}" stroke-width="2" stroke-dasharray="${dash}"/><text x="${lx + 21}" y="13" fill="${col}" font-size="11">${lab} ${f1(v)}</text>`; lx += 34 + (lab.length + 5) * 6.2; return t; }).join('');
   const ticks = [0, 0.25, 0.5, 0.75, 1].map(f => { const v = lo + f * step * bins.length; return `<text x="${X(v)}" y="${H - 6}" fill="var(--dim)" font-size="12" text-anchor="middle">${f1(v)}</text>`; }).join('');
-  return `<svg viewBox="0 0 ${W} ${H}" width="100%" style="display:block">${bars}${legend}${mark(avg, 'var(--gold)', '2 3')}${mark(espn, 'var(--mut)', '4 3')}${mark(mean, 'var(--mkt)', '')}${ticks}</svg>`;
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" style="display:block">${bars}${legend}${mark(avg, 'var(--tx2)', '2 3')}${mark(espn, 'var(--mut)', '4 3')}${mark(mean, 'var(--mkt)', '')}${ticks}</svg>`;
 }
 
 function mktLineChart(h, avg) {
@@ -61,9 +61,9 @@ function mktLineChart(h, avg) {
     h.slice().reverse().map((p, i, r) => `L${X(i ? r[i - 1].t : t1).toFixed(1)},${Y(p.floor).toFixed(1)}L${X(p.t).toFixed(1)},${Y(p.floor).toFixed(1)}`).join('') + 'Z';
   const tm = t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   const yt = [lo, (lo + hi) / 2, hi].map(v => `<text x="${W - 2}" y="${Y(v) + 3}" fill="var(--dim)" font-size="12" text-anchor="end">${f1(v)}</text>`).join('');
-  return `<svg viewBox="0 0 ${W} ${H}" width="100%" style="display:block"><path d="${band}" fill="var(--mkt-bg)"/><path d="${step('espn')}" fill="none" stroke="var(--mut)" stroke-width="1.5" stroke-dasharray="4 3"/><path d="${step('mean')}" fill="none" stroke="var(--mkt)" stroke-width="2"/>${avg != null ? `<line x1="${P}" x2="${W - P}" y1="${Y(avg).toFixed(1)}" y2="${Y(avg).toFixed(1)}" stroke="var(--gold)" stroke-width="1.5" stroke-dasharray="2 3"/>` : ''}${yt}
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" style="display:block"><path d="${band}" fill="var(--mkt-bg)"/><path d="${step('espn')}" fill="none" stroke="var(--mut)" stroke-width="1.5" stroke-dasharray="4 3"/><path d="${step('mean')}" fill="none" stroke="var(--mkt)" stroke-width="2"/>${avg != null ? `<line x1="${P}" x2="${W - P}" y1="${Y(avg).toFixed(1)}" y2="${Y(avg).toFixed(1)}" stroke="var(--tx2)" stroke-width="1.5" stroke-dasharray="2 3"/>` : ''}${yt}
     <text x="${P}" y="${H - 6}" fill="var(--dim)" font-size="12">${tm(t0)}</text><text x="${W - P}" y="${H - 6}" fill="var(--dim)" font-size="12" text-anchor="end">${tm(t1)}</text></svg>
-    <div class="sm mut" style="display:flex;gap:14px;margin-top:4px"><span class="cmk">━ market</span><span>┅ ESPN live proj</span>${avg != null ? `<span class="gold">┄ season avg ${f1(avg)}</span>` : ''}<span><span style="display:inline-block;width:10px;height:10px;background:var(--mkt-bg);vertical-align:-1px"></span> likely range</span></div>`;
+    <div class="sm mut" style="display:flex;gap:14px;margin-top:4px"><span class="cmk">━ market</span><span>┅ ESPN live proj</span>${avg != null ? `<span class="tx2">┄ season avg ${f1(avg)}</span>` : ''}<span><span style="display:inline-block;width:10px;height:10px;background:var(--mkt-bg);vertical-align:-1px"></span> likely range</span></div>`;
 }
 
 function mktLadder(s) {
@@ -80,7 +80,7 @@ function mktBand(m, espn, avg, pc, tr) {
   const sc = Math.max(m.ceil, espn || 0, avg || 0, m.mean) * 1.08 || 1;
   const items = [{ v: m.p10 ?? m.floor, txt: `P10 ${f1(m.p10 ?? m.floor)}`, cls: 'sm', col: 'var(--mkt)' }, { v: m.p90 ?? m.ceil, txt: `P90 ${f1(m.p90 ?? m.ceil)}`, cls: 'sm', col: 'var(--mkt)' }];
   if (espn != null) items.push({ v: espn, txt: `ESPN ${f1(espn)}`, cls: 'sm mut', col: 'var(--mut)' });
-  if (avg != null) items.push({ v: avg, txt: `season avg ${f1(avg)}`, cls: 'sm gold', col: 'var(--gold)' });
+  if (avg != null) items.push({ v: avg, txt: `season avg ${f1(avg)}`, cls: 'sm tx2', col: 'var(--tx2)' });
   items.sort((a, b) => a.v - b.v);
   const rows = [];   // right edge (px, at the narrowest width) of the last label placed in each row
   for (const it of items) {
@@ -93,7 +93,7 @@ function mktBand(m, espn, avg, pc, tr) {
       <div title="${BAND_TIP}" style="position:absolute;top:4px;height:6px;left:${pc(m.p10 ?? m.floor)};width:${pc((m.p90 ?? m.ceil) - (m.p10 ?? m.floor))};background:var(--mkt-bg);border:1px solid var(--mkt);border-radius:3px;${tr}"></div>
       <div style="position:absolute;top:0;height:14px;left:${pc(m.mean)};width:2px;background:var(--mkt);${tr}"></div>
       ${espn != null ? `<div title="ESPN" style="position:absolute;top:0;height:14px;left:${pc(espn)};width:0;border-left:2px dashed var(--mut);${tr}"></div>` : ''}
-      ${avg != null ? `<div title="Season average" style="position:absolute;top:0;height:14px;left:${pc(avg)};width:0;border-left:2px dotted var(--gold);${tr}"></div>` : ''}
+      ${avg != null ? `<div title="Season average" style="position:absolute;top:0;height:14px;left:${pc(avg)};width:0;border-left:2px dotted var(--tx2);${tr}"></div>` : ''}
       ${items.map(it => `<div style="position:absolute;top:14px;left:${pc(it.v)};height:${it.row * 16}px;border-left:1px solid ${it.col};opacity:.45;${it.row ? '' : 'display:none;'}${tr}"></div><div class="${it.cls} mlab" data-v="${it.v}" style="position:absolute;top:${14 + it.row * 16}px;left:${(it.x * 100).toFixed(2)}%;transform:translateX(-50%);white-space:nowrap;${tr}">${esc(it.txt)}</div>`).join('')}
     </div>`;
 }
@@ -104,7 +104,7 @@ const EQC = ['var(--mkt)', 'var(--s2)', 'var(--s3)', 'var(--s4)', 'var(--s5)', '
 function mktEquation(p, m, d, espn, avg) {
   const live = p.g.state === 'LIVE';
   const terms = [];
-  if (p.act > 0) terms.push({ k: 'act', lab: 'Scored', sub: live ? 'so far' : '', v: p.act, col: 'var(--up)' });
+  if (p.act > 0) terms.push({ k: 'act', lab: 'Scored', sub: live ? 'so far' : '', v: p.act, col: 'var(--up-mark)' });
   d.stats.forEach((s, i) => {
     const done = (s.cur || 0) * s.unit, v = Math.max(0, s.pts - done), rem = Math.max(0, s.exp - (s.cur || 0));
     terms.push({ k: s.key, lab: s.label, sub: `${s.kind === 'cont' ? Math.round(rem) : rem.toFixed(s.key === 'td' ? 2 : 1)} ${live ? 'more ' : ''}× ${s.unit}`, v, col: EQC[i % EQC.length] });
@@ -200,7 +200,7 @@ function mktLogChart(rows, avg, m, wk) {
   const bars = games.map((r, i) => {
     const x = P + i * bw;
     if (!r.played) return `<text x="${x + bw / 2}" y="${H - 24}" fill="var(--dim)" font-size="11" text-anchor="middle">${r.opp === 'BYE' ? 'bye' : 'dnp'}</text><text x="${x + bw / 2}" y="${H - 6}" fill="var(--dim)" font-size="11" text-anchor="middle">${esc(r.wk)}</text>`;
-    const v = r.fpts || 0, col = avg != null && v >= avg ? 'var(--up)' : 'var(--dn)';
+    const v = r.fpts || 0, col = avg != null && v >= avg ? 'var(--up-mark)' : 'var(--dn)';
     return `<rect x="${(x + 2).toFixed(1)}" y="${Y(v).toFixed(1)}" width="${(bw - 4).toFixed(1)}" height="${(H - 20 - Y(v)).toFixed(1)}" rx="2" fill="${col}" opacity=".8"><title>Wk ${esc(r.wk)} ${esc(r.opp)}: ${f1(v)} pts${r.proj != null ? ` (ESPN proj ${f1(r.proj)})` : ''}</title></rect>
       ${r.proj != null ? `<line x1="${(x + 2).toFixed(1)}" x2="${(x + bw - 2).toFixed(1)}" y1="${Y(r.proj).toFixed(1)}" y2="${Y(r.proj).toFixed(1)}" stroke="var(--tx)" stroke-width="1.5" opacity=".55"/>` : ''}
       <text x="${x + bw / 2}" y="${H - 6}" fill="var(--dim)" font-size="11" text-anchor="middle">${esc(r.wk)}</text>`;
@@ -208,9 +208,9 @@ function mktLogChart(rows, avg, m, wk) {
   const x = P + games.length * bw;
   const now = `<rect x="${(x + 2).toFixed(1)}" y="${Y(m.ceil).toFixed(1)}" width="${(bw - 4).toFixed(1)}" height="${(Y(m.floor) - Y(m.ceil)).toFixed(1)}" rx="2" fill="var(--mkt-bg)" stroke="var(--mkt)" stroke-dasharray="3 2"><title>This week: market ${f1(m.mean)} (P10 ${f1(m.floor)}, P90 ${f1(m.ceil)})</title></rect>
     <line x1="${(x + 2).toFixed(1)}" x2="${(x + bw - 2).toFixed(1)}" y1="${Y(m.mean).toFixed(1)}" y2="${Y(m.mean).toFixed(1)}" stroke="var(--mkt)" stroke-width="2.5"/><text x="${x + bw / 2}" y="${H - 6}" fill="var(--mkt)" font-size="11" text-anchor="middle">${wk}</text>`;
-  const avgL = avg != null ? `<line x1="${P}" x2="${W - P}" y1="${Y(avg).toFixed(1)}" y2="${Y(avg).toFixed(1)}" stroke="var(--gold)" stroke-width="1.5" stroke-dasharray="2 3"/><text x="${W - P + 2}" y="${Y(avg) + 3}" fill="var(--gold)" font-size="12">${f1(avg)}</text>` : '';
+  const avgL = avg != null ? `<line x1="${P}" x2="${W - P}" y1="${Y(avg).toFixed(1)}" y2="${Y(avg).toFixed(1)}" stroke="var(--tx2)" stroke-width="1.5" stroke-dasharray="2 3"/><text x="${W - P + 2}" y="${Y(avg) + 3}" fill="var(--tx2)" font-size="12">${f1(avg)}</text>` : '';
   return `<svg viewBox="0 0 ${W + 10} ${H}" width="100%" style="display:block">${bars}${now}${avgL}</svg>
-    <div class="sm mut" style="display:flex;gap:14px;flex-wrap:wrap;margin-top:4px"><span><span class="up">■</span>/<span class="dn">■</span> above / below season avg</span><span>─ ESPN proj that week</span><span class="gold">┄ season avg</span><span class="cmk">▭ this week: market likely range, line = projection</span></div>`;
+    <div class="sm mut" style="display:flex;gap:14px;flex-wrap:wrap;margin-top:4px"><span><span class="upm">■</span>/<span class="dn">■</span> above / below season avg</span><span>─ ESPN proj that week</span><span class="tx2">┄ season avg</span><span class="cmk">▭ this week: market likely range, line = projection</span></div>`;
 }
 
 function mktPlayerInfo(p, m, av) {
@@ -239,7 +239,7 @@ function mktPlayerInfo(p, m, av) {
       </div>
       <div>
         <div style="display:flex;gap:24px;flex-wrap:wrap;margin-bottom:8px">
-          ${tile('Season avg', av ? f1(av.v) : '–', av ? `${av.n} games` : '', 'gold')}
+          ${tile('Season avg', av ? f1(av.v) : '–', av ? `${av.n} games` : '', 'tx2')}
           ${tile('Last 3', l3 != null ? f1(l3) : '–', l3 != null && av ? `${sgn(l3 - av.v)} vs avg` : '')}
           ${tile('High / low', hi != null ? `${f1(hi)} / ${f1(lo)}` : '–', '')}
           ${tile(`Beat ${f1(m.mean)}`, played.length ? `${beat}/${played.length}` : '–', 'games at or above this week\'s market proj', 'bl')}
@@ -249,16 +249,17 @@ function mktPlayerInfo(p, m, av) {
       </div>
     </div>
     ${played.length ? `<div style="overflow-x:auto;margin-top:12px"><table class="sm" style="width:100%;border-collapse:collapse;white-space:nowrap"><thead><tr class="mut"><th style="text-align:left;font-weight:500">Wk</th><th style="text-align:left;font-weight:500">Opp</th><th style="text-align:right;font-weight:500">Pts</th><th style="text-align:right;font-weight:500">ESPN proj</th>${cols.map(c => `<th style="text-align:right;font-weight:500">${c[0]}</th>`).join('')}</tr></thead><tbody>
-      ${rows.filter(r => r.wk < wk || r.played).slice().reverse().map(r => `<tr style="border-top:1px solid var(--line)${r.played ? '' : ';opacity:.5'}"><td style="padding:5px 0">${esc(r.wk)}</td><td>${esc(r.opp)}</td><td style="text-align:right"><b class="${!r.played ? '' : av && r.fpts >= av.v ? 'up' : 'dn'}">${r.played ? f1(r.fpts) : r.opp === 'BYE' ? 'bye' : 'dnp'}</b></td><td style="text-align:right" class="mut">${r.proj != null ? f1(r.proj) : '–'}</td>${cols.map(c => `<td style="text-align:right">${r.played ? v(c[1](r)) : ''}</td>`).join('')}</tr>`).join('')}
+      ${rows.filter(r => r.wk < wk || r.played).slice().reverse().map(r => `<tr style="border-top:1px solid var(--line)${r.played ? '' : ';color:var(--dim)'}"><td style="padding:5px 0">${esc(r.wk)}</td><td>${esc(r.opp)}</td><td style="text-align:right"><b class="${!r.played ? '' : av && r.fpts >= av.v ? 'up' : 'dn'}">${r.played ? f1(r.fpts) : r.opp === 'BYE' ? 'bye' : 'dnp'}</b></td><td style="text-align:right" class="mut">${r.proj != null ? f1(r.proj) : '–'}</td>${cols.map(c => `<td style="text-align:right">${r.played ? v(c[1](r)) : ''}</td>`).join('')}</tr>`).join('')}
     </tbody></table></div>` : ''}
   </div>`;
 }
 
-// How old the Kalshi prices are, in words; a price more than 30 minutes old before the game is a pre-game price.
+// Which Kalshi prices these are, as a state and never an age: pre-game prices (more than 30 minutes old before the game), and a
+// "delayed" tag once they have stopped refreshing (DS-08).
 function agePart(p, m) {
   if (!m.asOf) return '';
-  const a = Math.max(0, S.t - m.asOf);
-  return (a > 1800000 && p.g.state !== 'LIVE' ? `Kalshi pre-game price (${ageWords(a)} old)` : `Kalshi prices ${ageWords(a)} old`) + ' · ';
+  const live = p.g.state === 'LIVE', pre = !live && S.t - m.asOf > 1800000;
+  return `${pre ? 'Kalshi pre-game prices' : 'Kalshi prices'}${delayedH(isDelayed(m.asOf, S.t, 'props', live))}`;
 }
 
 // Players with Kalshi prices but no market projection, each with the reason when the main process gave one.
@@ -309,12 +310,12 @@ function renderMkt() {
           <div><div class="mut sm">${esc(p.pos)} · ${esc(p.g.ab)} ${esc(p.g.vs || '')} · ${esc(p.g.state === 'LIVE' ? p.g.clock || 'live' : p.g.kick || '')}</div><h1 style="margin:2px 0 0;font-size:28px">${esc(p.full || p.n)}</h1></div>
           <div><div class="mut sm">Market projected${qualityH(m)}</div><div class="pts cmk" style="font-size:44px">${f1(m.mean)}</div><div class="sm dim">${termH(BAND, BAND_TIP)} ${f1(m.p10 ?? m.floor)}–${f1(m.p90 ?? m.ceil)}</div></div>
           <div><div class="mut sm">${p.g.state === 'LIVE' ? 'ESPN live projected' : 'ESPN projected'}</div><div class="pts" style="font-size:30px">${f1(espn)}</div><div class="sm ${m.mean - espn >= 0 ? 'up' : 'dn'}">${sgn(m.mean - espn)} vs ESPN</div></div>
-          <div><div class="mut sm">Season avg</div><div class="pts gold" style="font-size:30px">${av ? f1(av.v) : '–'}</div><div class="sm dim">${av ? `${av.n ? av.n + ' games · ' : ''}your scoring` : 'loading…'}</div></div>
+          <div><div class="mut sm">Season avg</div><div class="pts tx2" style="font-size:30px">${av ? f1(av.v) : '–'}</div><div class="sm dim">${av ? `${av.n ? av.n + ' games · ' : ''}your scoring` : 'loading…'}</div></div>
           <div class="sm" style="display:grid;grid-template-columns:auto auto;gap:2px 12px"><span class="mut" title="${BAND_TIP}">P10</span><b>${f1(m.p10 ?? m.floor)}</b><span class="mut">P25</span><b>${f1(d.p.p25)}</b><span class="mut">Median</span><b>${f1(d.p.p50)}</b><span class="mut">P75</span><b>${f1(d.p.p75)}</b><span class="mut" title="${BAND_TIP}">P90</span><b>${f1(m.p90 ?? m.ceil)}</b></div>
           ${p.g.state === 'LIVE' ? `<div><div class="mut sm">Live: scored + market rest of game</div><div class="pts" style="font-size:30px">${f1(p.act)} <span class="mut" style="font-size:20px">+</span> <span class="cmk">${f1(Math.max(0, m.mean - p.act))}</span></div><div class="sm dim">${Math.round((1 - (d.rest.frac ?? 1)) * 100)}% of game played</div></div>` : p.act ? `<div><div class="mut sm">Scored so far</div><div class="pts" style="font-size:30px">${f1(p.act)}</div></div>` : ''}
         </div>
         <div class="sm mut how"><button class="seg" data-mhow="1" aria-expanded="${mktHow}">How is this computed?</button>
-          <span class="dim">${agePart(p, m)}refreshes every ${p.g.state === 'LIVE' ? '15' : '60'}s</span></div>
+          <span class="dim">${agePart(p, m)}</span></div>
         ${mktHow ? `<ol class="sm mut howl"><li>Read the Kalshi prices for this player's stats.</li><li>Clean them into fair odds: lines that contradict each other are fixed.</li><li>Fit a distribution to each stat.</li><li>Simulate ${d.sims.toLocaleString()} games.</li><li>Score each game with your league's rules.</li></ol>` : ''}
       </div>
 
@@ -323,7 +324,7 @@ function renderMkt() {
       ${mktFfCheck(p)}
       <div class="two" style="display:grid;grid-template-columns:1fr 1fr;gap:14px">
         <div class="card"><div class="h"><span>Points distribution</span><span class="sm hsub">${d.sims.toLocaleString()} simulated games · faded = outside ${BAND}</span></div>${mktHist({ ...d, floor: m.floor, ceil: m.ceil }, m.mean, espn, av && av.v)}</div>
-        <div class="card"><div class="h"><span>Over time</span><span class="sm hsub">since the app opened</span></div>${mktLineChart(mktH[p.id], av && av.v)}</div>
+        <div class="card"><div class="h"><span>Over time</span><span class="sm hsub">market projection</span></div>${mktLineChart(mktH[p.id], av && av.v)}</div>
       </div>
 
       ${mktPlayerInfo(p, m, av)}
@@ -352,12 +353,12 @@ function safeRender() {
   const el = $('vMarket');
   if (!el) return;
   try { renderMkt(); }
-  catch (e) { console.error('market tab', e); setH(el, `<div class="card empty">The Market tab hit an error (${esc(e && e.message)}). Details are in renderer.log.</div>`); }
+  catch (e) { logOnce('market tab', e); setH(el, `<div class="card empty">The Market tab hit an error (${esc(e && e.message)}). Details are in renderer.log.</div>`); }
 }
 
 export function initMktView() {
   document.addEventListener('click', e => { if (e.target.closest('[data-mmath]')) { mktMath = !mktMath; safeRender(); } else if (e.target.closest('[data-mhow]')) { mktHow = !mktHow; safeRender(); } });
   // Own data listener (preload allows several): record history, then redraw if the tab is open.
-  window.fl.onData(d => { try { recordMkt(d); } catch (e) { console.error('market rec', e); } if (typeof view !== 'undefined' && view === 'market') safeRender(); });
+  window.fl.onData(d => { try { recordMkt(d); } catch (e) { logOnce('market rec', e); } if (typeof view !== 'undefined' && view === 'market') safeRender(); });
   window.mktView = { render: safeRender, select: id => { selMkt = id; } };
 }

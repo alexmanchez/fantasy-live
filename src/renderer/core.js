@@ -26,6 +26,8 @@ export const fmt0 = n => n != null && isFinite(n) ? Math.round(n).toLocaleString
 export const RB = 'role="button" tabindex="0"';
 /* aria-pressed for a segmented-control button */
 export const PR = on => ` aria-pressed="${on ? 'true' : 'false'}"`;
+// PR for a button in a .segs group: only the pressed one is a Tab stop, the arrow keys move between them (a11y.js; DS-07)
+export const SEG = on => PR(on) + (on ? '' : ' tabindex="-1"');
 /* the one "projected" rule (liveproj.js in the main process), in words */
 export const PROJ_TIP = "Fantasy Live's projection: points scored so far plus ESPN's projection for the game time left (a defense in progress uses the live D/ST model). Every team and player number called Projected follows this rule; ESPN's own live number is shown separately as ESPN's.";
 export const liveTip = p => (p && p.liveSrc === 'model' ? "Fantasy Live's live D/ST model, not ESPN's number: the points banked so far, the points-allowed tier expected from the score now and the time left, plus ESPN's projected sacks and takeaways for the time left."
@@ -81,17 +83,4 @@ export function logOnce(tag, e) {
   if (_logged.has(m)) return;
   if (_logged.size > 200) _logged.clear();
   _logged.add(m); console.error(m);
-}
-
-/* relative-time labels: <span data-ago="<ms>" data-af="f|t">; refreshAgo() rewrites only their text, no render needed */
-export const agoText = (t, kind) => {
-  const s = Math.max(0, Math.round((Date.now() - t) / 1000));
-  if (kind === 't') { const m = Math.floor(s / 60); return m < 1 ? 'now' : m < 60 ? m + 'm ago' : Math.floor(m / 60) + 'h ago'; }
-  return s < 60 ? s + 's' : s < 3600 ? Math.round(s / 60) + 'm' : Math.floor(s / 3600) + 'h ' + Math.round(s % 3600 / 60) + 'm';
-};
-export const agoAttr = (t, kind) => `data-ago="${Number(t) || 0}" data-af="${kind}"`;
-export function refreshAgo() {
-  let n = 0;
-  for (const el of document.querySelectorAll('[data-ago]')) { const v = agoText(Number(el.dataset.ago), el.dataset.af); if (el.textContent !== v) { el.textContent = v; n++; } }
-  return n;
 }

@@ -1,6 +1,6 @@
 /* Season tab: simulated standings, schedule and bracket. */
 
-import { setH, $, esc, f1, fmt1, fmt0, pc, ORD, PR } from './core.js';
+import { setH, $, esc, f1, fmt1, fmt0, pc, ORD, SEG } from './core.js';
 import { S } from './state.js';
 import { emptyMsg } from './onboarding.js';
 
@@ -39,10 +39,10 @@ const bar = (p, o) => `<span class="sbar"><i style="width:${Math.round(p * 100)}
   const wks = Object.keys(Z.weeks).map(Number).sort((a, b) => a - b);
   if (!wks.includes(selWeek)) selWeek = wks[0];
   const sched = wks.length ? `<div class="card"><div class="h"><span>Remaining schedule · predicted scores</span></div>
-    <div class="segs tabs tabs-wk">${wks.map(w => `<button class="seg ${w === selWeek ? 'on' : ''}" data-wk="${w}"${PR(w === selWeek)}>Week ${w}${w === Z.cur ? ' · live' : ''}</button>`).join('')}</div>
+    <div class="segs tabs tabs-wk">${wks.map(w => `<button class="seg ${w === selWeek ? 'on' : ''}" data-wk="${w}"${SEG(w === selWeek)}>Week ${w}${w === Z.cur ? ' · live' : ''}</button>`).join('')}</div>
     <table class="schtbl"><tbody>${(Z.weeks[selWeek] || []).map(f => { const m = mine(f.h) || mine(f.a);
       const side = (id, mean, p, act) => `<div class="mrow"><span>${tlogo(Z, id)}<span class="ell ${p >= .5 ? '' : 'mut'}">${esc(N[id])}</span></span><span class="nw">${act ? `<span class="mut sm">${f1(act)} now · </span>` : ''}<b class="pts">${f1(mean)}</b> <span class="${p >= .5 ? '' : 'mut'}" style="display:inline-block;width:42px;text-align:right">${pc(p)}%</span></span></div>`;
-      return `<tr class="${m ? 'me-row' : ''}"><td>${side(f.h, f.hm, f.p, f.hact)}${side(f.a, f.am, 1 - f.p, f.aact)}<span class="wpt" style="display:block;margin-top:4px"><i style="width:${pc(f.p)}%"></i></span></td></tr>`; }).join('')}</tbody></table></div>` : '';
+      return `<tr class="${m ? 'me-row' : ''}"><td>${side(f.h, f.hm, f.p, f.hact)}${side(f.a, f.am, 1 - f.p, f.aact)}<span class="wpt${m ? (mine(f.a) ? ' rev' : '') : ' neu'}" style="display:block;margin-top:4px"><i style="width:${pc(f.p)}%"></i></span></td></tr>`; }).join('')}</tbody></table></div>` : '';
   let br = '';
   if (Z.bracket) {
     const B = Z.bracket, seedOf = id => B.seeds.indexOf(id) + 1;
