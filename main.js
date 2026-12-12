@@ -232,6 +232,14 @@ function fracLeft(g) {
   return Math.max(0.01, ((4 - p) * 900 + cs) / 3600);
 }
 
+// The game clock of a game in progress as the feed shows it ("Q2 4:12", "OT 3:05", "Half"); null when the game is not in progress.
+function gameClock(g) {
+  if (!g || g.state !== 'in') return null;
+  if (g.half || /half/i.test(g.detail || '')) return 'Half';
+  const p = g.period || 1;
+  return `${p > 4 ? 'OT' : 'Q' + p}${g.clock ? ' ' + g.clock : ''}`;
+}
+
 // ---------- Kalshi ----------
 // The game list has a second host, external-api.kalshi.com. Nobody has verified that it serves this API (it never rescued a run in the
 // owner's log), so it is kept cheap: tried only once the primary host has failed to connect KAL_ALT_AFTER runs in a row, with one short
@@ -941,6 +949,7 @@ function tdRole(p, text, g, off) {
 function feedChange(p, d, g, c, now, catchup) {
   const base = { t: now, id: p.id, n: p.n, pos: p.pos, ab: p.g.ab, head: p.head, d, act: p.act, tid: c.tid, team: c.team, tot: c.tot, oppName: c.oppName, oppTot: c.oppTot, mine: c.mine, opp: c.opp };
   if (catchup) { feed.unshift({ ...base, play: '', catchup: true }); return; }
+  base.clk = gameClock(g);
   const upd = (it, add) => { it.d += add; it.act = p.act; it.tot = c.tot; it.oppTot = c.oppTot; };
   let m = matchPlay(p, g, now, d);
   // A touchdown taken back (review, stat change): the points leave the touchdown's own row, which stops being a touchdown.
@@ -1246,6 +1255,8 @@ function resetLeagueData(why) {
 //              lost fumble, loss, missed kick) carries that play and none of these flags. rev:true: a touchdown that was taken back (td removed).
 //              A later change to the same player and play within a minute (any time for a touchdown) updates the item's d / act / tot in place
 //              (its t is unchanged); a row whose points all came off is removed.
+//              clk: the game clock when the change was seen ("Q2 4:12", "OT 3:05", "Half"), or null (game not in progress, or a catch-up item);
+//              the renderer shows it, or the time of day of t, never an age.
 //   player.mktSkip   [{ label, line, p, reason }] priced prop ladders the projection did not use ('only one price point' | 'quote too wide' | 'implausible' | 'prices only cover the low end');
 //              present on a roster player even when player.mkt is absent. See also the MARKET CONTRACT in mktprice.js.
 //   props rung.src   'mid' | 'last' | 'ask' | 'bid' | 'settled' | 'box'; rung.miss also for a final game whose box score did not reach the strike.

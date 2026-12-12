@@ -1,6 +1,6 @@
 /* Players page: list, player page, bios and game log. */
 
-import { setH, $, C, esc, f1, RB, PR, liveTip, pct } from './core.js';
+import { setH, $, C, esc, f1, RB, SEG, liveTip, pct, logOnce } from './core.js';
 import { S, view, selPlayer, setSelPlayer, faSel, closeFa, setView } from './state.js';
 import { dstModelH, upWords, faSeen } from './freeagents.js';
 import { mktTip, pts, stat } from './matchup.js';
@@ -65,7 +65,8 @@ export function renderPlayers() {
   if (selPlayer != null && (S.me || faSel === selPlayer)) {
     const p = allPlayers().find(x => x.id === selPlayer);
     if (faSel === selPlayer) faSeen();
-    if (p) return renderPlayer(el, p);
+    // async: a failure must not escape as an unhandled rejection on every snapshot; it is logged once per message (BR-08)
+    if (p) return renderPlayer(el, p).catch(e => logOnce('player page', e));
     if (faSel === selPlayer) {
       const fp = S.faPlayer, gone = fp && fp.id === faSel && fp.gone;   // gone: he left the list before any data arrived; else his data comes with the next snapshot
       setH(el, `<div style="margin:2px 0 12px"><button id="pBack">← Free agents</button></div><div class="card empty${gone ? ' gone' : ''}">${gone ? 'This player is no longer available: he was added to a roster or dropped off ESPN\'s list.' : 'Loading player…'}</div>`);
@@ -92,7 +93,7 @@ export function renderPlayers() {
   const q = pf.q.trim().toLowerCase(), keep = x => (pf.who === 'all' || (pf.who === 'live' ? x.g.state === 'LIVE' : x.who === pf.who)) && (!q || `${x.full || x.n} ${x.pos} ${x.g.ab}`.toLowerCase().includes(q));
   const grid = xs => xs.length ? `<div class="pgrid">${order(xs).map(card).join('')}</div>` : '';
   const sec = (title, who) => { const st = P.filter(x => x.who === who && !x.bench && keep(x)), bn = P.filter(x => x.who === who && x.bench && keep(x)); return st.length || bn.length ? `<h2 class="side-h pv-sec">${esc(title)}</h2>${grid(st)}${bn.length ? `<div class="mut sm pv-bn">Bench</div>${grid(bn)}` : ''}` : ''; };
-  const body = sec(S.me.name, 'me') + sec(S.op.name, 'op'), seg = (k, lbl) => `<button class="seg${pf.who === k ? ' on' : ''}" data-pf="${k}"${PR(pf.who === k)}>${lbl}</button>`;
+  const body = sec(S.me.name, 'me') + sec(S.op.name, 'op'), seg = (k, lbl) => `<button class="seg${pf.who === k ? ' on' : ''}" data-pf="${k}"${SEG(pf.who === k)}>${lbl}</button>`;
   setH(el, `<div class="pv-h"><h1>Players</h1><span class="mut">Everyone in this matchup. Live players come first.</span></div>
     <div class="pfbar"><span class="segs">${seg('all', 'All')}${seg('me', 'Mine')}${seg('op', 'Opponent')}${seg('live', 'Live now')}</span><label class="vh" for="pfQ">Search players</label><input id="pfQ" type="search" placeholder="Search by name, position or team" value="${esc(pf.q)}" autocomplete="off"></div>
     ${body || '<div class="card empty">No players match.</div>'}`);

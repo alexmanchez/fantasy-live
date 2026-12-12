@@ -267,3 +267,17 @@ test('notifications: one per update naming every player, none within 20 s, lead 
   assert.strictEqual(notes.length, 3, 'the focused window shows the play itself');
   M.setWin(null);
 });
+
+test('a feed item carries the game clock of the change, never an age (DS-08)', () => {
+  clear();
+  M.feedChange(WR, 1.2, { ...G, state: 'in', period: 2, clock: '4:12' }, C, now);
+  assert.strictEqual(top().clk, 'Q2 4:12');
+  M.feedChange(RB, 1.2, { ...G, state: 'in', period: 5, clock: '3:05' }, C, now + 1);
+  assert.strictEqual(top().clk, 'OT 3:05');
+  M.feedChange(QB, 1.2, { ...G, state: 'in', period: 2, clock: '0:00', half: true }, C, now + 2);
+  assert.strictEqual(top().clk, 'Half');
+  M.feedChange(K, 1, { ...G, state: 'post', period: 4, clock: '0:00' }, C, now + 3);
+  assert.strictEqual(top().clk, null, 'a finished game has no clock');
+  M.feedChange(DST, 2, { ...G, state: 'in', period: 3, clock: '9:00' }, C, now + 4, true);
+  assert.ok(top().catchup && top().clk == null, 'a catch-up item covers a stretch: no clock');
+});
