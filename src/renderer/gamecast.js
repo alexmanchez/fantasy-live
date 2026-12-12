@@ -1,6 +1,6 @@
 /* GameCast view: the canvas field wrapper, drive list and play controls (the engine itself is gcengine.js). */
 
-import { esc, ORD, RB, PR, SEG } from './core.js';
+import { esc, ORD, RB, PR, SEG, clockQ } from './core.js';
 import { view, selPlayer } from './state.js';
 import { spot, field, toPips, kl, mg, renderGames } from './games.js';
 import { renderMarket } from './markets.js';
@@ -17,7 +17,7 @@ export function gcField(id, G, viewing, mini, pre) {
   const key = (mini ? 'c' : pre || 'g') + id;
   GC.set(key, { away: t(G.away), home: t(G.home), state: G.state, viewing: !!viewing, mini: !!mini, red: !!(G.sit && G.sit.red),
     sp: sp ? { pos: sp.pos, dir: sp.dir || 0, gain: sp.gain } : null,
-    label: G.state === 'in' ? G.detail : G.state === 'post' ? G.detail : 'Kickoff ' + new Date(G.date).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }),
+    label: G.state === 'in' ? clockQ(G.detail) : G.state === 'post' ? G.detail : 'Kickoff ' + new Date(G.date).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }),
     drive: D && D.plays && D.plays.length ? { id: D.id, away: !!D.away, start: D.start, live: !!D.live, plays: D.plays } : null });
   const o = GC.opt;
   // the wrapper sets the size; the canvas is absolutely placed so its pixel size can never feed back into layout
@@ -62,7 +62,7 @@ export function gamecast(g, pre = 'g') {
   const dl = drives.filter(d => dfilter === 'all' || (dfilter === 'score' && d.isScore) || (dfilter === 'q' + d.q));
   const qs = [...new Set(drives.map(d => d.q).filter(Boolean))].sort();
   return `<div class="bigfield gcast${window.GC && GC.opt.skin === 'retro' ? ' arc' : ''}" data-gcg="${esc(g.id)}" data-gck="${pre}"${pre === 'p' ? ' style="margin:0"' : ''}>
-    <div class="bfh">${sc(G0.away)}<div class="bfs"><span class="bfn">${G0.state === 'pre' ? '' : G0.away.score}</span>${sp && sp.possAway && !viewing ? '<span class="poss">●</span>' : ''}<div class="bfc">${G0.state === 'in' ? `<span class="tlive">${esc(G0.detail)}</span>` : G0.state === 'post' ? 'Final' : esc(new Date(G0.date).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }))}<div class="mut sm">${esc(G0.tv || '')}</div></div>${sp && sp.possHome && !viewing ? '<span class="poss">●</span>' : ''}<span class="bfn">${G0.state === 'pre' ? '' : G0.home.score}</span></div>${sc(G0.home).replace('class="bft"', 'class="bft r"')}</div>
+    <div class="bfh">${sc(G0.away)}<div class="bfs"><span class="bfn">${G0.state === 'pre' ? '' : G0.away.score}</span>${sp && sp.possAway && !viewing ? '<span class="poss">●</span>' : ''}<div class="bfc">${G0.state === 'in' ? `<span class="tlive">${esc(clockQ(G0.detail))}</span>` : G0.state === 'post' ? 'Final' : esc(new Date(G0.date).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }))}<div class="mut sm">${esc(G0.tv || '')}</div></div>${sp && sp.possHome && !viewing ? '<span class="poss">●</span>' : ''}<span class="bfn">${G0.state === 'pre' ? '' : G0.home.score}</span></div>${sc(G0.home).replace('class="bft"', 'class="bft r"')}</div>
     <div class="gcgrid">
       <div>
         ${failed ? `<div class="viewing bad" role="alert">Couldn't load that drive. <button class="seg" data-gcd="">Back to live</button></div>` : ''}

@@ -74,6 +74,8 @@ export const sgn = v => { const h = Math.round(v * 2) / 2; return h === 0 ? 'PK'
 /* an age in plain words: "40 s", "12 min", "17 h", "3 days" */
 export const ageWords = ms => { const s = Math.max(0, Math.round(ms / 1000)); return s < 90 ? s + ' s' : s < 5400 ? Math.round(s / 60) + ' min' : s < 172800 ? Math.round(s / 3600) + ' h' : Math.round(s / 86400) + ' days'; };
 
+// "Q2 4:12" from ESPN's "4:12 - 2nd" everywhere a game clock is shown (other texts, such as Halftime, as they are)
+export const clockQ = t => { const m = /^(\d{1,2}:\d\d)\s*-\s*(\d)(?:st|nd|rd|th)$/i.exec(String(t || '').trim()); return m ? `Q${m[2]} ${m[1]}` : /^(\d{1,2}:\d\d)\s*-\s*OT/i.test(String(t || '')) ? `OT ${String(t).split(/\s*-/)[0]}` : String(t || ''); };
 export const ORD = n => n + (['th', 'st', 'nd', 'rd'][n] || 'th');
 
 /* a failing widget logs once per distinct message, not once per tick */

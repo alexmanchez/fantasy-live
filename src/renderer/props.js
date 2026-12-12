@@ -1,6 +1,6 @@
 /* Player props table on the Matchup page. */
 
-import { setH, $, esc, f1, RB } from './core.js';
+import { setH, $, esc, f1, RB, clockQ } from './core.js';
 import { S, viewingOther } from './state.js';
 import { chanceH, chanceTxt, chgH, chgName, chgPts, itemLabel, itemTitle, isSleeper, settledRung } from './markets.js';
 
@@ -15,7 +15,7 @@ export function propChip(p, it) {
 // A row's prop items live once in the snapshot, in propsById (a row made by an older build or a test may still carry its own items).
 const itemsOf = p => (S.propsById || {})[p.id] || p.items || [];
 function propRows(list) {
-  return list.map(p => `<tr><td style="width:230px"><span class="slot">${esc(p.slot)}</span>${p.head ? `<img class="hs" src="${esc(p.head)}" alt="">` : ''}<b class="lnk" ${RB} data-pid="${esc(p.id)}">${esc(p.n)}</b><br><span class="mut sm" style="margin-left:38px">${esc(p.ab)} · ${p.state === 'LIVE' ? esc(p.clock || 'live') : p.state === 'PRE' ? esc(p.kick) : 'final'} · ${f1(p.act)} pts</span>${p.box && p.box.line ? `<br><span class="sm" style="margin-left:38px">${esc(p.box.line)}</span>` : ''}</td><td><div class="chips" style="margin:0">${itemsOf(p).map(it => propChip(p, it)).join('')}</div></td></tr>`).join('');
+  return list.map(p => `<tr><td style="width:230px"><span class="slot">${esc(p.slot)}</span>${p.head ? `<img class="hs" src="${esc(p.head)}" alt="">` : ''}<b class="lnk" ${RB} data-pid="${esc(p.id)}">${esc(p.n)}</b><br><span class="mut sm" style="margin-left:38px">${esc(p.ab)} · ${p.state === 'LIVE' ? esc(clockQ(p.clock || 'live')) : p.state === 'PRE' ? esc(p.kick) : 'final'} · ${f1(p.act)} pts</span>${p.box && p.box.line ? `<br><span class="sm" style="margin-left:38px">${esc(p.box.line)}</span>` : ''}</td><td><div class="chips" style="margin:0">${itemsOf(p).map(it => propChip(p, it)).join('')}</div></td></tr>`).join('');
 }
 export function renderProps() {
   const el = $('props'), P = S.props;

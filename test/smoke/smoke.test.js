@@ -1082,3 +1082,16 @@ test('BR-08: a Projections tab that keeps failing logs its error once, not on ev
   assert.deepStrictEqual(res.failures, []);
   assert.strictEqual(res.consoleErrors.length, 1, JSON.stringify(res.consoleErrors));
 });
+
+test('one clock format ("Q3 8:12") on the matchup, the game cards, the Players and Free agents tabs', () => {
+  const ESPN_CLOCK = '\\d:\\d\\d - (1st|2nd|3rd|4th)';
+  const res = run([
+    { send: 'snapshot-full.json' },
+    { text: { sel: '#games', includes: ['Q3 8:12'], notRe: ESPN_CLOCK } },
+    { text: { sel: '#h2h', includes: ['Q3 8:12'], notRe: ESPN_CLOCK } },
+    { click: '#nPlayers' }, { text: { sel: '#vPlayers', includes: ['Q3 8:12'], notRe: ESPN_CLOCK } },
+    { click: '#nFA' }, { text: { sel: '#vFA', re: '\\S', notRe: ESPN_CLOCK } },
+    { click: '#nMatch' }, { text: { sel: 'body', re: '\\S', notRe: ESPN_CLOCK } }
+  ]);
+  expectClean(res);
+});

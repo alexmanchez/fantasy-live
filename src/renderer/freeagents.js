@@ -1,7 +1,7 @@
 /* Free agents tab (view #vFA, tab button #nFA): the players available in the league this week, each with one projection and what it
    is based on, plus every D/ST with the D/ST model's breakdown. The rows come from snap.fa (freeagents.js / dstproj.js in the main process). */
 
-import { setH, $, esc, f1, RB, PR, SEG, pct } from './core.js';
+import { setH, $, esc, f1, RB, PR, SEG, pct, clockQ } from './core.js';
 import { S, view, faSel, setFaSel, setSelPlayer, setView } from './state.js';
 import { termH } from './pop.js';
 import { chanceH, ageH } from './markets.js';
@@ -41,7 +41,7 @@ export function faSeen(force) {
 function when(x) {
   if (x.state === 'BYE') return 'bye week';
   if (x.state === 'FINAL') return `${esc(x.vs)} · final`;
-  if (x.state === 'LIVE') return `${esc(x.vs)} · <span class="tlive">live</span>${x.clock ? ' ' + esc(x.clock) : ''}`;
+  if (x.state === 'LIVE') return `${esc(x.vs)} · <span class="tlive">live</span>${x.clock ? ' ' + esc(clockQ(x.clock)) : ''}`;
   return `${esc(x.vs)} · ${esc(x.kick)}`;
 }
 function tags(x) {

@@ -2,7 +2,7 @@
    Publishes window.mktView = { render, select }, which state.js (setView) and main.js (the player click handler) call.
    The numbers come from p.mkt.det, computed by mktproj.js in the main process on every tick. */
 
-import { setH, $, esc, f1, RB, pct, isDelayed, delayedH, logOnce } from './core.js';
+import { setH, $, esc, f1, RB, pct, isDelayed, delayedH, logOnce, clockQ } from './core.js';
 import { S, view } from './state.js';
 import { allPlayers } from './players.js';
 import { emptyMsg } from './onboarding.js';
@@ -227,7 +227,7 @@ function mktPlayerInfo(p, m, av) {
     : pos === 'RB' ? [['Car', r => r.car], ['Rush yds', r => r.rushYds], ['Rush TD', r => r.rushTd], ['Tgt', r => r.tgt], ['Rec', r => r.rec], ['Rec yds', r => r.recYds], ['Rec TD', r => r.recTd]]
     : [['Tgt', r => r.tgt], ['Rec', r => r.rec], ['Rec yds', r => r.recYds], ['Rec TD', r => r.recTd], ['Car', r => r.car], ['Rush yds', r => r.rushYds]];
   const v = x => x == null ? '<span class="dim">–</span>' : typeof x === 'number' ? (Number.isInteger(x) ? x : x.toFixed(1)) : esc(x);
-  const info = [['Team', b.team || p.g.ab], ['Position', b.pos || p.pos], ['Age', b.age], ['Ht / Wt', b.height && `${b.height}, ${b.weight}`], ['Experience', b.exp], ['College', b.college], ['Status', p.inj && p.inj !== 'ACTIVE' ? p.inj.replace(/_/g, ' ') : 'Active'], ['Rostered', g && g.owned != null ? Math.round(g.owned) + '%' : null], ['This week', `${p.g.vs || ''} · ${p.g.state === 'LIVE' ? (p.g.clock || 'live') : p.g.kick || ''}`]].filter(x => x[1]);
+  const info = [['Team', b.team || p.g.ab], ['Position', b.pos || p.pos], ['Age', b.age], ['Ht / Wt', b.height && `${b.height}, ${b.weight}`], ['Experience', b.exp], ['College', b.college], ['Status', p.inj && p.inj !== 'ACTIVE' ? p.inj.replace(/_/g, ' ') : 'Active'], ['Rostered', g && g.owned != null ? Math.round(g.owned) + '%' : null], ['This week', `${p.g.vs || ''} · ${p.g.state === 'LIVE' ? clockQ(p.g.clock || 'live') : p.g.kick || ''}`]].filter(x => x[1]);
   const tile = (lab, val, sub, cls = '') => `<div><div class="mut sm">${lab}</div><div class="pts ${cls}" style="font-size:24px">${val}</div>${sub ? `<div class="sm dim">${sub}</div>` : ''}</div>`;
   return `<div class="card">
     <div class="h"><span>Player</span><span class="sm hsub">ESPN game log · your league's scoring</span></div>
@@ -307,7 +307,7 @@ function renderMkt() {
     <div style="display:grid;gap:14px">
       <div class="card">
         <div style="display:flex;align-items:flex-end;gap:28px;flex-wrap:wrap">
-          <div><div class="mut sm">${esc(p.pos)} · ${esc(p.g.ab)} ${esc(p.g.vs || '')} · ${esc(p.g.state === 'LIVE' ? p.g.clock || 'live' : p.g.kick || '')}</div><h1 style="margin:2px 0 0;font-size:28px">${esc(p.full || p.n)}</h1></div>
+          <div><div class="mut sm">${esc(p.pos)} · ${esc(p.g.ab)} ${esc(p.g.vs || '')} · ${esc(p.g.state === 'LIVE' ? clockQ(p.g.clock || 'live') : p.g.kick || '')}</div><h1 style="margin:2px 0 0;font-size:28px">${esc(p.full || p.n)}</h1></div>
           <div><div class="mut sm">Market projected${qualityH(m)}</div><div class="pts cmk" style="font-size:44px">${f1(m.mean)}</div><div class="sm dim">${termH(BAND, BAND_TIP)} ${f1(m.p10 ?? m.floor)}–${f1(m.p90 ?? m.ceil)}</div></div>
           <div><div class="mut sm">${p.g.state === 'LIVE' ? 'ESPN live projected' : 'ESPN projected'}</div><div class="pts" style="font-size:30px">${f1(espn)}</div><div class="sm ${m.mean - espn >= 0 ? 'up' : 'dn'}">${sgn(m.mean - espn)} vs ESPN</div></div>
           <div><div class="mut sm">Season avg</div><div class="pts tx2" style="font-size:30px">${av ? f1(av.v) : '–'}</div><div class="sm dim">${av ? `${av.n ? av.n + ' games · ' : ''}your scoring` : 'loading…'}</div></div>

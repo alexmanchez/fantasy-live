@@ -1,6 +1,6 @@
 /* Matchup page: render(), hero, ESPN win-probability chart, matchup strip, insights, league and standings widgets, head-to-head lineups. */
 
-import { setH, $, C, esc, f1, fmt1, pc, logOnce, RB, PR, SEG, PROJ_TIP } from './core.js';
+import { setH, $, C, esc, f1, fmt1, pc, logOnce, RB, PR, SEG, PROJ_TIP, clockQ } from './core.js';
 import { S, view, setView, setSelGame, viewingOther } from './state.js';
 import { renderGames, mg } from './games.js';
 import { renderMarket, refreshModal } from './markets.js';
@@ -58,8 +58,6 @@ function projTip(t, who) {
   }
   return out.join(' ');
 }
-// "Q2 4:12" from ESPN's "4:12 - 2nd" (other texts, such as Halftime, as they are)
-export const clockQ = t => { const m = /^(\d{1,2}:\d\d)\s*-\s*(\d)(?:st|nd|rd|th)$/i.exec(String(t || '').trim()); return m ? `Q${m[2]} ${m[1]}` : /^(\d{1,2}:\d\d)\s*-\s*OT/i.test(String(t || '')) ? `OT ${String(t).split(/\s*-/)[0]}` : String(t || ''); };
 // The newest point change of the matchup on screen (the feed's own side rule), never a catch-up item: "what just happened", next to the score.
 function lastChange(d) {
   const ids = viewingOther(d) && d.op ? [d.me.id, d.op.id] : null;
@@ -183,10 +181,10 @@ function renderInsights() {
   html += `</div>`;
   if (roots.length || sweats.length) {
     html += `<div class="h" style="margin-top:14px"><span>Games with the most points left</span><span class="sm hsub">${mine ? 'your points left minus theirs' : `${esc(d.me.name)} points left minus ${esc(d.op.name)}'s`}</span></div>`;
-    html += [...roots, ...sweats].map(x => `<div class="root"><span><b>${lbl(x.g)}</b> <span class="mut sm">${esc(x.g.state === 'in' ? x.g.detail : new Date(x.g.date).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))}</span><br><span class="sm mut">${x.me.map(p => esc(p.n)).join(', ') || '—'} <span class="dim">vs</span> ${x.op.map(p => esc(p.n)).join(', ') || '—'}</span></span><b class="${x.net > 0 ? 'up' : 'dn'}">${x.net > 0 ? '+' : ''}${f1(x.net)}</b></div>`).join('');
+    html += [...roots, ...sweats].map(x => `<div class="root"><span><b>${lbl(x.g)}</b> <span class="mut sm">${esc(x.g.state === 'in' ? clockQ(x.g.detail) : new Date(x.g.date).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))}</span><br><span class="sm mut">${x.me.map(p => esc(p.n)).join(', ') || '—'} <span class="dim">vs</span> ${x.op.map(p => esc(p.n)).join(', ') || '—'}</span></span><b class="${x.net > 0 ? 'up' : 'dn'}">${x.net > 0 ? '+' : ''}${f1(x.net)}</b></div>`).join('');
   }
   setH($('insights'), html);
-  setH($('swings'), `<div class="h"><span>Plays that could flip it</span></div>${(d.swings || []).length ? `<table class="pr">${d.swings.map(x => `<tr><td>${x.head ? `<img class="hs" src="${esc(x.head)}" alt="">` : ''}<span class="who ${x.who === 'me' ? 'cme' : 'copp'}">${x.who === 'me' ? (mine ? 'YOU' : 'TEAM') : 'OPP'}</span> <b>${esc(x.n)}</b> <span class="mut sm">${esc(x.pos)} · ${esc(x.g.vs)} · ${x.g.state === 'LIVE' ? esc(x.g.clock || 'live') : esc(x.g.kick)}</span></td><td class="r"><span class="pts">+${f1(x.rem)}</span></td></tr>`).join('')}</table>` : `<div class="mut">Nothing left to play.</div>`}`);
+  setH($('swings'), `<div class="h"><span>Plays that could flip it</span></div>${(d.swings || []).length ? `<table class="pr">${d.swings.map(x => `<tr><td>${x.head ? `<img class="hs" src="${esc(x.head)}" alt="">` : ''}<span class="who ${x.who === 'me' ? 'cme' : 'copp'}">${x.who === 'me' ? (mine ? 'YOU' : 'TEAM') : 'OPP'}</span> <b>${esc(x.n)}</b> <span class="mut sm">${esc(x.pos)} · ${esc(x.g.vs)} · ${x.g.state === 'LIVE' ? esc(clockQ(x.g.clock || 'live')) : esc(x.g.kick)}</span></td><td class="r"><span class="pts">+${f1(x.rem)}</span></td></tr>`).join('')}</table>` : `<div class="mut">Nothing left to play.</div>`}`);
 }
 
 // fantasy team avatar (ESPN logo, or initials when a team has none)
@@ -253,7 +251,7 @@ function phase(x) {
 }
 export function stat(x) {
   const ph = phase(x);
-  const when = x.g.state === 'PRE' ? x.g.kick : x.g.state === 'LIVE' ? (x.g.clock || 'live') : x.g.state === 'FINAL' ? 'Final' : '';
+  const when = x.g.state === 'PRE' ? x.g.kick : x.g.state === 'LIVE' ? clockQ(x.g.clock || 'live') : x.g.state === 'FINAL' ? 'Final' : '';
   const chip = ph ? `<span class="chip ${ph.c}">${ph.t}</span>` : '';
   const brk = x.brk && x.g.state !== 'PRE' ? `<div class="bl2">${esc(x.brk.head)}</div><div class="brk">${x.brk.items.map(i => `<span class="${i.pts > 0 ? 'up' : i.pts < 0 ? 'dn' : 'mut'}">${esc(i.text ?? i.l)} ${i.pts > 0 ? '+' : ''}${(Math.round(i.pts * 10) / 10)}</span>`).join('')}</div>` : '';
   return `${chip}<span class="mut sm">${esc(x.g.vs)} · ${esc(when)}</span>${brk || (x.box && x.box.line ? `<div class="bl2">${esc(x.box.line)}</div>` : '')}`;
