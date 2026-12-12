@@ -33,7 +33,7 @@ const BY_SER = Object.fromEntries(KEYS.map(k => [STATS[k].ser, k]));
 const DEF_W = { 3: 0.04, 4: 4, 24: 0.1, 25: 6, 42: 0.1, 43: 6, 53: 1 };
 // Rank correlations between stats in one game. Judgment calls, kept modest:
 // catches drive receiving yards; TDs come with yardage; passing yards with passing TDs.
-const RHO = { 'rec|recYds': 0.7, 'recYds|td': 0.35, 'rushYds|td': 0.35, 'passTd|passYds': 0.6 };
+const RHO = { 'rec|recYds': 0.7, 'recYds|td': 0.35, 'rec|td': 0.3, 'rushYds|td': 0.35, 'passTd|passYds': 0.6 };   // rec|td: a receiver who catches more scores more (AN-13)
 const N_SIMS = 4000;
 // Physical bounds per stat. max: no single game gets past it (hard cap on the simulated value, above the NFL single-game
 // records). maxMean: the most the market can plausibly expect for the rest of the game; a fit above it is a broken ladder,
@@ -449,4 +449,4 @@ function pickStats(o) {
   for (const id of STAT_IDS) { if (o.stats && o.stats[id] != null) st[id] = o.stats[id]; if (o.appliedStats && o.appliedStats[id] != null) ap[id] = o.appliedStats[id]; }
   return { st, ap, neg: negPts(o.appliedStats) };
 }
-module.exports = { project, projectCached, projectFull, weightsFrom, weightsFor, negPts, pickStats, STAT_IDS, STATS, BOUNDS, _t: { ladderFor, scan, contDist, countDist, monotone, rung } };
+module.exports = { project, projectCached, projectFull, weightsFrom, weightsFor, negPts, pickStats, STAT_IDS, STATS, BOUNDS, _t: { ladderFor, scan, contDist, countDist, monotone, rung, RHO } };
