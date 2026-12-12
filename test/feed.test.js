@@ -7,6 +7,8 @@ const Module = require('module'), fs = require('fs'), os = require('os'), path =
 const net = require('../net');
 
 const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'fl-feed-'));
+// a user of the app's league (there is no default league since 1.1, CO-04)
+fs.writeFileSync(path.join(userData, 'config.json'), JSON.stringify({ leagueId: 1330096, season: 0 }));
 let cookies = [], readyCb = null; const handlers = {}, notes = [];
 const noop = () => {};
 function Notification(o) { this.o = o; this.show = () => notes.push(o); }

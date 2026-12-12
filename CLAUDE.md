@@ -1,9 +1,10 @@
 # Fantasy Live — project guide for Claude Code
 
 Standalone Electron desktop app: a live game-day viewer for an ESPN fantasy football league, styled like Kalshi.
-The default league is 1330096 ("Year 13 PDT"); the league ID is editable on first run and in Settings, and each user's team is
-detected from their ESPN login or picked from a list (there is no default team). No AI runs at runtime; the app talks to ESPN,
-Kalshi and Polymarket directly.
+There is no default league: the welcome panel asks for it (the league ID, or the league's ESPN web address pasted whole, from which
+`leagueId` and `seasonId` are taken; `src/renderer/leagueid.js`), and Settings changes it. Users of versions before 1.1, which defaulted to
+league 1330096, keep that league (`loadCfg`, `LEGACY_LEAGUE`). Each user's team is detected from their ESPN login or picked from a list
+(there is no default team). No AI runs at runtime; the app talks to ESPN, Kalshi and Polymarket directly, and checks GitHub for a newer release.
 
 ## Run, test, release
 - Electron 45 (`npm start` or the first `npm test` downloads the binary: since Electron 42 `npm ci` alone does not; `node node_modules/electron/install.js` fetches it explicitly). Node 22.12+.
@@ -40,6 +41,11 @@ Main process (repo root):
   show (this app's own `index.html`), the hosts a link may be opened on in the system browser (`open` IPC and `window.open`: https, espn.com,
   kalshi.com, polymarket.com, github.com), and the shape of ids from the renderer (Kalshi ticker, ESPN ids). Pure, `test/guards.test.js`.
   main.js also refuses every browser permission request on both sessions and reloads a crashed renderer (at most 3 times a minute).
+- `update.js` — "new version available": GitHub's latest release of alexmanchez/fantasy-live (`api.github.com/repos/…/releases/latest`)
+  against `package.json`'s version (semver, drafts and pre-releases ignored), through `net.getJSON` on its own timer in main.js (30 s after
+  start, then every 6 h, never in the tick). A newer one is `snap.update` / `cfg:get` `update` = `{ v, url }`: a small "New version" link in the
+  top bar and a line in Settings (which also shows the app version) open the release page via the `open` IPC. Nothing is downloaded or
+  installed; a failed check is silent (logged once). `test/update.test.js`.
 - `logfile.js` — the log writer for `main.log` / `renderer.log` (repeat counting, rotation by size). Pure Node, `test/logfile.test.js`.
 - `mktprice.js` — the one pricing rule (`fair()`: mid of a two-sided book, else last trade clamped into the quote, else no price) and the
   pure market helpers (Kalshi event/prop matching, spread/total ladders, Polymarket parsing, candles). Its "MARKET CONTRACT" comment
@@ -76,7 +82,7 @@ Renderer (`index.html` loads `theme.js`, `morphdom.js` and one ES-module entry, 
   `kind()`, yard-line and direction helpers, `test/gcplay.test.js`),
   `markets.js` (game market chart/table, chart modal), `props.js`, `players.js`, `mktview.js` (Projections tab), `freeagents.js` (Free agents tab), `season.js`,
   `feed.js` (point updates + bottom ticker), `celebrations.js`, `layout.js` (drag-and-drop), `settings.js`, `onboarding.js`
-  (welcome panel, team picker, banner, tour), `status.js` (per-source status dots), `dialog.js` (shared modal behaviour),
+  (welcome panel with the league box, team picker, banner, tour), `leagueid.js` (what the league box accepts, pure, `test/leagueid.test.js`), `status.js` (per-source status dots), `dialog.js` (shared modal behaviour),
   `pop.js` (click/focus popovers for term explanations), `a11y.js` (one delegated keyboard handler), `motion.js` (reduced motion).
 - Styles: `styles.css` (theme variables for Primetime dark / Daylight light, base and widgets), `onboarding.css`, `markets.css`.
 - `morphdom.js` is vendored (2.7.4); `theme.js` applies the saved theme before first paint.

@@ -462,6 +462,26 @@ test('config: when both files are unreadable the defaults load and one banner me
   set({ leagueId: 100, teamId: 0 });
 });
 
+// ---------- CO-04: no default league for a new user; a user of an earlier version keeps the league it defaulted to ----------
+test('CO-04: a first run has no league and asks for it; an earlier version\'s user keeps league 1330096', async () => {
+  const f = path.join(userData, 'config.json'), ran = ['last.json', 'feed.json', 'main.log', 'history'];
+  const wipe = () => { for (const n of ['config.json', 'config.json.bak', 'config.json.tmp', ...ran]) fs.rmSync(path.join(userData, n), { force: true, recursive: true }); };
+  await M.saveCfg(); wipe();
+  M.loadCfg(); assert.strictEqual(M.getCfg().leagueId, 0, 'a brand-new install has no league');
+  await M.saveCfg(); assert.strictEqual(JSON.parse(fs.readFileSync(f, 'utf8')).leagueId, 0, 'and says so on disk');
+  fresh(F, A); let s = await load();
+  assert.strictEqual(s.auth, 'noLeague'); assert.strictEqual(s.leagueId, null); assert.ok(!s.league && !s.me); assert.strictEqual(s.errors.length, 0);
+  fresh(F, null); s = await load(); assert.strictEqual(s.auth, 'signedOut'); assert.strictEqual(s.leagueId, null);
+  // a later start of the same install: still no league (it is not taken for a pre-1.1 user although last.json now exists)
+  fs.writeFileSync(path.join(userData, 'last.json'), '{}'); M.loadCfg(); assert.strictEqual(M.getCfg().leagueId, 0);
+  // pre-1.1 users: a config.json without leagueId, or none at all but files of an earlier run
+  wipe(); fs.writeFileSync(f, JSON.stringify({ season: 0, notify: false })); M.loadCfg();
+  assert.strictEqual(M.getCfg().leagueId, 1330096); assert.strictEqual(M.getCfg().notify, false, 'the other settings are kept');
+  await M.saveCfg(); assert.strictEqual(JSON.parse(fs.readFileSync(f, 'utf8')).leagueId, 1330096, 'written out, so it stays');
+  wipe(); fs.writeFileSync(path.join(userData, 'last.json'), '{}'); M.loadCfg(); assert.strictEqual(M.getCfg().leagueId, 1330096);
+  wipe(); set({ leagueId: 100, teamId: 0 });
+});
+
 // ---------- BR-05: Sign out leaves no cookie in config.json or config.json.bak, and the backup never signs anyone in ----------
 test('BR-05: a legacy cookie is gone from config.json and config.json.bak after Sign out', async () => {
   const f = path.join(userData, 'config.json'), legacy = { leagueId: 100, season: 0, espn_s2: 'LEGACY-S2-COOKIE', swid: '{LEGACY-SWID}' };

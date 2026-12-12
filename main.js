@@ -11,6 +11,7 @@ const DST = require('./dstproj');
 const LP = require('./liveproj');
 const { logFile } = require('./logfile');
 const G = require('./guards');
+const UPD = require('./update');
 const fs = require('fs'), fsp = fs.promises;
 
 // Keep the data folder stable (a packaged build named "Fantasy Live" would otherwise use a different one).
@@ -18,7 +19,11 @@ app.setPath('userData', path.join(app.getPath('appData'), 'fantasy-live'));
 if (process.platform === 'win32') app.setAppUserModelId('com.fantasylive.app');
 
 const PART = 'persist:espn';
-const DEF = { leagueId: 1330096, season: 0, refresh: 1, espn_s2: '', swid: '', notify: true };   // season 0 = auto (current NFL season)
+// leagueId 0 = no league yet: the welcome panel asks for it (CO-04). Versions before 1.1 defaulted to the owner's league and saved it only
+// when a setting was changed, so a user of such a version (a config.json without leagueId, or none but data files from an earlier run)
+// keeps LEGACY_LEAGUE; see loadCfg.
+const DEF = { leagueId: 0, season: 0, refresh: 1, espn_s2: '', swid: '', notify: true };   // season 0 = auto (current NFL season)
+const LEGACY_LEAGUE = 1330096;
 let cfg = { ...DEF };
 let win = null, loginWin = null, timer = null, busy = false, again = false, prevSnap = null, seq = 0, epoch = 0;
 let proMap = null, proSp = null, stCache = null, lastH = null;
@@ -45,7 +50,10 @@ const LOGK = (key, ...a) => { mainLog.write(a.join(' '), key); };   // key: what
 // seasonSetting is what the user chose (0 = auto) and is what gets saved and returned by cfg:get.
 let seasonSetting = 0;
 const autoSeason = () => { const d = new Date(); return d.getMonth() >= 5 ? d.getFullYear() : d.getFullYear() - 1; };   // June to December: this year, else last year
-const applySeason = () => { cfg.season = seasonSetting || autoSeason(); };
+// seasonBack: season is on auto and ESPN has no league for the auto season yet (404 before anything loaded), so the previous season is
+// shown (CO-12). Only for this run and this league: a restart, or a change of league or season, tries the current season again.
+let seasonBack = false;
+const applySeason = () => { cfg.season = seasonSetting || autoSeason() - (seasonBack ? 1 : 0); };
 applySeason();
 const asNum = v => (typeof v === 'string' && v.trim() !== '' ? Number(v) : v);
 // Returns only the valid fields of a settings object (unknown keys, cookie keys and bad values are dropped).
@@ -73,6 +81,7 @@ function pickTeam(teams) {   // the picked team id, or 0 when there is no valid 
   return !teams || teams[k.teamId] ? k.teamId : 0;
 }
 function applyCfg(p) {
+  if ('season' in p || ('leagueId' in p && p.leagueId !== cfg.leagueId)) seasonBack = false;
   if ('season' in p) { seasonSetting = p.season; delete p.season; }
   const tid = p.teamId; delete p.teamId;
   Object.assign(cfg, p); applySeason();
@@ -86,24 +95,44 @@ function readCfgFile(f) {
   if (!j || typeof j !== 'object' || Array.isArray(j)) throw new Error('not an object');
   return j;
 }
+// "<leagueId>:<account hash>" of every league this ESPN account has loaded (newest last, at most SEEN_MAX). A 401/403 for one of them reads
+// as an expired sign-in ('expired'), not as "this account is not a member" (CO-11). Hashes only, like cfg.pick.
+const SEEN_MAX = 20, seenKey = () => `${cfg.leagueId}:${curSwidN()}`;
+function noteLeagueOk() {
+  const k = seenKey(); if (!cfg.leagueId || k.endsWith(':')) return;
+  const L = Array.isArray(cfg.seen) ? cfg.seen : [];
+  if (L[L.length - 1] === k) return;
+  cfg.seen = [...L.filter(x => x !== k), k].slice(-SEEN_MAX); saveCfg();
+}
+const leagueSeen = () => Array.isArray(cfg.seen) && cfg.seen.includes(seenKey());
+// Files an earlier run leaves in the data folder: with one of them and no config.json, the app ran before (as a version with a default league).
+const RAN_BEFORE = ['last.json', 'feed.json', 'main.log', 'history'];
 function loadCfg() {
-  cfg = { ...DEF }; seasonSetting = 0;
+  cfg = { ...DEF }; seasonSetting = 0; seasonBack = false;
   let j = null, seen = false;
   for (const f of ['config.json', 'config.json.bak']) {
     try { j = readCfgFile(f); if (f !== 'config.json') for (const k of CK_KEYS) delete j[k]; break; }   // the backup never brings a cookie back
     catch (e) { if (!(e && e.code === 'ENOENT')) seen = true; }
   }
+  // CO-04: no default league for a new user. A config.json without the field, or none at all after an earlier run, is from a version
+  // that defaulted to LEGACY_LEAGUE (so is an unreadable one): that user keeps it (written out at once, so the choice is recorded).
+  const unreadable = !j && seen; let persist = !j;   // first run: record "no league yet", so a later start does not take this user for a pre-1.1 one
+  if (j ? !('leagueId' in j) : seen || RAN_BEFORE.some(f => fs.existsSync(ud(f)))) { j = { ...(j || {}), leagueId: LEGACY_LEAGUE }; persist = true; }
   if (j) {
     applyCfg(cfgPatch({ ...j, teamId: undefined }));
+    if (Array.isArray(j.seen)) cfg.seen = j.seen.filter(x => typeof x === 'string' && /^\d{1,12}:[0-9a-f]{16}$/.test(x)).slice(-SEEN_MAX);
     for (const k of CK_KEYS) if (typeof j[k] === 'string') cfg[k] = j[k];   // legacy manual cookies, never sent to the renderer
     const pk = j.pick;
     if (pk && Number.isInteger(pk.leagueId) && Number.isInteger(pk.season) && Number.isInteger(pk.teamId) && pk.teamId > 0 && typeof pk.swid === 'string') cfg.pick = { leagueId: pk.leagueId, season: pk.season, swid: pk.swid, teamId: pk.teamId };
     const legacy = Number(j.teamId); if (!cfg.pick && Number.isInteger(legacy) && legacy > 0) cfg.teamId = legacy;
-  } else if (seen) cfgNotice = 'Settings file was unreadable and has been reset';
+  }
+  if (unreadable) cfgNotice = 'Settings file was unreadable and has been reset';
   if (Number(cfg.refresh) >= 10) cfg.refresh = 1;
   applySeason();
+  if (persist) saveCfg();
 }
-const pubCfg = () => ({ leagueId: cfg.leagueId, season: seasonSetting, seasonEffective: cfg.season, teamId: pickTeam(stCache && stCache.v && stCache.v.teams && Object.fromEntries(stCache.v.teams.map(t => [t.id, 1]))), refresh: cfg.refresh, notify: cfg.notify });
+const appVersion = () => (typeof app.getVersion === 'function' ? app.getVersion() : require('./package.json').version);
+const pubCfg = () => ({ version: appVersion(), update: updC, leagueId: cfg.leagueId, season: seasonSetting, seasonEffective: cfg.season, teamId: pickTeam(stCache && stCache.v && stCache.v.teams && Object.fromEntries(stCache.v.teams.map(t => [t.id, 1]))), refresh: cfg.refresh, notify: cfg.notify });
 let cfgIO = Promise.resolve();
 // Atomic write: temp file, then rename over config.json; the previous good file is kept as config.json.bak first, without its cookie
 // fields (the backup is a fallback for settings and must never hold or bring back a sign-in).
@@ -590,7 +619,7 @@ async function fetchFantasyMeta(ck) {
   const v = await getJSON(`${B}?view=mStatus&view=mSettings&view=mTeam`, H, T_META, 1);
   if (ep !== epoch) return;
   if (!v || !Array.isArray(v.teams) || !v.teams.length) throw incomplete();   // a 200 with the wrong shape is a failure: the last good data stays
-  lastH = H; stCache = { t: Date.now(), v };
+  lastH = H; stCache = { t: Date.now(), v }; noteLeagueOk();
   const sp = v.scoringPeriodId;
   if (!proMap || proSp !== sp) {
     try {
@@ -1013,7 +1042,7 @@ function histForSnap(h) {
 // loop simply tries again (and net.js already retried the connection once). The limits follow the loop intervals (scores 2 to 10 s,
 // Kalshi 4 s, a failed run can take up to about 15 s). The one exception is ESPN answering 401/403/404: that is an answer about the
 // sign-in or the league, not a blip, and shows at once.
-const NAMES = { espn: 'ESPN', nfl: 'ESPN scores', kalshi: 'Kalshi', pm: 'Polymarket' };
+const NAMES = { espn: 'ESPN', nfl: 'ESPN scores', kalshi: 'Kalshi', pm: 'Polymarket', github: 'GitHub' };
 const GROUP = { espn: /^lm-api-reads\.fantasy\.espn\.com$/, nfl: /^site(\.web)?\.api\.espn\.com$/, kalshi: /kalshi\.com$/, pm: /polymarket\.com$/ };
 const FAIL = { espn: { n: 3, ms: 45000 }, nfl: { n: 3, ms: 45000 }, kalshi: { n: 3, ms: 60000 }, pm: { n: 3, ms: 60000 } };
 const sustained = (n, fails, since) => fails >= FAIL[n].n && !!since && Date.now() - since >= FAIL[n].ms;
@@ -1110,7 +1139,7 @@ function espnSettle() {
 }
 const espnFailed = (key, e) => { const b = espnBad[key] || (espnBad[key] = { fails: 0, failAt: Date.now() }); b.fails++; b.e = e; logFail('espn ' + key, plain('espn', e), e); espnSettle(); };
 const fantasyRun = (fn, key) => async alive => {
-  const ck = await espnCookies(); if (!haveCookies(ck)) return;
+  const ck = await espnCookies(); if (!haveCookies(ck) || !cfg.leagueId) return;   // no league yet (CO-04): nothing to ask ESPN
   const ep = epoch, sp0 = stCache && stCache.v.scoringPeriodId;
   try {
     await fn(ck);
@@ -1119,7 +1148,13 @@ const fantasyRun = (fn, key) => async alive => {
     // No free-agent list for this league and week (first load, league or account switch, the week rolled over): fetch it now, not at the
     // loop's next turn up to 10 minutes away. A list that keeps failing stays on the loop's own 30 s retry.
     if (key === 'meta' && stCache && (!faC || faC.sp !== stCache.v.scoringPeriodId) && !LOOPS.fa.busy && (!faErr || sp0 !== stCache.v.scoringPeriodId)) LOOPS.fa.go();
-  } catch (e) { if (ep === epoch && alive()) espnFailed(key, e); }
+  } catch (e) {
+    if (ep !== epoch || !alive()) return;
+    // CO-12: season on auto and ESPN has no such league for the auto season (404 before anything loaded): the commissioner may not have
+    // renewed it yet, so try the previous season once. A 404 there too is reported as "league not found" for both seasons.
+    if (e && e.status === 404 && !seasonSetting && !seasonBack && !stCache) { seasonBack = true; applySeason(); resetLeagueData(`no league for ${cfg.season + 1} yet, trying ${cfg.season}`); return; }
+    espnFailed(key, e);
+  }
 };
 const LOOPS = {
   nfl: mkLoop(async alive => {
@@ -1133,16 +1168,27 @@ const LOOPS = {
   score: mkLoop(fantasyRun(fetchFantasyScore, 'score'), () => (anyLive() ? 2000 : 10000), 'score', () => WD.loops.score, e => espnFailed('score', e)),
   // free agents: 6 player-pool requests; quick retries only until the first list for this week has loaded
   fa: mkLoop(async () => {
-    const ck = await espnCookies(); if (!haveCookies(ck) || !stCache) return;
+    const ck = await espnCookies(); if (!haveCookies(ck) || !stCache || !cfg.leagueId) return;
     const ep = epoch;
     try { await fetchFreeAgents(ck); if (ep === epoch) faErr = null; }
     catch (e) { if (ep === epoch) faErr = plain('espn', e); logFail('free agents', plain('espn', e), e); }
   }, () => (faC && stCache && faC.sp === stCache.v.scoringPeriodId ? (anyLive() ? 300000 : 600000) : faErr ? 30000 : 5000), 'free agents', () => WD.loops.fa)
 };
+// ---------- new version check (RL-04, CO-16) ----------
+// GitHub's latest release of this app, through net.getJSON on its own slow timer (30 s after start, then every 6 hours), never in the tick.
+// updC = { v, url } while a newer release exists, else null. A failed check is logged once and changes nothing (no banner, no source dot).
+const UPD_FIRST_MS = 30000, UPD_EVERY_MS = 6 * 3600000;
+let updC = null, updTimer = null;
+async function checkUpdate() {
+  try { updC = await UPD.check(getJSON, appVersion()); if (updC) LOGK('update ' + updC.v, 'new version available:', updC.v); }
+  catch (e) { LOGK('update check failed', 'update check failed:', plain('github', e)); }
+  return updC;
+}
+const updLoop = (ms = UPD_EVERY_MS) => { clearTimeout(updTimer); updTimer = setTimeout(async () => { if (!loopsOn) return; await checkUpdate(); updLoop(); }, ms); if (updTimer.unref) updTimer.unref(); };
 const kickAll = () => Promise.all([LOOPS.nfl.go(), LOOPS.kalshi.go(), LOOPS.meta.go(), LOOPS.score.go()]);
 let sweepTimer = null, statTimer = null;
 const startLoops = () => {
-  loopsOn = true; kickAll(); LOOPS.fa.go();
+  loopsOn = true; kickAll(); LOOPS.fa.go(); updLoop(UPD_FIRST_MS);
   sweepTimer = setInterval(sweepCaches, 600000); statTimer = setInterval(logNetStats, 60000);
   for (const t of [sweepTimer, statTimer]) if (t.unref) t.unref();
 };
@@ -1222,7 +1268,7 @@ function resetLeagueData(why) {
 //              ok turns false only when the source has been failing for a sustained period (see FAIL: 3 runs in a row and 45 to 60 s
 //              without a success), or at once when ESPN answers 401/403/404; a single failed request changes nothing here. err is set
 //              only while ok is false and is never a URL. backoff is true while requests to that service are paused after HTTP 429/503.
-//   auth       'ok' | 'signedOut' (no cookies) | 'notMember' (cookies present, ESPN answers 401/403) | 'leagueNotFound' (404)
+//   auth       'ok' | 'signedOut' (no cookies) | 'notMember' (cookies present, ESPN answers 401/403) | 'leagueNotFound' (404) | 'noLeague' | 'expired'
 //              | 'error' (another failure and no last good data). needLogin === (auth === 'signedOut').
 //   stale      true when the league part is served from last good data because ESPN is failing (sources.espn.ok === false, so sustained).
 //              snap.league, standings, me/op, feed, season stay populated from that last good data.
@@ -1282,9 +1328,14 @@ function resetLeagueData(why) {
 //              and 'live' (in progress, no market: the app's estimate, not ESPN's). A D/ST in progress is 'model' with
 //              model { mean, p10, p90, live: true, oppPts, oppSrc }.
 //   errors     also 'Settings file was unreadable and has been reset' (once) and 'Fantasy Live had a problem reading the latest data' (a failed build repeats the last good snapshot with this appended).
+//   auth       also 'noLeague' (signed in, no league chosen yet: there is no default league, CO-04) and 'expired' (ESPN answers 401/403 for a
+//              league this account has loaded before: the sign-in has expired, CO-11; 'notMember' only for a league it never loaded).
+//              leagueId is null while no league is chosen. seasonAuto: the season setting is "auto". seasonBack: season on auto, ESPN had no
+//              league for the auto season, so seasonYear is the season before (CO-12); with auth 'leagueNotFound' both seasons were tried.
+//   update     { v, url } when GitHub has a newer release than this app (update.js; checked at start and every 6 h); absent otherwise.
 async function buildSnapshot() {
   const t0 = Date.now();
-  const snap = { seq: ++seq, t: t0, errors: cfgNotice ? [cfgNotice] : [], needLogin: false, auth: 'ok', stale: false, needTeam: false, bye: false, leagueId: cfg.leagueId, seasonYear: cfg.season };
+  const snap = { seq: ++seq, t: t0, errors: cfgNotice ? [cfgNotice] : [], needLogin: false, auth: 'ok', stale: false, needTeam: false, bye: false, leagueId: cfg.leagueId || null, seasonYear: cfg.season, seasonAuto: !seasonSetting, seasonBack };
   cfgNotice = '';
   const nfl = (nflC ? nflC.v : []).map(g => ({ ...g })), kal = kalC ? kalC.v : [];
   const nLive = nfl.filter(g => g.state === 'in').length, kliveTtl = Math.max(2500, 500 * nLive);
@@ -1298,9 +1349,10 @@ async function buildSnapshot() {
   if (ck.swid) curSwid = ck.swid;
   let F = null;
   if (!haveCookies(ck)) snap.auth = 'signedOut';
+  else if (!cfg.leagueId) snap.auth = 'noLeague';
   else {
     const st = fantasyErr && fantasyErr.status;
-    if (st === 401 || st === 403) snap.auth = 'notMember';
+    if (st === 401 || st === 403) snap.auth = leagueSeen() ? 'expired' : 'notMember';
     else if (st === 404) snap.auth = 'leagueNotFound';
     else if (fantasyErr && !scoreC) snap.auth = 'error';
     if (scoreC) {
@@ -1468,12 +1520,14 @@ async function buildSnapshot() {
 
   snap.sources = { espn: sourceView('espn'), nfl: sourceView('nfl'), kalshi: sourceView('kalshi'), pm: sourceView('pm') };
   if (snap.auth === 'notMember') snap.errors.push(`This ESPN account is not a member of league ${cfg.leagueId}`);
-  else if (snap.auth === 'leagueNotFound') snap.errors.push(`League ${cfg.leagueId} was not found for season ${cfg.season}`);
+  else if (snap.auth === 'expired') snap.errors.push('Your ESPN sign-in has expired');
+  else if (snap.auth === 'leagueNotFound') snap.errors.push(`League ${cfg.leagueId} was not found for season ${cfg.season}${seasonBack ? ` or ${cfg.season + 1}` : ''}`);
   for (const n of ['espn', 'nfl', 'kalshi', 'pm']) {
     const s = snap.sources[n];
     if (s.ok || !s.err || (n === 'espn' && (snap.auth !== 'ok' || !haveCookies(ck)))) continue;
     snap.errors.push(s.err);   // ok is false only after a sustained failure (see FAIL): a short one never reaches the banner
   }
+  if (updC) snap.update = updC;
   snap.buildMs = Date.now() - t0;
   return snap;
 }
@@ -1569,7 +1623,7 @@ function openLogin() {
   loginWin.webContents.on('will-navigate', guard);
   loginWin.webContents.on('will-redirect', guard);
   loginWin.webContents.setWindowOpenHandler(({ url }) => { if (okLoginUrl(url) && loginWin) loginWin.loadURL(url); return { action: 'deny' }; });
-  loginWin.loadURL(`https://fantasy.espn.com/football/league?leagueId=${cfg.leagueId}`);
+  loginWin.loadURL(cfg.leagueId ? `https://fantasy.espn.com/football/league?leagueId=${cfg.leagueId}` : 'https://www.espn.com/login');
   loginWin.on('closed', () => { loginWin = null; ckDirty(); tick(true); });
 }
 

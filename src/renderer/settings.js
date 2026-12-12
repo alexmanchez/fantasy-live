@@ -7,6 +7,7 @@ import { authOf, startTour } from './onboarding.js';
 import { openDialog } from './dialog.js';
 import { motionPref, setMotionPref } from './motion.js';
 import { tickerOn, setTickerOn } from './feed.js';
+import { parseLeague, nflSeason } from './leagueid.js';
 
 // the switch is on when Daylight is on; the visible name beside it says which theme is showing
 const themeLbl = () => { const light = document.documentElement.dataset.theme === 'light'; $('thFlip').setAttribute('aria-checked', light ? 'true' : 'false'); $('thName').textContent = light ? 'Daylight' : 'Primetime'; };
@@ -20,12 +21,26 @@ const acctHtml = (signedIn, confirm) => confirm
   : signedIn ? `<span class="st"><i class="dot ok"></i>Signed in</span><button id="sOut">Sign out</button>`
     : `<span class="st"><i class="dot"></i>Not signed in</span><button id="sIn" class="primary">Sign in</button>`;
 
+// A newer release on GitHub (snap.update / cfg:get update, checked by the main process): a small dot and link in the top bar and one
+// line in Settings. Both open the release page through the `open` IPC; nothing is downloaded or installed (RL-04, CO-16).
+const updLine = u => u && u.v ? `Version ${esc(u.v)} is available. <button class="link" data-upd="1">Open the release page</button>` : 'You have the latest version.';
+export function renderUpdate(d) {
+  const el = $('newVer'), u = d && d.update; if (!el) return;
+  setH(el, u && u.v ? `<button class="newv" data-upd="1" title="Fantasy Live ${esc(u.v)} is available. Opens the release page on GitHub."><i aria-hidden="true"></i>New version</button>` : '');
+}
+let updUrl = '';
+const openUpd = () => { const u = (S && S.update && S.update.url) || updUrl; if (u) window.fl.open(u); };
+// the season in a pasted league link: the current NFL season means "Current season (auto)"
+const seasonOf = r => (r.season == null ? null : r.season === nflSeason() ? 0 : r.season);
+
 export async function openSettings(focusId) {
   const c = await window.fl.getCfg();
   const signedIn = authOf(S) !== 'signedOut', teams = (S && S.teams) || [];
-  const years = [new Date().getFullYear() - 2, new Date().getFullYear() - 1, new Date().getFullYear()].reverse();
+  const upd = c.update || (S && S.update) || null; if (upd && upd.url) updUrl = upd.url;
+  const cur = nflSeason(), years = [cur, cur - 1, cur - 2];   // up to the NFL season in progress or last played, never next year's (CO-12)
   if (c.season && !years.includes(c.season)) years.push(c.season);
   const opt = (v, label, cur) => `<option value="${esc(v)}"${Number(v) === Number(cur) ? ' selected' : ''}>${esc(label)}</option>`;
+  const seasonOpts = cur => opt(0, 'Current season (auto)', cur) + years.map(y => opt(y, y + ' season', cur)).join('');
   // Team names exist only once the league has loaded; until then (or after the league or season is edited) only "Detect" is offered, never a raw team number
   const teamOpts = changed => [opt(0, 'Detect from my ESPN login', changed ? 0 : c.teamId), ...(changed ? [] : teams.map(t => opt(t.id, t.name, c.teamId)))].join('');
   const teamHint = changed => changed ? 'Pick your team after the new league loads.' : teams.length ? '' : 'Your team list appears once your league has loaded. Until then your team is detected from your ESPN login.';
@@ -33,9 +48,9 @@ export async function openSettings(focusId) {
   const dlg = openDialog(`<div class="dlg set"><h2 id="sTitle">Settings</h2>
     <section class="sg" aria-labelledby="sgA"><h3 id="sgA">Account</h3><div class="srow" id="sAcct">${acctHtml(signedIn, false)}</div></section>
     <section class="sg" aria-labelledby="sgL"><h3 id="sgL">League</h3>
-      <label for="sLeague">League ID</label><input id="sLeague" type="number" min="1" inputmode="numeric" value="${esc(c.leagueId)}" aria-describedby="sLeagueH">
-      <div id="sLeagueH" class="hint">Find it in your ESPN league web address: the number after leagueId=.</div>
-      <label for="sSeason">Season</label><select id="sSeason">${opt(0, 'Current season (auto)', c.season)}${years.map(y => opt(y, y + ' season', c.season)).join('')}</select>
+      <label for="sLeague">League ID</label><input id="sLeague" type="text" spellcheck="false" autocomplete="off" value="${esc(c.leagueId || '')}" placeholder="Paste your ESPN league link" aria-describedby="sLeagueH">
+      <div id="sLeagueH" class="hint">Paste your league's web address from ESPN, or type the number after leagueId= in it.</div>
+      <label for="sSeason">Season</label><select id="sSeason">${seasonOpts(c.season)}</select>
       <label for="sTeam">Your team</label><select id="sTeam" aria-describedby="sTeamH">${teamOpts(false)}</select><div id="sTeamH" class="hint">${teamHint(false)}</div></section>
     <section class="sg" aria-labelledby="sgN"><h3 id="sgN">Alerts</h3><div class="ck"><input type="checkbox" id="sNot"${c.notify ? ' checked' : ''}><label for="sNot">Desktop alerts for big plays and lead changes</label></div></section>
     <section class="sg" aria-labelledby="sgD"><h3 id="sgD">Display</h3>
@@ -43,19 +58,22 @@ export async function openSettings(focusId) {
       <div class="ck"><input type="checkbox" id="sMotion"${motionPref() ? ' checked' : ''}><label for="sMotion">Reduce motion: no scrolling ticker, no animations</label></div>
       <div class="ck"><input type="checkbox" id="sTicker"${tickerOn() ? ' checked' : ''}><label for="sTicker">Show the Big Plays ticker</label></div>
       <div class="srow" id="sLayRow" style="margin-top:10px">${layHtml(false)}</div></section>
+    <section class="sg" aria-labelledby="sgV"><h3 id="sgV">About</h3><div class="srow" id="sVer"><span>Fantasy Live ${esc(c.version || '')}</span><span class="hint">${updLine(upd)}</span></div></section>
     <div id="sErr" class="hint bad" role="alert"></div>
     <div class="btns"><button id="sCancel">Cancel</button><button class="primary" id="sSave">Save</button></div></div>`, { labelledBy: 'sTitle', focus: typeof focusId === 'string' ? focusId : 'sLeague' });
   const close = () => dlg.close();
   let teamTouched = false;   // with no team list the select only shows "Detect": leave the saved team alone unless the user picked one
-  const leagueChanged = () => { const n = Number($('sLeague').value); return $('sLeague').value.trim() !== '' && Number.isInteger(n) && n > 0 && n !== c.leagueId || Number($('sSeason').value) !== c.season; };
+  const leagueChanged = () => { const r = parseLeague($('sLeague').value); return !!r.leagueId && r.leagueId !== c.leagueId || Number($('sSeason').value) !== c.season; };
+  // a pasted link with a season in it sets the season select, so the user sees what will be saved
+  const takeSeason = () => { const sn = seasonOf(parseLeague($('sLeague').value)), sel = $('sSeason'); if (sn == null || Number(sel.value) === sn) return; if (sn && !years.includes(sn)) years.push(sn); setH(sel, seasonOpts(sn)); sel.value = String(sn); };
   const syncTeam = () => { const ch = leagueChanged(), sel = $('sTeam'); if (sel.disabled === ch) return; setH(sel, teamOpts(ch)); sel.disabled = ch; setH($('sTeamH'), teamHint(ch)); };
-  dlg.el.addEventListener('input', e => { if (e.target.id === 'sLeague') syncTeam(); });
+  dlg.el.addEventListener('input', e => { if (e.target.id === 'sLeague') { takeSeason(); syncTeam(); } });
   dlg.el.addEventListener('change', e => { if (e.target.id === 'sTeam') teamTouched = true; });
   dlg.el.addEventListener('change', e => { if (e.target.id === 'sSeason' || e.target.id === 'sLeague') syncTeam(); });
   const acct = (confirm, focus) => { setH($('sAcct'), acctHtml(signedIn, confirm)); const f = $(focus); if (f) f.focus(); };
   const save = async () => {
-    const patch = {}, lg = $('sLeague').value.trim(), n = Number(lg);
-    if (lg === '' || !Number.isInteger(n) || n <= 0) { setH($('sErr'), 'Enter the league number, digits only.'); $('sLeague').focus(); return; }
+    const patch = {}, r = parseLeague($('sLeague').value), n = r.leagueId;
+    if (!n) { setH($('sErr'), esc(r.err)); $('sLeague').focus(); return; }
     if (n !== c.leagueId) patch.leagueId = n;
     if (Number($('sSeason').value) !== c.season) patch.season = Number($('sSeason').value);
     if (teamTouched && Number($('sTeam').value) !== c.teamId) patch.teamId = Number($('sTeam').value);
@@ -67,7 +85,8 @@ export async function openSettings(focusId) {
   };
   dlg.el.onclick = async e => {
     const b = e.target.closest('button'); if (!b) return;
-    if (b.id === 'sCancel') close();
+    if (b.dataset.upd) openUpd();
+    else if (b.id === 'sCancel') close();
     else if (b.id === 'sSave') await save();
     else if (b.id === 'sIn') { close(); window.fl.login(); }
     else if (b.id === 'sOut') acct(true, 'sOutNo');
@@ -83,6 +102,7 @@ export async function openSettings(focusId) {
 
 export function initTheme() {
   themeLbl();
+  document.addEventListener('click', e => { if (e.target.closest('#newVer [data-upd]')) openUpd(); });
   $('thFlip').onclick = () => {
     const light = document.documentElement.dataset.theme !== 'light';
     if (light) document.documentElement.dataset.theme = 'light'; else delete document.documentElement.dataset.theme;
