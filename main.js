@@ -1775,7 +1775,7 @@ else {
     loadCfg();
     // Windows: no menu bar (F5 / F11 / F12 are handled in createWindow). macOS needs an application menu for Cmd+Q and for
     // Cmd+C / Cmd+V / Cmd+A in text fields (the ESPN sign-in form): without one, paste does nothing there.
-    Menu.setApplicationMenu(process.platform === 'darwin' ? Menu.buildFromTemplate(macMenu()) : null);
+    Menu.setApplicationMenu(process.platform === 'darwin' && typeof Menu.buildFromTemplate === 'function' ? Menu.buildFromTemplate(macMenu()) : null);
     LOG('started v' + (typeof app.getVersion === 'function' ? app.getVersion() : '?'), 'electron', process.versions.electron || '?', process.platform);
     // Inside Electron an uncaught error is logged and the app keeps running (the default is a raw error dialog). Not under plain node (the unit tests).
     if (process.versions.electron) {
