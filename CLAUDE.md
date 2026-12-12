@@ -79,11 +79,13 @@ Main process (repo root):
   (sent when it comes up and once a minute while it stays up).
   `getCfg` never returns cookies; `setCfg` takes a partial patch and validates it. Every id or URL argument is validated in the main process (`guards.js`).
   The preload is sandboxed: it may `require` only `electron` (no Node modules, no `Buffer`).
+  It also scales the page for large windows (`webFrame` zoom 1.15 from 1900 px window width, 1.4 from 2400 px), so CSS widths are CSS px after that zoom.
 
 Renderer (`index.html` loads `theme.js`, `morphdom.js` and one ES-module entry, `src/renderer/main.js`):
 - `core.js` (`setH`, `$`, `esc`, formatters), `state.js` (shared state: `S`, `view`, selections; other modules read the live bindings
   and change them through setters), `main.js` (entry: snapshot wiring, document-level listeners, init order).
-- Features: `matchup.js` (render loop, hero, win chart, strip, insights, lineups, league widgets), `games.js` (sidebar game cards, SVG field),
+- Features: `matchup.js` (render loop, scorebug hero of about 132 px with a one-line copy that stays under the header once it scrolls away,
+  win chart, strip, insights, 44 px lineup rows, league widgets), `games.js` (sidebar game cards, SVG field),
   `gamecast.js` + `gcengine.js` (animated canvas field: Sky Cam / Cartridge mode, choreographed from play-by-play, not tracking data;
   it animates only the newest play or a clicked one and its frame loop rests when nothing moves) + `gcplay.js` (pure play reading:
   `kind()`, yard-line and direction helpers, `test/gcplay.test.js`),
@@ -91,7 +93,8 @@ Renderer (`index.html` loads `theme.js`, `morphdom.js` and one ES-module entry, 
   `feed.js` (point updates + bottom ticker), `celebrations.js`, `layout.js` (drag-and-drop), `settings.js`, `onboarding.js`
   (welcome panel with the league box, team picker, banner, tour), `leagueid.js` (what the league box accepts, pure, `test/leagueid.test.js`), `status.js` (per-source status dots), `dialog.js` (shared modal behaviour),
   `pop.js` (click/focus popovers for term explanations), `a11y.js` (one delegated keyboard handler), `motion.js` (reduced motion).
-- Styles: `styles.css` (theme variables for Primetime dark / Daylight light, base and widgets), `onboarding.css`, `markets.css`.
+- Styles: `styles.css` (theme variables for Primetime dark / Daylight light, size tokens: five-step type scale `--fs-*`, numbers `--num-*`,
+  spacing `--sp-*`, radii `--r-*`; base and widgets), `onboarding.css`, `markets.css`.
 - `morphdom.js` is vendored (2.7.4); `theme.js` applies the saved theme before first paint.
 
 ## Data sources (all fetched in the main process; renderer has CSP script-src 'self')

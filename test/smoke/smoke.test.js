@@ -49,7 +49,7 @@ test('live: matchup hero, lineups and sidebar game cards or final rows render', 
     { send: 'snapshot-live.json' },
     { exists: '#hero' },
     { text: { sel: '#hero h1', includes: [ME, OP] } },
-    { text: { sel: '#hero .big', re: '\\d+\\.\\d' } },
+    { text: { sel: '#hero .sb-r2', re: '\\d+\\.\\d' } },
     { count: { sel: '#h2h table.h2h tbody tr', min: 1 } },
     { count: { sel: '#games .gc, #games .gfr', min: 1 } }
   ]);
@@ -492,9 +492,11 @@ test('d: four live games offer the compact density, the strip shows status chips
     { exists: '#strip button.mc.mine .mc-st' },
     { count: { sel: '#secnav [data-sec]', min: 3 } },
     { text: { sel: '#hero', includes: ['Win chance'] } },
-    { click: '#gMulti' },
-    { exists: 'body.multi' },
-    { count: { sel: '#games .gc.live.dense', min: 4 } }
+    { exists: 'body.multi' },                                // SW-14: compact by itself once 3 or more of my games are live
+    { count: { sel: '#games .gc.live.dense', min: 4 } },
+    { click: '#gMulti' },                                    // the switch turns it off, and the choice is kept
+    { absent: 'body.multi' },
+    { eval: `localStorage.getItem('fl.multi')`, want: '0' }
   ]);
   expectClean(res);
 });
@@ -539,7 +541,8 @@ test('d: all games final collapses into one-line rows with a Final group', () =>
 test('SW-05: a team\'s projected total is one number everywhere, and ESPN\'s is shown as ESPN\'s', () => {
   const res = run([
     { send: 'd-four-live.json', set: { 'me.live': 111.1, 'me.espn': 99.9, 'league.3.a.live': 111.1 } },
-    { text: { sel: '#hero', includes: ['Projected 111.1', 'ESPN projects 99.9'] } },
+    { text: { sel: '#hero', includes: ['Projected 111.1'] } },
+    { eval: `/ESPN projects 99\\.9/.test(document.querySelector('#hero .sb-pjl').dataset.pop)` },   // ESPN's own number, under ESPN's name, behind "Projected"
     { text: { sel: '#h2h tr.tot', includes: ['Projected 111.1'] } },
     { text: { sel: '#league', includes: ['projected 111.1'] } },
     { text: { sel: '#hero', re: 'Projected', notRe: 'time-weighted|Projected 99\\.9' } }
@@ -551,6 +554,7 @@ const K_SIDES = { away: { p: 0.575, src: 'mid', wide: false, bid: 0.57, ask: 0.5
 test('SH-04/SH-02: a half-cent midpoint prints as 57.5% / 42.5% and a half-point change is no arrow', () => {
   const res = run([
     { send: 'd-four-live.json', set: { 'games.1.kalshi': K_SIDES, 'games.1.kalshi.asOf': '$now-1000', 'games.1.pm.asOf': '$now-1000' } },
+    { click: '#gMulti' }, { absent: 'body.multi' },          // full cards (four live games are compact by default): the market rows
     { text: { sel: '#games .gc', includes: ['57.5%', '42.5%'], notRe: 'delayed|▲|▼|min old' } }
   ]);
   expectClean(res);
@@ -558,6 +562,7 @@ test('SH-04/SH-02: a half-cent midpoint prints as 57.5% / 42.5% and a half-point
 test('SH-03: a market price that has stopped refreshing is dimmed and tagged "delayed", with no age', () => {
   const res = run([
     { send: 'd-four-live.json', set: { 'games.1.kalshi': K_SIDES, 'games.1.kalshi.asOf': '$now-600000', 'games.1.pm.asOf': '$now-600000' } },
+    { click: '#gMulti' }, { absent: 'body.multi' },          // full cards (four live games are compact by default): the market rows
     { text: { sel: '#games .gc', re: 'KALSHI\\s*DELAYED[\\s\\S]*POLY\\s*DELAYED', notRe: '\\d+ ?(s|min|h) (old|ago)' } },
     { count: { sel: '#games .gc .px.stl', min: 4 } },
     // fresh again: the tag and the dimming go away on their own
@@ -846,6 +851,7 @@ test('final game rows: every player chip is shown whole (SW-10)', () => {
   expectClean(res);
 });
 
+// ---------- layout (DS-01, DS-02, DS-10, DS-11, DS-12, DS-13, DS-16, SW-14) ----------
 test('CO-01: superflex, IDP and unknown-slot starters appear in the Lineups table under their own slot names', () => {
   const res = run([
     { send: 'snapshot-live.json', mut: `s.me.S[0].slotName = 'OP'; s.me.S.push({ ...s.me.S[1], id: 990001, n: 'I. Defender', pos: 'LB', slotName: 'LB' }); s.op.S.push({ ...s.op.S[1], id: 990002, n: 'U. Known', pos: 'LB', slotName: 'Slot 24' });` },
@@ -880,6 +886,84 @@ test('CO-14: viewing another matchup, the Players filter and the ticker use that
     { click: '#nPlayers' },
     { text: { sel: '#vPlayers .pfbar', includes: [v.me.name, v.op.name], notRe: 'Mine|Opponent' } },
     { text: { sel: '#ticker2', re: 'this matchup', notRe: 'your matchup' } }
+  ]);
+  expectClean(res);
+});
+const FEED_MINE = `Object.assign(s.feed[0], { mine: true, opp: false, tid: s.me.id, n: 'Scorer A', d: 6, play: 'Scorer A 24 yd pass, TOUCHDOWN', clk: '4:12 - 2nd' }); s.me.winProb = 0.31;`;
+const ROWS = `[...document.querySelectorAll('#h2h table.h2h tbody tr:not(.tot)')]`;
+// nothing in the header is cut off: the week is whole and every tab and button sits inside the window, left of the actions
+const HEADER_WHOLE = `(() => { const c = document.getElementById('crumb'), a = document.querySelector('.top .actions').getBoundingClientRect();
+  return c.scrollWidth <= c.clientWidth && [...document.querySelectorAll('.top .nav .seg')].every(b => b.scrollWidth <= b.clientWidth && b.getBoundingClientRect().right <= a.left)
+    && [...document.querySelectorAll('.top .actions > *')].filter(e => e.getClientRects().length).every(e => e.getBoundingClientRect().right <= innerWidth); })()`;
+test('DS-01 / DS-02 / DS-11: at 1280x720 the scorebug is about 132 px, lineup rows are 44 px, most starters are on the first screen and the header is whole', () => {
+  const res = run([
+    { eval: `(localStorage.setItem('fl.tour', '1'), true)` },
+    { size: '1280x720' },
+    { send: 'd-four-live.json', mut: FEED_MINE },
+    { eval: `(() => { const h = document.getElementById('hero').offsetHeight; return h >= 110 && h <= 140; })()` },
+    { text: { sel: '#hero', includes: ['TRAIL BY 17.9', '4 playing', '2 playing', 'Projected 107.2', 'Win chance', '31%', 'ESPN', 'Scorer A', 'Q2 4:12', 'Week 12'] } },
+    { absent: '#hero .dots' },
+    { eval: `${ROWS}.length >= 10 && ${ROWS}.every(r => Math.abs(r.offsetHeight - 44) <= 1)` },
+    { eval: `${ROWS}.filter(r => r.getBoundingClientRect().bottom <= innerHeight - 44).length >= 5` },
+    { text: { sel: '#crumb', includes: ['Week 12'], notRe: 'Test League' } },
+    { eval: HEADER_WHOLE },
+    { eval: `(window.scrollTo(0, 900), true)` },
+    { eval: `document.body.classList.contains('sbstuck') && Math.abs(document.querySelector('#hero .sbmini').getBoundingClientRect().top - document.querySelector('.top').offsetHeight) <= 1` },
+    { text: { sel: '#hero .sbmini', includes: ['107.2', 'TRAIL 17.9', '125.1', '31%'] } },
+    { eval: `(window.scrollTo(0, 0), true)` },
+    { eval: `!document.body.classList.contains('sbstuck')` }
+  ]);
+  expectClean(res);
+});
+
+test('DS-02: the scorebug row of the last change is absent until something happens, and a catch-up item is never shown there', () => {
+  const res = run([
+    { send: 'd-four-live.json', mut: `for (const x of s.feed) { x.mine = false; x.opp = false; }` },
+    { absent: '#hero .sb-r4' },
+    { send: 'd-four-live.json', mut: `Object.assign(s.feed[0], { mine: true, tid: s.me.id, catchup: true, play: '' });` },
+    { absent: '#hero .sb-r4' },
+    { send: 'snapshot-final.json' },
+    { text: { sel: '#hero', includes: ['LOST BY 17.9', 'FINAL'], notRe: 'Projected' } }
+  ]);
+  expectClean(res);
+});
+
+test('DS-10: large windows scale the page (1920 by 1.15, 2560 by 1.4), the header is still whole and the lineups stay one column', () => {
+  const res = run([
+    { size: '1920x1080' },
+    { send: 'd-four-live.json' },
+    { eval: `Math.round(innerWidth)`, want: 1670 },
+    { eval: HEADER_WHOLE },
+    { eval: `document.getElementById('w-h2h').getBoundingClientRect().width >= 900` },
+    { size: '2560x1440' },
+    { eval: `Math.abs(innerWidth - 1829) <= 1` },
+    { eval: `(() => { const h = document.getElementById('hero').offsetHeight; return h >= 110 && h <= 140; })()` },
+    { eval: `document.getElementById('w-h2h').getBoundingClientRect().width >= 900 && ${ROWS}.every(r => Math.abs(r.offsetHeight - 44) <= 1)` },
+    { eval: HEADER_WHOLE },
+    { eval: `Math.abs(document.querySelector('.top .brand').getBoundingClientRect().left - document.getElementById('hero').getBoundingClientRect().left) <= 2` }
+  ]);
+  expectClean(res);
+});
+
+test('DS-12 / SW-14: every game card uses one grid, labels stay on one line, and on a short window four compact cards fit', () => {
+  const res = run([
+    { send: 'd-four-live.json', mut: `for (const g of s.games) if (g.state === 'in') (g.kalshi = g.kalshi || { away: { p: 0.4, src: 'mid' }, home: { p: 0.6, src: 'mid' }, asOf: now }).lines = { margin: -3.5, away: 20.5, home: 24, asOf: now };` },
+    { click: '#gMulti' }, { absent: 'body.multi' },          // full cards: these carry the market rows
+    { count: { sel: '#games .gc .mk .src.impl', min: 4 } },
+    { eval: `new Set([...document.querySelectorAll('#games .gc .mk')].map(m => getComputedStyle(m).gridTemplateColumns.split(' ')[0])).size === 1 && [...document.querySelectorAll('#games .mk .src')].every(e => e.offsetHeight <= 20 && e.scrollWidth <= e.clientWidth)` },
+    { size: '1280x720' },
+    { click: '#gMulti' }, { exists: 'body.multi' },
+    { eval: `[...document.querySelectorAll('#games .gc.live')].length === 4 && [...document.querySelectorAll('#games .gc.live')].every(c => c.getBoundingClientRect().bottom <= innerHeight - 44)` }
+  ]);
+  expectClean(res);
+});
+
+test('DS-16 / DS-13: no lower-case text under 12 px on Matchup, a popover term is a 24 px target, and paired cards do not stretch', () => {
+  const res = run([
+    { send: 'd-four-live.json', mut: FEED_MINE },
+    { eval: `(() => { const w = document.createTreeWalker(document.getElementById('vMatch'), NodeFilter.SHOW_TEXT); let n, bad = 0; while ((n = w.nextNode())) { const t = n.textContent.trim(), e = n.parentElement; if (!t || !e.getClientRects().length) continue; const cs = getComputedStyle(e); if (parseFloat(cs.fontSize) < 12 && cs.textTransform !== 'uppercase' && t !== t.toUpperCase()) bad++; } return bad; })()`, want: 0 },
+    { eval: `(() => { const t = document.querySelector('#hero .sb-pjl'), r = t.getBoundingClientRect(); return r.height + 8 >= 24 && [r.top - 4, r.bottom + 4].every(y => { const e = document.elementFromPoint(r.left + r.width / 2, y); return !!e && e.closest('.term') === t; }); })()` },
+    { eval: `getComputedStyle(document.getElementById('rowIns')).alignItems`, want: 'start' }
   ]);
   expectClean(res);
 });

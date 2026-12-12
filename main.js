@@ -988,7 +988,7 @@ function tdRole(p, text, g, off) {
 // One league point change -> a feed item (or an update of an earlier one). c: { tid, team, tot, oppName, oppTot, mine, opp }.
 // catchup: the change covers a stretch that was not watched (see FEED_GAP_MS): it is listed without a play and never as a touchdown.
 function feedChange(p, d, g, c, now, catchup) {
-  const base = { t: now, id: p.id, n: p.n, pos: p.pos, ab: p.g.ab, head: p.head, d, act: p.act, tid: c.tid, team: c.team, tot: c.tot, oppName: c.oppName, oppTot: c.oppTot, mine: c.mine, opp: c.opp };
+  const base = { t: now, id: p.id, n: p.n, pos: p.pos, ab: p.g.ab, head: p.head, d, act: p.act, tid: c.tid, team: c.team, tot: c.tot, oppName: c.oppName, oppTot: c.oppTot, mine: c.mine, opp: c.opp, ...(g && g.state === 'in' && g.detail ? { clk: String(g.detail) } : {}) };
   if (catchup) { feed.unshift({ ...base, play: '', catchup: true }); return; }
   const upd = (it, add) => { it.d += add; it.act = p.act; it.tot = c.tot; it.oppTot = c.oppTot; };
   let m = matchPlay(p, g, now, d);
@@ -1312,6 +1312,7 @@ function resetLeagueData(why) {
 //              lost fumble, loss, missed kick) carries that play and none of these flags. rev:true: a touchdown that was taken back (td removed).
 //              A later change to the same player and play within a minute (any time for a touchdown) updates the item's d / act / tot in place
 //              (its t is unchanged); a row whose points all came off is removed.
+//              clk: ESPN's game clock text when the change was seen ("4:12 - 2nd"), only while that game is in progress; the scorebug shows it.
 //   player.mktSkip   [{ label, line, p, reason }] priced prop ladders the projection did not use ('only one price point' | 'quote too wide' | 'implausible' | 'prices only cover the low end');
 //              present on a roster player even when player.mkt is absent. See also the MARKET CONTRACT in mktprice.js.
 //   props rung.src   'mid' | 'last' | 'ask' | 'bid' | 'settled' | 'box'; rung.miss also for a final game whose box score did not reach the strike.
