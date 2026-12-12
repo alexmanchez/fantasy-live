@@ -38,10 +38,11 @@ const TABS = [
   { click: '#nMatch' }, { exists: '#hero' },
   { click: '#nPlayers' }, { count: { sel: '.pcard', min: 1 } },
   { click: '#nMarket' }, { text: { sel: '#vMarket', re: '\\S', notRe: 'error|failed|undefined|NaN' } },
-  { click: '#nSeason' }, { count: { sel: '#vSeason table.stbl tbody tr', min: 1 } }
+  { click: '#nSeason' }, { count: { sel: '#vSeason table.stbl tbody tr', min: 1 } },
+  { click: '#nFA' }, { text: { sel: '#vFA', re: '\\S', notRe: 'error|failed|undefined|NaN' } }
 ];
 // signed out there is no league to show: the tabs only have to render without errors
-const CLICK_ALL = [{ click: '#nPlayers' }, { click: '#nMarket' }, { click: '#nSeason' }, { click: '#nMatch' }, { exists: '#hero' }];
+const CLICK_ALL = [{ click: '#nPlayers' }, { click: '#nMarket' }, { click: '#nSeason' }, { click: '#nFA' }, { click: '#nMatch' }, { exists: '#hero' }];
 
 test('live: matchup hero, lineups and sidebar game cards or final rows render', () => {
   const res = run([
@@ -72,6 +73,181 @@ test('live: market tab renders without error text', () => {
     { send: 'snapshot-live.json' },
     { click: '#nMarket' },
     { text: { sel: '#vMarket', re: '\\S', notRe: 'error|failed|undefined|NaN' } }
+  ]);
+  expectClean(res);
+});
+
+test('live: free agents tab ranks available players and labels each number', () => {
+  const res = run([
+    { send: 'snapshot-live.json' },
+    { click: '#nFA' },
+    { count: { sel: '#vFA tr.fa-r', min: 8 } },
+    { text: { sel: '#vFA', includes: ['Player A', 'Vs my starter', 'WOULD START FOR YOU', 'BENCH DEPTH', 'ALREADY PLAYED OR ON BYE'], re: 'market[\\s\\S]*ESPN', notRe: 'undefined|NaN|null' } },
+    // DS-04: compact rows, headers aligned like their cells, sort buttons that fill the header, no focusable source tag in a row
+    { eval: `[...document.querySelectorAll('#vFA tr.fa-r')].every(r => r.getBoundingClientRect().height <= 46)` },
+    { eval: `[...document.querySelectorAll('#vFA .fa-th')].every(b => b.getBoundingClientRect().height >= 32)` },
+    { eval: `[...document.querySelectorAll('#vFA thead th')].every((h, i) => { const c = document.querySelector('#vFA tr.fa-r td:nth-child(' + (i + 1) + ')'); return getComputedStyle(h.querySelector('button') || h).textAlign.replace('start', 'left') === getComputedStyle(c).textAlign.replace('start', 'left'); })` },
+    { absent: '#vFA tr.fa-r .term' }, { absent: '#vFA tr.fa-r [tabindex] [tabindex]' },
+    // the break: every "would start" row comes before the bench-depth header
+    { eval: `(() => { const rs = [...document.querySelectorAll('#vFA tbody tr')], g = rs.findIndex(r => r.classList.contains('go')), b = rs.findIndex((r, i) => i > g && r.classList.contains('fa-g')); return g === 0 && b > 1 && rs.slice(1, b).every(r => /\\+\\d/.test(r.querySelector('.fa-up').innerText)); })()` },
+    { exists: '#vFA .fa-up .fa-src' },   // a comparison made on ESPN's numbers for both players is tagged
+    { absent: '#vFA tr.fa-r.taken' },
+    { click: '#vFA [data-faplayed]' },
+    { count: { sel: '#vFA tr.fa-r.over', min: 3 } },
+    { click: '#vFA [data-fapos="D/ST"]' },
+    { count: { sel: '#vFA tr.fa-r', min: 4 } },
+    { absent: '#vFA tr.fa-r.taken' },
+    { click: '#vFA [data-faavail]' },
+    { count: { sel: '#vFA tr.fa-r.taken', min: 2 } },
+    { click: '#vFA [data-fasort="own"]' },
+    { exists: '#vFA .fa-th.on[data-fasort="own"]' },
+    { absent: '#vFA tr.fa-g.go' },
+    { click: '#vFA [data-fapos="K"]' },
+    { count: { sel: '#vFA tr.fa-r', min: 2 } }
+  ]);
+  expectClean(res);
+});
+
+test('FT-14 / CO-13 / BR-04: a long list says how many rows are hidden, tabs follow the league, hostile strings stay text', () => {
+  const X = '<img id=xssfa src=x>';
+  const res = run([
+    { send: 'snapshot-live.json', mut: `const r = s.fa.rows.find(x => x.id === 102); for (let i = 0; i < 80; i++) s.fa.rows.push({ ...r, id: 900 + i, full: 'Extra ' + i, n: 'E. ' + i, vs: ${JSON.stringify(X)}, kick: ${JSON.stringify(X)}, clock: ${JSON.stringify(X)} }); s.fa.pos = ['QB', 'RB', 'WR', 'TE'];` },
+    { click: '#nFA' },
+    { text: { sel: '#vFA .fa-more', re: 'Showing 60 of \\d+' } },
+    { eval: `document.querySelectorAll('#vFA tr.fa-r').length`, want: 60 },
+    { absent: '#xssfa' },
+    { absent: '#vFA [data-fapos="K"]' }, { absent: '#vFA [data-fapos="D/ST"]' }, { exists: '#vFA [data-fapos="TE"]' },
+    { eval: `![...document.querySelectorAll('#vFA tr.fa-r')].some(r => /Player C|D\\/ST/.test(r.innerText))` },
+    { click: '#vFA [data-faall]' },
+    { count: { sel: '#vFA tr.fa-r', min: 85 } },
+    { absent: '#vFA .fa-more' }, { absent: '#xssfa' }
+  ]);
+  expectClean(res);
+});
+
+test('NF-01 / CO-13: with no team picked a free agent still opens his page, and the list has no "vs my starter" column', () => {
+  const res = run([
+    { send: 'snapshot-live.json', mut: 'delete s.me; delete s.op; s.myId = null; s.focusId = null; s.needTeam = true;' },
+    { click: '#nFA' },
+    { count: { sel: '#vFA tr.fa-r', min: 8 } },
+    { eval: `!/starter/i.test(document.querySelector('#vFA thead').innerText) && !document.querySelector('#vFA .fa-up')` },
+    { click: '#vFA [data-fa="101"]' },
+    { visible: '#vPlayers' },
+    { text: { sel: '#vPlayers', includes: ['MARKET PROJECTION', 'Market vs ESPN', 'Kalshi props', 'Free agents'], notRe: 'Pick your team|undefined|NaN|Loading player' } },
+    { click: '#pBack' },
+    { visible: '#vFA' }
+  ]);
+  expectClean(res);
+});
+
+test('DS-05: before kickoff the projection leads a free agent\'s page, labelled, and "Fantasy pts 0.0" is not shown', () => {
+  const res = run([
+    { send: 'snapshot-live.json' },
+    { click: '#nFA' },
+    { click: '#vFA [data-fa="101"]' },
+    { text: { sel: '#vPlayers .ph', includes: ['MARKET PROJECTION', '11.0', 'ESPN 10.3', 'likely 6.0–16.6', 'over your WR'], notRe: 'Fantasy pts' } },
+    { eval: `parseFloat(getComputedStyle(document.querySelector('#vPlayers .ph-big')).fontSize)`, want: 44 },
+    { eval: `document.querySelector('#vPlayers .ph-side span').getClientRects().length`, want: 1 },   // the range does not wrap
+    { click: '#pBack' },
+    { click: '#vFA [data-fapos="D/ST"]' },
+    { click: '#vFA [data-fa="-16001"]' },
+    { text: { sel: '#vPlayers .ph', includes: ['MODEL PROJECTION', '6.2', 'ESPN 5.5'], notRe: 'Fantasy pts' } },
+    // SH-10: each team-total price says what it is
+    { text: { sel: '#vPlayers .fa-tiers', includes: ['WIDE SPREAD', 'LAST TRADE'] } }
+  ]);
+  expectClean(res);
+});
+
+test('FT-06: a free agent who drops off the list while his page is open keeps his last data, marked as no longer available', () => {
+  const res = run([
+    { send: 'snapshot-live.json' },
+    { click: '#nFA' },
+    { click: '#vFA [data-fa="101"]' },
+    { text: { sel: '#vPlayers', includes: ['Market vs ESPN'] } },
+    { send: 'snapshot-live.json', mut: 's.faGone = 1;' },
+    { text: { sel: '#vPlayers', includes: ['no longer available', 'Market vs ESPN', 'Free agents'], notRe: 'Loading player|undefined|NaN' } },
+    { click: '#pBack' },
+    { visible: '#vFA' }
+  ]);
+  expectClean(res);
+});
+
+test('FT-11: leaving a free agent\'s page through another tab closes it (the main process stops building him)', () => {
+  const res = run([
+    { send: 'snapshot-live.json' },
+    { click: '#nFA' },
+    { click: '#vFA [data-fa="101"]' },
+    { text: { sel: '#vPlayers', includes: ['Market vs ESPN'] } },
+    { click: '#nMatch' },
+    { eval: 'window.__faopen', want: null },   // the harness records the last faopen argument
+    { click: '#nPlayers' },
+    { count: { sel: '#vPlayers .pcard', min: 1 } },
+    { text: { sel: '#vPlayers', re: '\\S', notRe: 'Market vs ESPN|Loading player|no longer' } },
+    // and opening a rostered player straight from a free agent's page closes it too
+    { click: '#nFA' }, { click: '#vFA [data-fa="101"]' }, { eval: 'window.__faopen', want: 101 },
+    { click: '#nMarket' }, { eval: 'window.__faopen', want: 101 },   // the Projections tab keeps him
+    { click: '#nSeason' }, { eval: 'window.__faopen', want: null }
+  ]);
+  expectClean(res);
+});
+
+test('FT-05: a rostered D/ST opened from the Free agents list shows the model and goes back to Free agents', () => {
+  const res = run([
+    // make the fixture's open-page defense one that is on a roster in the league
+    { send: 'snapshot-live.json', mut: `const d = s.league[0].h.S.find(p => p.pos === 'D/ST') || s.me.S.find(p => p.pos === 'D/ST'); s.rosteredDst = d.id; const row = s.fa.dst.find(x => x.id === -16001); row.id = d.id; row.status = 'T'; row.owner = 'TX';` },
+    { click: '#nFA' },
+    { click: '#vFA [data-fapos="D/ST"]' },
+    { click: '#vFA [data-faavail]' },
+    { click: '#vFA tr.fa-r.taken[data-fa]:not([data-fa="-16002"]):not([data-fa="-16004"])' },
+    { visible: '#vPlayers' },
+    { text: { sel: '#vPlayers', includes: ['Free agents', 'D/ST model', 'How 6.2 adds up'], notRe: 'All players|undefined|NaN' } },
+    { click: '#pBack' },
+    { visible: '#vFA' }
+  ]);
+  expectClean(res);
+});
+
+test('BR-02: lineup alerts are written from data and escaped', () => {
+  const res = run([
+    { send: 'snapshot-live.json', mut: `s.me.leftN = 1; s.me.S[0].g = { ...s.me.S[0].g, state: 'PRE' }; s.alerts = [{ lvl: 'red', kind: 'out', n: 'P. <img id=xssal src=x>', slot: '<b id=xssb>WR</b>' }, { lvl: 'warn"><img id=xsslvl src=x>', kind: 'swap', n: 'B. Bench', pts: 11, over: 'R. Back', overPts: 4, slot: 'FLEX', d: 7 }, { lvl: 'warn', kind: 'inj', n: 'T. End', inj: 'QUESTIONABLE' }, { lvl: 'warn', html: '<img id=xsshtml src=x>' }];` },
+    { text: { sel: '#insights', includes: ['is OUT and in your lineup', 'Start B. Bench (11.0) over R. Back (4.0) at FLEX: +7.0', 'T. End is listed questionable', '<img id=xssal'] } },
+    { absent: '#xssal' }, { absent: '#xssb' }, { absent: '#xsslvl' }, { absent: '#xsshtml' },
+    { count: { sel: '#insights .al.red', min: 1 } }
+  ]);
+  expectClean(res);
+});
+
+test('live: a free agent opens the full player page with the market math next to ESPN, and back returns to the list', () => {
+  const res = run([
+    { send: 'snapshot-live.json' },
+    { click: '#nFA' },
+    { click: '#vFA [data-fa="101"]' },
+    { visible: '#vPlayers' },
+    { text: { sel: '#vPlayers', includes: ['Market vs ESPN', 'Rec yds', 'Everything else', 'Kalshi props', 'Game log', 'Free agents'], notRe: 'undefined|NaN|Loading player' } },
+    { exists: '#glog table.glog' },
+    { send: 'snapshot-live.json' },
+    { text: { sel: '#vPlayers', includes: ['Market vs ESPN'] } },
+    { click: '#nMarket' },
+    { text: { sel: '#vMarket', includes: ['Free agent', 'P. A'], notRe: 'undefined|NaN' } },
+    { click: '#nFA' },
+    { click: '#vFA [data-fa="101"]' },
+    { click: '#pBack' },
+    { visible: '#vFA' },
+    { count: { sel: '#vFA tr.fa-r', min: 8 } }
+  ]);
+  expectClean(res);
+});
+
+test('live: a defense opens a player page with the D/ST model, the points-allowed chances and the Kalshi over/under prices', () => {
+  const res = run([
+    { send: 'snapshot-live.json' },
+    { click: '#nFA' },
+    { click: '#vFA [data-fapos="D/ST"]' },
+    { click: '#vFA [data-fa="-16001"]' },
+    { visible: '#vPlayers' },
+    { text: { sel: '#vPlayers', includes: ['Aaa D/ST', 'D/ST model', 'Points allowed', 'Sacks', 'model output', 'Over 17.5', 'team total', 'touchdown', '22%'], notRe: 'undefined|NaN' } },
+    { click: '#pBack' },
+    { visible: '#vFA' }
   ]);
   expectClean(res);
 });
@@ -253,6 +429,317 @@ test('d: all games final collapses into one-line rows with a Final group', () =>
     { exists: '#games .gfin-h' },
     { count: { sel: '#games .gfr', min: 1 } },
     { absent: '#games .gc' }
+  ]);
+  expectClean(res);
+});
+
+// ---- December 2026 audit: numbers ----
+test('SW-05: a team\'s projected total is one number everywhere, and ESPN\'s is shown as ESPN\'s', () => {
+  const res = run([
+    { send: 'd-four-live.json', set: { 'me.live': 111.1, 'me.espn': 99.9, 'league.3.a.live': 111.1 } },
+    { text: { sel: '#hero', includes: ['Projected 111.1', 'ESPN projects 99.9'] } },
+    { text: { sel: '#h2h tr.tot', includes: ['Projected 111.1'] } },
+    { text: { sel: '#league', includes: ['projected 111.1'] } },
+    { text: { sel: '#hero', re: 'Projected', notRe: 'time-weighted|Projected 99\\.9' } }
+  ]);
+  expectClean(res);
+});
+
+const K_SIDES = { away: { p: 0.575, src: 'mid', wide: false, bid: 0.57, ask: 0.58, last: 0.57, prev: 0.57, chg: 0.005, chgKind: 'quote', chgBase: 'prevClose' }, home: { p: 0.425, src: 'mid', wide: false, bid: 0.42, ask: 0.43, last: 0.43, prev: 0.43, chg: -0.005, chgKind: 'quote', chgBase: 'prevClose' } };
+test('SH-04/SH-02: a half-cent midpoint prints as 57.5% / 42.5% and a half-point change is no arrow', () => {
+  const res = run([
+    { send: 'd-four-live.json', set: { 'games.1.kalshi': K_SIDES, 'games.1.kalshi.asOf': '$now-1000', 'games.1.pm.asOf': '$now-1000' } },
+    { text: { sel: '#games .gc', includes: ['57.5%', '42.5%'], notRe: 'delayed|▲|▼|min old' } }
+  ]);
+  expectClean(res);
+});
+test('SH-03: a market price that has stopped refreshing is dimmed and tagged "delayed", with no age', () => {
+  const res = run([
+    { send: 'd-four-live.json', set: { 'games.1.kalshi': K_SIDES, 'games.1.kalshi.asOf': '$now-600000', 'games.1.pm.asOf': '$now-600000' } },
+    { text: { sel: '#games .gc', re: 'KALSHI\\s*DELAYED[\\s\\S]*POLY\\s*DELAYED', notRe: '\\d+ ?(s|min|h) (old|ago)' } },
+    { count: { sel: '#games .gc .px.stl', min: 4 } },
+    // fresh again: the tag and the dimming go away on their own
+    { send: 'd-four-live.json', set: { 'games.1.kalshi': K_SIDES, 'games.1.kalshi.asOf': '$now-1000', 'games.1.pm.asOf': '$now-1000' } },
+    { absent: '#games .gc .px.stl' },
+    { absent: '#games .gc .age.delayed' }
+  ]);
+  expectClean(res);
+});
+test('SH-05: Kalshi\'s fantasy-points line always carries the Sleeper label, also under "Not projected from markets"', () => {
+  const res = run([
+    { send: 'snapshot-live.json' },
+    { click: '#nMarket' },
+    { text: { sel: '#vMarket', includes: ['Not projected from markets', 'Kalshi pts (Sleeper PPR)'], notRe: 'lists[^:]*Fantasy pts' } }
+  ]);
+  expectClean(res);
+});
+
+
+// ---------- package C: transport, silent status ----------
+const SRC_OK = { ok: true, lastOk: 'now', err: null, backoff: false };   // 'now': the harness fills in the time of sending
+const SOURCES = { espn: SRC_OK, nfl: SRC_OK, kalshi: SRC_OK, pm: SRC_OK };
+
+test('RL-03: a snapshot sent as one JSON string renders like an object; prop chips come from propsById', () => {
+  const res = run([
+    { send: 'snapshot-live.json', as: 'string', propsRow: true, set: { seq: 10, sources: SOURCES } },
+    { text: { sel: '#hero h1', includes: [ME, OP] } },
+    { count: { sel: '#props table.pr tr', min: 1 } },
+    { count: { sel: '#props .prop', min: 1 } },
+    { text: { sel: '#props', notRe: 'undefined|NaN' } },
+    ...TABS
+  ]);
+  expectClean(res);
+});
+
+test('RL-01 / DS-08: a failing ESPN shows "Reconnecting" with no age counter and no retry button; it clears by itself', () => {
+  const bad = { ok: false, lastOk: 1, err: 'ESPN did not answer', backoff: false };
+  const res = run([
+    { send: 'snapshot-live.json', as: 'string', set: { seq: 10, sources: SOURCES } },
+    { absent: '#banner .bn' },
+    { send: 'snapshot-live.json', as: 'string', set: { seq: 11, stale: true, errors: ['ESPN did not answer'], sources: { ...SOURCES, espn: bad } } },
+    { text: { sel: '#banner', includes: ['Reconnecting to ESPN', 'ESPN did not answer'], notRe: '\\bago\\b|seconds?|minutes?|retry|refresh|F5' } },
+    { absent: '#banner button' },
+    { exists: '#srcBtn.bad' },
+    { click: '#srcBtn' },
+    { text: { sel: '#srcPop', includes: ['Reconnecting. ESPN did not answer.', 'Up to date'], notRe: '\\bago\\b|last updated|\\d+ ?(s|m|h)\\b|retry|refresh' } },
+    { wait: 1200 },
+    { text: { sel: '#banner', includes: ['Reconnecting to ESPN'], notRe: '\\bago\\b|seconds?' } },
+    { absent: '#upd:not(:empty)' },
+    { send: 'snapshot-live.json', as: 'string', set: { seq: 12, sources: SOURCES } },
+    { absent: '#banner .bn' },
+    { exists: '#srcBtn.ok' }
+  ]);
+  expectClean(res);
+});
+
+test('DS-08: the error banner has no retry button', () => {
+  const res = run([
+    { send: 'snapshot-error.json' },
+    { text: { sel: '#banner', includes: ['ESPN returned an error'], notRe: 'retry|refresh|\\bago\\b' } },
+    { absent: '#banner button' }
+  ]);
+  expectClean(res);
+});
+
+test('BR2-09: a late duplicate (slightly lower seq) is dropped, a much lower seq is a new run and is shown', () => {
+  const res = run([
+    { send: 'snapshot-live.json', set: { seq: 1000 } },
+    { absent: '#banner .bn' },
+    { send: 'snapshot-live.json', set: { seq: 998, stale: true } },
+    { wait: 300 },
+    { absent: '#banner .bn' },
+    { send: 'snapshot-live.json', set: { seq: 3, stale: true } },
+    { text: { sel: '#banner', includes: ['Reconnecting to ESPN'] } }
+  ]);
+  expectClean(res);
+});
+
+
+// ---------- GameCast: the newest play only, touchdowns animate, the loop rests (SW-01, FT-03, FT-04, T-61) ----------
+// Adds a live drive to the first live game of d-four-live.json: the first `n` of these plays. The first is a kneel-down (nothing to animate),
+// the last a touchdown with its extra-point sentence. (A hidden test window gets only a few frames a second, so no step waits for an animation to end.)
+const GC_GAME = '401873088';
+const gcDrive = n => `const g = s.games.find(x => x.id === '${GC_GAME}');
+  const P = [[25, 24, 'J.Allen kneels to NYG 24 for -1 yards.', 'Rush'], [24, 42, 'J.Allen pass short right to K.Shakir to NYG 42 for 18 yards.', 'Pass Reception'], [42, 42, 'J.Allen pass incomplete deep left.', 'Pass Incompletion'],
+    [42, 42, 'J.Allen pass incomplete deep left.', 'Pass Incompletion'], [42, 60, 'J.Cook left end to IND 40 for 18 yards.', 'Rush'], [60, 88, 'J.Allen pass deep middle to K.Shakir to IND 12 for 28 yards.', 'Pass Reception'],
+    [88, 100, 'J.Allen pass short right to K.Shakir for 12 yards, TOUCHDOWN. T.Bass extra point is GOOD, Center-R.Ferguson, Holder-T.Doman.', 'Passing Touchdown']];
+  g.drive = { id: 'd1', away: true, start: 25, live: true, desc: '${n} plays', result: '', plays: P.slice(0, ${n}).map(([a, b, t, ty], i) => ({ s: a, e: b, y: b - a, t, ty, dd: '1st & 10', sc: i === 6 })) };`;
+const peek = `window.GC.peek('g${GC_GAME}')`;
+
+test('gamecast: the loop rests when nothing animates, and a touchdown whose text carries the extra point animates', () => {
+  const res = run([
+    { send: 'd-four-live.json', mut: gcDrive(1) },
+    { click: `#games .gc[data-gid="${GC_GAME}"]` },
+    { exists: `.gcast[data-gcg="${GC_GAME}"]` },
+    { eval: `(() => { const p = ${peek}; return p.playing === null && p.queued === 0 && p.looping === false; })()` },   // a kneel-down: drawn once, then no frames
+    { send: 'd-four-live.json', mut: gcDrive(7) },
+    { eval: `(() => { const p = ${peek}; return p.playing === 6 && p.queued === 0 && p.looping === true; })()` }
+  ]);
+  expectClean(res);
+});
+
+test('gamecast: plays that arrive while the tab is hidden are not replayed one after another', () => {
+  const res = run([
+    { send: 'd-four-live.json', mut: gcDrive(1) },
+    { click: `#games .gc[data-gid="${GC_GAME}"]` },
+    { exists: `.gcast[data-gcg="${GC_GAME}"]` },
+    { click: '#nSeason' },
+    { send: 'd-four-live.json', mut: gcDrive(2) }, { send: 'd-four-live.json', mut: gcDrive(3) },
+    { send: 'd-four-live.json', mut: gcDrive(4) }, { send: 'd-four-live.json', mut: gcDrive(5) }, { send: 'd-four-live.json', mut: gcDrive(6) },
+    { eval: `(() => { const p = ${peek}; return p.queued <= 1 && p.playing === null && p.looping === false; })()` },
+    { click: '#nMatch' },
+    { send: 'd-four-live.json', mut: gcDrive(6) },
+    { eval: `(() => { const p = ${peek}; return p.queued === 0 && p.playing === 5; })()` }    // the newest only, never plays 1 to 4
+  ]);
+  expectClean(res);
+});
+
+// ---------- feed and celebrations (SW-02, SW-03, SW-07, SW-11, N-01, N-04) ----------
+// Feed rows for the smoke tests: [player id, name, pos, points, extra fields]; mine unless extra says otherwise; stamped now, or t0 so
+// that a row keeps its identity (time + player) from one snapshot to the next. Row i is 1 ms older than row i - 1.
+const feedRows = (rows, t0) => `const mk = (i, [id, n, pos, d, x]) => ({ t: ${t0 || 'now'} - i, id, n, pos, ab: 'BUF', head: '', d, act: 20, tid: s.me.id, team: s.me.name, tot: 100, oppName: s.op.name, oppTot: 90, mine: true, opp: false, play: '', ...x });
+  s.feed = [...${JSON.stringify(rows)}.map((r, i) => mk(i, r)).map(x => x.opp ? { ...x, mine: false, tid: s.op.id, team: s.op.name, oppName: s.me.name } : x), ...(s.feed || [])];`;
+const WATCH = `(window.__c = [], new MutationObserver(ms => { for (const m of ms) for (const n of m.addedNodes) if (n.classList && (n.classList.contains('celeb') || n.classList.contains('celeb-toast'))) window.__c.push({ at: Date.now(), kind: n.dataset.kind, who: (n.querySelector('.cfoot b') || n.querySelector('span')).textContent.replace(/ [+-].*$/, ''), also: n.querySelectorAll('.calso').length }); }).observe(document.body, { childList: true }), true)`;
+const TDP = 'J.Allen pass short right to K.Shakir for 12 yards, TOUCHDOWN. T.Bass extra point is GOOD.';
+
+test('feed: a catch-up item, a turnover, a defense losing points and a touchdown taken back each say what they are, and none is celebrated', () => {
+  const res = run([
+    { send: 'u2-feed.json' },
+    { eval: WATCH },
+    { send: 'u2-feed.json', mut: feedRows([
+      [11, 'Away Player', 'WR', 15.3, { catchup: true }],
+      [12, 'Pick Player', 'QB', -2, { play: 'P.Player pass deep right intended for X.Other INTERCEPTED by D.Back at MIA 20.', playKey: 'g|1|12', playId: 'g|1' }],
+      [13, 'Bills D/ST', 'D/ST', -3, { allowed: true }],
+      [14, 'Back Player', 'RB', 0.5, { rev: true, play: 'B.Player up the middle for 5 yards, TOUCHDOWN.', playKey: 'g|2|14', playId: 'g|2' }]]) },
+    { text: { sel: '#feed', includes: ['Away Player', 'while you were away', 'INTERCEPTED by D.Back', 'points or yards allowed', 'touchdown taken back', 'stat correction'] } },
+    { eval: `[...document.querySelectorAll('#feed .fi')].find(e => /Pick Player/.test(e.innerText)).innerText.includes('stat correction')`, want: false },
+    { wait: 400 },
+    { eval: 'window.__c.length', want: 0 },
+    { absent: '.celeb' }, { absent: '.celeb-toast' }
+  ]);
+  expectClean(res);
+});
+
+test('celebrations: one per play (the passer joins the scorer\'s card), mine before the opponent\'s, and four at once share about 12 seconds', () => {
+  const td = (id, n, playId, x = {}) => [id, n, 'WR', 7.2, { td: true, scorer: true, play: TDP, playKey: playId + '|' + id, playId, ...x }];
+  const res = run([
+    { send: 'u2-feed.json' },
+    { eval: WATCH },
+    { send: 'u2-feed.json', mut: feedRows([
+      [21, 'Opp Scorer', 'WR', 7.2, { opp: true, td: true, scorer: true, play: TDP, playKey: 'g|1|21', playId: 'g|1' }],
+      [22, 'My Passer', 'QB', 4.4, { td: true, scorer: false, play: TDP, playKey: 'g|2|22', playId: 'g|2' }],
+      td(23, 'My Scorer', 'g|2'),
+      td(24, 'My Second', 'g|3'),
+      [25, 'Opp Big', 'RB', 5.1, { opp: true, play: 'O.Big left end for 51 yards.', playKey: 'g|4|25', playId: 'g|4' }],
+      [26, 'My Kicker', 'K', 3, { play: 'M.Kicker 42 yard field goal is GOOD.', playKey: 'g|5|26', playId: 'g|5' }],
+      [27, 'Opp Low', 'RB', 4.1, { opp: true, play: 'O.Low right end for 41 yards.', playKey: 'g|6|27', playId: 'g|6' }]]) },
+    { eval: `document.querySelectorAll('.celeb, .celeb-toast').length`, want: 1 },
+    { eval: `window.__c.length === 4 && !document.querySelector('.celeb, .celeb-toast')`, ms: 16000 },
+    { eval: `window.__c.map(c => c.who + '/' + c.kind + '/' + c.also)`, want: ['My Second/TOUCHDOWN!/0', 'My Scorer/TOUCHDOWN!/1', 'My Kicker/FIELD GOAL!/0', 'Opp Scorer/TOUCHDOWN!/0'] },   // oldest first within a rank
+    { eval: `(() => { const c = window.__c, gaps = c.slice(1).map((x, i) => x.at - c[i].at); return gaps.every(g => g >= 2400 && g <= 4200) && c[3].at - c[0].at <= 10500; })()` }
+  ]);
+  expectClean(res);
+});
+
+test('celebrations: a touchdown taken back while it waits is dropped, and a late scorer still gets his card after the passer\'s toast', () => {
+  const T0 = Date.now(), first = [31, 'First Scorer', 'WR', 7.2, { td: true, scorer: true, play: TDP, playKey: 'g|1|31', playId: 'g|1' }];
+  const gone = x => [32, 'Gone Scorer', 'RB', x.td ? 6.5 : 0.5, { ...x, play: 'G.Scorer up the middle for 5 yards, TOUCHDOWN.', playKey: 'g|2|32', playId: 'g|2' }];
+  const passer = [33, 'Late Passer', 'QB', 4.4, { td: true, scorer: false, play: TDP, playKey: 'g|3|33', playId: 'g|3' }];
+  const res = run([
+    { send: 'u2-feed.json' },
+    { eval: WATCH },
+    { send: 'u2-feed.json', mut: feedRows([gone({ td: true, scorer: true }), first], T0) },
+    { eval: `window.__c.map(c => c.who)`, want: ['First Scorer'] },
+    // the second touchdown is reversed before its turn: the same row, now half a point and no td
+    { send: 'u2-feed.json', mut: feedRows([gone({ rev: true }), first], T0) },
+    { send: 'u2-feed.json', mut: feedRows([passer, gone({ rev: true }), first], T0 + 1) },
+    { eval: `!document.querySelector('.celeb, .celeb-toast') && window.__c.map(c => c.who + '/' + c.kind).join()`, want: 'First Scorer/TOUCHDOWN!,Late Passer/TD PASS', ms: 12000 },
+    { send: 'u2-feed.json', mut: feedRows([[34, 'Late Scorer', 'WR', 7.2, { td: true, scorer: true, play: TDP, playKey: 'g|3|34', playId: 'g|3' }], passer, gone({ rev: true }), first], T0 + 2) },
+    { eval: `window.__c.map(c => c.who).join()`, want: 'First Scorer,Late Passer,Late Scorer' }
+  ]);
+  expectClean(res);
+});
+
+test('feed: "This matchup" follows the matchup on screen when another one is being viewed', () => {
+  const res = run([
+    { send: 'u2-viewing.json', mut: `const mk = (tid, n) => ({ t: now, id: tid * 100, n, pos: 'WR', ab: 'BUF', head: '', d: 2, act: 9, tid, team: 'T', tot: 1, oppName: 'U', oppTot: 2, mine: tid === s.myId, opp: false, play: '', unmatched: true });
+      const [mine, other] = s.league.flatMap(m => [m.h.id, m.a.id]).filter(id => id !== s.me.id && id !== s.op.id);
+      s.myId = mine; s.focusId = s.me.id;
+      s.feed = [mk(s.me.id, 'Viewed Mine'), mk(s.op.id, 'Viewed Opp'), mk(s.myId, 'Really Mine'), mk(other, 'Somebody Else')];` },
+    { text: { sel: '#feed', includes: ['Viewed Mine', 'Viewed Opp'], notRe: 'Really Mine|Somebody Else' } },
+    { eval: `document.querySelectorAll('#feed .fi.mine').length === 1 && document.querySelectorAll('#feed .fi.opp').length === 1` }
+  ]);
+  expectClean(res);
+});
+
+// ---------- game cards: one source per card (SW-06), Around the NFL opens its game (BR-06) ----------
+// Kalshi live data for the first live game of d-four-live.json (NYG at IND; ESPN: 10-7, 4:12 2nd, IND ball, 2nd & 7 at IND 35).
+const KL = over => `const g = s.games.find(x => x.id === '${GC_GAME}'); g.clock = '4:12'; g.clockSec = 252; g.period = 2;
+  g.klive = Object.assign({ away: 10, home: 7, clock: '4:12', quarter: 2, status: 'inprogress', review: false, toA: 3, toH: 2, down: 2, yfd: 7, goal: false, pos: 65, possHome: true, last: 'K last play', lastTs: now - 20000, upd: now - 2000 }, ${JSON.stringify(over)});`;
+const CARD = `(() => { const c = document.querySelector('#games .gc[data-gid="${GC_GAME}"]'), q = x => { const e = c.querySelector(x); return e ? e.innerText.replace(/\\s+/g, ' ').trim() : ''; };
+  return { sc: [...c.querySelectorAll('.sc')].map(e => e.innerText).join('-'), src: c.querySelector('.clk').dataset.clk, dd: q('.dd b'), rz: /RED ZONE/.test(q('.dd')), possA: !!c.querySelector('.t:not(.r) .poss'), possH: !!c.querySelector('.t.r .poss') }; })()`;
+
+test('game card: score, down and distance, possession and red zone come from one source at a time', () => {
+  const res = run([
+    { send: 'd-four-live.json', mut: KL({}) },
+    { eval: CARD, want: { sc: '10-7', src: 'kalshi', dd: '2nd & 7 at IND 35', rz: false, possA: false, possH: true } },
+    // Kalshi has the touchdown first and no down yet: no ESPN down and distance under Kalshi's score
+    { send: 'd-four-live.json', mut: KL({ home: 13, clock: '4:05', down: 0, yfd: 0, pos: null, last: 'TOUCHDOWN' }) },
+    { eval: CARD, want: { sc: '10-13', src: 'kalshi', dd: '', rz: false, possA: false, possH: false } },
+    // ESPN's old red-zone flag and possession never ride on Kalshi's ball at midfield
+    { send: 'd-four-live.json', mut: KL({ home: 13, clock: '3:30', down: 2, yfd: 5, pos: 50, possHome: false }) + ` g.sit.red = true;` },
+    { eval: CARD, want: { sc: '10-13', src: 'kalshi', dd: '2nd & 5 at 50', rz: false, possA: true, possH: false } },
+    // goal to go at the 8 is the red zone although ESPN's flag is still off
+    { send: 'd-four-live.json', mut: KL({ home: 13, clock: '3:10', down: 1, yfd: 8, goal: true, pos: 8, possHome: true }) },
+    { eval: CARD, want: { sc: '10-13', src: 'kalshi', dd: '1st & Goal at NYG 8', rz: true, possA: false, possH: true } },
+    // Kalshi stale: everything is ESPN's again, and its flag is checked against its own spot (IND 35 is not the red zone)
+    { send: 'd-four-live.json', mut: KL({ home: 13, upd: 0, lastTs: 0 }) + ` g.sit.red = true;` },
+    { eval: CARD, want: { sc: '10-7', src: 'espn', dd: '2nd & 7 at IND 35', rz: false, possA: false, possH: true } }
+  ]);
+  expectClean(res);
+});
+
+test('around the NFL: a row opens that game, also when none of my players is in it', () => {
+  const OTHER = '401873094';   // CAR at TB, not mine; made live with a drive here
+  const res = run([
+    { send: 'd-four-live.json', mut: `const g = s.games.find(x => x.id === '${OTHER}'); g.state = 'in'; g.detail = '9:00 - 1st'; g.period = 1; g.away.score = 3; g.home.score = 0;
+      g.drive = { id: 'd9', away: true, start: 25, live: true, desc: '1 play, 5 yards', result: '', plays: [{ s: 25, e: 30, y: 5, t: 'A.Back up the middle to CAR 30 for 5 yards.', ty: 'Rush', dd: '1st & 10', sc: false }] };
+      g.drives = [{ id: 'd9', ab: 'CAR', away: true, desc: '1 play, 5 yards', result: '', isScore: false, q: 1, startText: '', endText: '', n: 1 }];` },
+    { exists: `#ticker .tk[data-gid="${OTHER}"]` },
+    { click: `#ticker .tk[data-gid="${OTHER}"]` },
+    { exists: `#market .gcast[data-gcg="${OTHER}"]` },
+    { text: { sel: '#market .tabs .seg.on', includes: ['CAR', 'TB', 'not in this matchup'] } },
+    { text: { sel: '#market .dlist', includes: ['CAR', '1 play, 5 yards'] } },
+    { send: 'd-four-live.json', mut: `const g = s.games.find(x => x.id === '${OTHER}'); g.state = 'in'; g.detail = '8:30 - 1st';` },
+    { exists: `#market .gcast[data-gcg="${OTHER}"]` }
+  ]);
+  expectClean(res);
+});
+
+// ---------- hero, what you need, win chart (SW-08, DS-09, SW-09, SW-15) ----------
+test('win chart: thinned history (a point every 121 s) is one line, a real gap breaks it, and a multi-day axis names the days', () => {
+  const hist = `s.hist = []; for (let i = 0; i < 300; i++) s.hist.push({ t: now - 66 * 3.6e6 + i * 121070, wp: 0.5 + 0.2 * Math.sin(i / 20), me: 10, op: 12 });
+    const base = now - 300 * 2000; for (let i = 0; i < 300; i++) s.hist.push({ t: base + i * 2000, wp: 0.6, me: 20, op: 12 });`;
+  const moves = `(document.querySelector('#wpsvg path').getAttribute('d').match(/M/g) || []).length`;
+  const res = run([
+    { eval: `(localStorage.setItem('showWP', '1'), true)` },
+    { send: 'snapshot-live.json', mut: hist },
+    { click: '#tWP' }, { exists: '#wpsvg path' },
+    { eval: `document.querySelector('#tWP').getAttribute('aria-expanded')`, want: 'true' },
+    { eval: moves, want: 2 },                                // the thinned part, then the long stretch with no samples before the recent part
+    { eval: `[...document.querySelectorAll('#wpsvg svg text')].map(t => t.textContent).filter(t => /AM|PM/.test(t)).map(t => /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) \\d/.test(t)).join()`, want: 'true,true,true,true,true' },
+    { send: 'snapshot-live.json', mut: `s.hist = []; for (let i = 0; i < 100; i++) s.hist.push({ t: now - 2600000 + i * 20000 + (i >= 50 ? 600000 : 0), wp: 0.5, me: 1, op: 2 });` },
+    { eval: moves, want: 2 },                                // ten minutes asleep: the line breaks there
+    { eval: `[...document.querySelectorAll('#wpsvg svg text')].some(t => /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) /.test(t.textContent))`, want: false }
+  ]);
+  expectClean(res);
+});
+
+test('final matchup: "What you need" states the result and asks for nothing more', () => {
+  const res = run([
+    { send: 'snapshot-final.json' },
+    { text: { sel: '#insights', includes: ['Result', 'Final: you lost by 17.9'], notRe: 'more points than projected|Players left|What you need' } },
+    { text: { sel: '#hero', includes: ['FINAL'] } }
+  ]);
+  expectClean(res);
+});
+
+test('hero: between game windows the matchup is IN PROGRESS, not UPCOMING', () => {
+  const res = run([
+    { send: 'snapshot-final.json', mut: `s.me.S[0].g.state = 'PRE'; s.me.leftN = 1;` },
+    { text: { sel: '#hero .pill', includes: ['IN PROGRESS'] } },
+    { text: { sel: '#insights', includes: ['What you need', 'Players left'] } },
+    { send: 'snapshot-final.json', mut: `for (const x of [...s.me.S, ...s.op.S]) x.g.state = 'PRE';` },
+    { text: { sel: '#hero .pill', includes: ['UPCOMING'] } }
+  ]);
+  expectClean(res);
+});
+
+test('final game rows: every player chip is shown whole (SW-10)', () => {
+  const res = run([
+    { send: 'snapshot-final.json' },
+    { count: { sel: '#games .gfr .gfr-p .pc', min: 3 } },
+    { eval: `[...document.querySelectorAll('#games .gfr')].every(r => { const b = r.getBoundingClientRect(); return [...r.querySelectorAll('.pc')].every(c => { const q = c.getBoundingClientRect(); return q.width > 0 && q.left >= b.left - 1 && q.right <= b.right + 1 && q.bottom <= b.bottom + 1; }); })` }
   ]);
   expectClean(res);
 });

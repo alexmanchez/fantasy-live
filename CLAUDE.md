@@ -6,40 +6,75 @@ detected from their ESPN login or picked from a list (there is no default team).
 Kalshi and Polymarket directly.
 
 ## Run, test, release
+- Electron 45 (`npm start` or the first `npm test` downloads the binary: since Electron 42 `npm ci` alone does not; `node node_modules/electron/install.js` fetches it explicitly). Node 22.12+.
 - `npm start` runs the app. F5 refresh, F11 full screen, F12 devtools. Only one copy runs at a time (single-instance lock).
 - `npm test` = unit tests (`node --test test/*.test.js`) + Electron smoke tests (`test/smoke`, real renderer in a hidden window fed
-  sanitised snapshots from `test/fixtures`; fails on any console error). `npm run test:unit` runs only the unit tests (used in CI).
+  sanitised snapshots from `test/fixtures`; fails on any console error). `npm run test:unit` runs only the unit tests.
+  The smoke tests need a display: on Linux without one, `ELECTRON_DISABLE_SANDBOX=1 xvfb-run -a npm test`.
+- CI: `.github/workflows/ci.yml` runs on pull requests and pushes to main (syntax check, `npm audit --omit=dev`, unit tests, then the full suite under xvfb).
 - `npm run dist` builds the Windows installer (`dist/Fantasy-Live-Setup-<version>.exe`, electron-builder NSIS, unsigned);
-  `npm run pack` builds the unpacked app. Pushing a tag `v<version>` (must match package.json) runs `.github/workflows/release.yml`,
-  which builds the installer and attaches it to a GitHub Release.
+  `npm run pack` builds the unpacked app. Pushing a tag `v<version>` (must match package.json) runs `.github/workflows/release.yml`:
+  full suite on ubuntu, then the installer on windows, then a separate job (the only one with `contents: write`) publishes the GitHub Release with `gh`.
+  Run by hand it stops at the installer artifact (dry run).
 - Logs and data: `%APPDATA%\fantasy-live\` holds `main.log`, `renderer.log` (console errors), `last.json` (last snapshot, every 30 s),
-  `config.json`, `feed.json`, `history\*.jsonl`. The folder name is pinned in main.js so packaged and dev builds share it.
+  `config.json` (+ `config.json.bak`, the previous good settings, never with cookie fields), `feed.json`, `history\*.jsonl`. The folder name is pinned in main.js so packaged and dev builds share it.
+  Both logs go through `logfile.js`: a repeated line is counted ("(+41 more since …)") instead of written again, and each file is
+  capped at 1 MB with one `.1`. A failed request is logged with its cause code (`ENOTFOUND`, `ECONNRESET`, `UND_ERR_CONNECT_TIMEOUT`,
+  `HTTP 403` …), tries and elapsed ms; a minute with failures or retries adds one `net 60s:` line per host (ok / failed / retried, p50, max).
 - QA: `qa/harness/run.js` replays mocked snapshots through the real renderer and takes screenshots (see `qa/harness/README.md`);
   `qa/TRIAGE.md` and `qa/<persona>.md` are the test-panel reports. `qa/fixtures/` and `qa/shots/` are gitignored (real league names).
 
 ## Files
 Main process (repo root):
 - `main.js` — Electron main. Background loops refresh each source into caches; `tick` (every 1 s) → `buildSnapshot` only assembles
-  cached values (it never awaits the network) and sends the snapshot to the renderer over IPC `data`. The "SNAPSHOT CONTRACT" comment
-  above `buildSnapshot` documents `seq`, `sources`, `auth`, `stale`, `teams`, `myId`, `needTeam`, `bye`, `errors`, `hist`.
+  cached values (it never awaits the network) and sends the snapshot to the renderer over IPC `data` as one JSON string, only when it
+  changed (or every 5 s as a heartbeat). The "SNAPSHOT CONTRACT" comment above `buildSnapshot` documents the transport, `seq`, `sources`,
+  `auth`, `stale`, `teams`, `myId`, `needTeam`, `bye`, `errors`, `hist`. The "source health" section holds the rule for when a source
+  counts as failing (`FAIL`), each loop has its own watchdog (`WD.loops`), and "cache bounds" lists every cache and how it is evicted.
+  The point feed (`feedChange`, the play ring, `playMatches`) attaches a play to a point change only when the play fits it, and lists
+  changes seen after a gap in the score readings as quiet catch-up items; tested by `test/feed.test.js`.
 - `net.js` — request scheduler behind `getJSON`: per-host concurrency caps, exponential backoff on 429/503 (honours Retry-After),
-  in-flight de-duplication, timeout. Pure Node, tested by `test/net.test.js`.
+  in-flight de-duplication, timeout (per attempt), one quick retry of a connection failure or timeout (never of an HTTP answer), and the
+  cause code on every error. Pure Node, tested by `test/net.test.js`.
+- `guards.js` — input guards of the main process: the sign-in window's host list (exact host or sub-domain), the one page the main window may
+  show (this app's own `index.html`), the hosts a link may be opened on in the system browser (`open` IPC and `window.open`: https, espn.com,
+  kalshi.com, polymarket.com, github.com), and the shape of ids from the renderer (Kalshi ticker, ESPN ids). Pure, `test/guards.test.js`.
+  main.js also refuses every browser permission request on both sessions and reloads a crashed renderer (at most 3 times a minute).
+- `logfile.js` — the log writer for `main.log` / `renderer.log` (repeat counting, rotation by size). Pure Node, `test/logfile.test.js`.
 - `mktprice.js` — the one pricing rule (`fair()`: mid of a two-sided book, else last trade clamped into the quote, else no price) and the
   pure market helpers (Kalshi event/prop matching, spread/total ladders, Polymarket parsing, candles). Its "MARKET CONTRACT" comment
   documents the price fields (`p`, `src`, `wide`, `chg`, `chgBase`, `venue`, …). Tested by `test/markets.test.js`.
 - `mktproj.js` — market-implied projections: Kalshi prop ladders → per-stat distributions → correlated Monte Carlo scored with the
   league's settings (mean, P10/P90, quality, coverage). Needs two informative rungs per stat, otherwise that stat uses ESPN. `test/mktproj.test.js`.
+- `freeagents.js` — free agents: the ESPN player-pool filter, parsing, and the rows of the Free agents tab (one headline number per player, `src` says
+  whether it is market, model, ESPN or final; "vs your starter"). `dstproj.js` — D/ST model: opponent score distribution from Kalshi team totals
+  (or spread/total), touchdowns scaled by the game's D/ST-TD market, the rest from ESPN's projected stats, league scoring. Both pure, `test/freeagents.test.js`.
+  "vs your starter" always compares with MY lineup (valued inside `FA.view` by the same engine and ladders, whatever matchup is focused) and
+  like with like (`up.espn`: both sides on ESPN's projection). The simulations are memoised on their inputs (`dstproj.project`,
+  `mktproj.projectFull`), so a rebuild only recomputes what changed. List rows carry a short D/ST model; the parts, tiers and ladder (each
+  price with `src`/`wide`) travel only in `faPlayer`. `FA.ELIG` is the one slot-eligibility table (also used by the lineup alerts);
+  `FA.positions` / `FA.requests` limit the tab and the ESPN requests to the positions the league's lineup holds.
+  The free-agent view is "warm" (rebuilt every 4 s, Kalshi polled for the games only free agents play in) only for 5 minutes after the
+  renderer last said the tab or a free agent's page is on screen (IPC `faview`, `faopen`); otherwise it is rebuilt once a minute from cached
+  prices and makes no request. Lineup alerts (`snap.alerts`) are data (`{ lvl, kind, n, … }`); `matchup.js` `alertH` writes and escapes the sentence.
+- `liveproj.js` — the one rule for "projected" points (player and team): points so far + ESPN's projection for the time left, a live D/ST from
+  the live D/ST model in `dstproj.js`. ESPN's own team projection is a separate number, always labelled ESPN's. Tested by `test/freeagents.test.js`.
 - `seasonsim.js` — season Monte Carlo (any playoff size, ties, real playoff results once played), week-in-progress standings,
   game-log rows, K and D/ST breakdowns. Pure, tested by `test/season.test.js`.
-- `preload.js` — exposes `window.fl` (onData, refresh, focus, login, logout, getCfg, setCfg, player, gamelog, mhist, history, drive, fullscreen, open).
-  `getCfg` never returns cookies; `setCfg` takes a partial patch and validates it.
+- `preload.js` — exposes `window.fl` (onData, refresh, focus, login, logout, getCfg, setCfg, player, gamelog, faopen, faview, mhist, history, drive, fullscreen, open).
+  `faopen(id | null)` opens / closes a free agent's page (`snap.faPlayer`); `faview()` says the Free agents tab or such a page is on screen
+  (sent when it comes up and once a minute while it stays up).
+  `getCfg` never returns cookies; `setCfg` takes a partial patch and validates it. Every id or URL argument is validated in the main process (`guards.js`).
+  The preload is sandboxed: it may `require` only `electron` (no Node modules, no `Buffer`).
 
 Renderer (`index.html` loads `theme.js`, `morphdom.js` and one ES-module entry, `src/renderer/main.js`):
 - `core.js` (`setH`, `$`, `esc`, formatters), `state.js` (shared state: `S`, `view`, selections; other modules read the live bindings
   and change them through setters), `main.js` (entry: snapshot wiring, document-level listeners, init order).
 - Features: `matchup.js` (render loop, hero, win chart, strip, insights, lineups, league widgets), `games.js` (sidebar game cards, SVG field),
-  `gamecast.js` + `gcengine.js` (animated canvas field: Sky Cam / Cartridge mode, choreographed from play-by-play, not tracking data),
-  `markets.js` (game market chart/table, chart modal), `props.js`, `players.js`, `mktview.js` (Projections tab), `season.js`,
+  `gamecast.js` + `gcengine.js` (animated canvas field: Sky Cam / Cartridge mode, choreographed from play-by-play, not tracking data;
+  it animates only the newest play or a clicked one and its frame loop rests when nothing moves) + `gcplay.js` (pure play reading:
+  `kind()`, yard-line and direction helpers, `test/gcplay.test.js`),
+  `markets.js` (game market chart/table, chart modal), `props.js`, `players.js`, `mktview.js` (Projections tab), `freeagents.js` (Free agents tab), `season.js`,
   `feed.js` (point updates + bottom ticker), `celebrations.js`, `layout.js` (drag-and-drop), `settings.js`, `onboarding.js`
   (welcome panel, team picker, banner, tour), `status.js` (per-source status dots), `dialog.js` (shared modal behaviour),
   `pop.js` (click/focus popovers for term explanations), `a11y.js` (one delegated keyboard handler), `motion.js` (reduced motion).
@@ -49,15 +84,20 @@ Renderer (`index.html` loads `theme.js`, `morphdom.js` and one ES-module entry, 
 ## Data sources (all fetched in the main process; renderer has CSP script-src 'self')
 - ESPN Fantasy (private league, needs `espn_s2` + `SWID` cookies from the `persist:espn` session; the user signs in via the app's login window):
   `https://lm-api-reads.fantasy.espn.com/apis/v3/games/ffl/seasons/{season}/segments/0/leagues/{leagueId}`
-  views mStatus/mSettings/mTeam (every 60 s), mScoreboard+mMatchupScore (live), mMatchup+mRoster (season sim), kona_playercard (game logs, `x-fantasy-filter` header).
+  views mStatus/mSettings/mTeam (every 60 s), mScoreboard+mMatchupScore (live), mMatchup+mRoster (season sim), kona_playercard (game logs, `x-fantasy-filter` header),
+  kona_player_info (free agents: `filterStatus` FREEAGENT/WAIVERS, `filterSlotIds`, sorted by this week's projection; every 10 min on its own loop, 5 while games are live,
+  and at once after the league, the account or the fantasy week changes).
   Stats: statSourceId 0 actual / 1 projection; statSplitTypeId 1 weekly, 0 season/ROS. `appliedStats` = per-stat fantasy points.
   Side fields: `totalProjectedPointsLive` (ESPN proj), `winProbability` (ESPN chance to win). Season 0 in config = current season (auto).
 - ESPN NFL (public): scoreboard `site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard`; summary `.../summary?event=ID` (box score + drives).
 - ESPN athlete bio: `site.web.api.espn.com/apis/common/v3/sports/football/nfl/athletes/{id}`.
-- Kalshi (public, no CORS → main only): `api.elections.kalshi.com/trade-api/v2`
+- Kalshi (public, no CORS → main only): `api.elections.kalshi.com/trade-api/v2`. The game list alone has a second host,
+  `external-api.kalshi.com/trade-api/v2`. It is UNVERIFIED: nobody has confirmed it serves this API and it never rescued a run in the
+  owner's logs. It is tried only after the primary failed to connect three runs in a row, with one 4 s attempt and no retry, its answer
+  must have an `events` array, and main.log says when it is used ("game list now from …") or did not help. Remove it if that line never appears.
   games `events?series_ticker=KXNFLGAME&status=open&with_nested_markets=true`; props `events/{SERIES}-{datepair}` for
   KXNFLTD, KXNFLRECYDS, KXNFLRSHYDS, KXNFLPASSYDS, KXNFLREC, KXNFLPASSTDS, KXNFLFFPTS (fantasy points on Sleeper full-PPR scoring, not the
-  league's: always labelled as such); spread/total `KXNFLSPREAD`, `KXNFLTOTAL`; candlesticks `series/{S}/markets/{T}/candlesticks`;
+  league's: always labelled as such); spread/total `KXNFLSPREAD`, `KXNFLTOTAL`; D/ST model `KXNFLTEAMTOTAL` (per-team ladder), `KXNFLDSTTD` (one market per game, either team); candlesticks `series/{S}/markets/{T}/candlesticks`;
   live game data `milestones?related_event_ticker=…` → `live_data/football_game/milestone/{id}`. Team codes: JAX→JAC, WSH→WAS.
 - Polymarket Gamma (public): `gamma-api.polymarket.com/events?slug=nfl-{away}-{home}-{YYYY-MM-DD}` (+ `-player-props`); history `clob.polymarket.com/prices-history`.
 
@@ -66,6 +106,12 @@ Renderer (`index.html` loads `theme.js`, `morphdom.js` and one ES-module entry, 
 - All network calls go through `net.getJSON` in the main process, so rate limits and backoff apply. Never fetch from the renderer.
 - Every renderer DOM write goes through `setH(el, html)` (morphdom patching = no flicker). Never assign `innerHTML`. Escape with `esc()`.
 - A failing source must not blank the UI: serve last good data and report it through `snap.sources` / `snap.stale`.
+  A source is "failing" only after a sustained period without a success (several runs in a row and 45 to 60 s); one failed request is silent.
+- The app updates and reconnects silently: the UI states what is happening ("Reconnecting to ESPN"), never how old the data is, and has no
+  Retry or Refresh buttons.
+- The feed never guesses: no play text unless it names the player and fits the change, no celebration or desktop notification for
+  catch-up items, negative changes or a touchdown that was taken back. One celebration per play.
+- A game card shows one source at a time (`mg()` in `games.js`: Kalshi when fresh, else ESPN) for score, clock, down, possession, red zone.
 - Market numbers say what they are: show the fair price `p` with its `src`, label every change with its baseline, label model output as model output.
 - Never commit secrets or real league data. ESPN cookies live only in Electron's userData. The repo is public: no leaguemates' names
   in code, tests, fixtures or reports (test fixtures use "Team A".."Team L").

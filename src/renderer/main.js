@@ -12,6 +12,7 @@ import { initLayout } from './layout.js';
 import { openSettings, initTheme } from './settings.js';
 import { initOnboarding, refreshLive } from './onboarding.js';
 import { initMktView } from './mktview.js';
+import { initFreeAgents } from './freeagents.js';
 import { renderStatus, initStatus, noteArrival } from './status.js';
 import { refreshAgeLabels } from './feed.js';
 import { closeDialog } from './dialog.js';
@@ -37,8 +38,15 @@ function paint(k) {
   if (ok) lastKey = k;
   try { checkCelebrations(); } catch (e) { logOnce('celebrations', e); }
 }
+// The main process sends each snapshot as one JSON string (parsing it here is about five times cheaper than the structured copy an
+// object gets on its way through the preload bridge); the QA and smoke harnesses send plain objects, which are taken as they are.
+// seq only goes up within one run of the app, so a slightly lower one is a late duplicate and is dropped; a much lower one is a new
+// sequence (the main process or a test harness started over) and is shown.
+const SEQ_LATE = 5;
 window.fl.onData(d => {
-  if (d.seq != null && lastSeq != null && d.seq < lastSeq) return;
+  if (typeof d === 'string') { try { d = JSON.parse(d); } catch (e) { logOnce('snapshot', e); return; } }
+  if (!d || typeof d !== 'object') return;
+  if (d.seq != null && lastSeq != null && d.seq < lastSeq && lastSeq - d.seq <= SEQ_LATE) return;
   if (d.seq != null) lastSeq = d.seq;
   noteArrival(); setS(d);
   try { renderStatus(); } catch (e) { logOnce('status', e); }
@@ -54,6 +62,7 @@ $('nMatch').onclick = () => setView('match');
 $('nPlayers').onclick = () => { setSelPlayer(null); setView('players'); };
 $('nSeason').onclick = () => setView('season');
 $('nMarket').onclick = () => setView('market');
+$('nFA').onclick = () => setView('fa');
 document.addEventListener('click', e => {
   const mu = e.target.closest('[data-mu]'); if (mu) { focusTeam(Number(mu.dataset.mu)); return; }
   const tk = e.target.closest('[data-tk]'); if (tk) { e.stopPropagation(); openMarket(tk.dataset.tk, tk.dataset.lbl || ''); return; }
@@ -65,10 +74,10 @@ window.addEventListener('resize', () => { S && renderMarket(); setHeaderH(); });
 // the sticky section nav sits under the header: tell the stylesheet how tall the header is
 const setHeaderH = () => document.documentElement.style.setProperty('--hh', document.querySelector('.top').offsetHeight + 'px');
 setHeaderH();
-// Once a second, without a render: source status and "No data for N seconds", relative-time labels, and the onboarding/stale messages that count seconds.
+// Once a second, without a render: source status and the "Not updating" state, relative-time labels, and the start-up / slow-loading messages.
 // Once a minute a full render also runs, for labels that depend on the clock (kickoff phases, "WARMING UP" and so on).
 setInterval(() => {
-  try { renderStatus(); if (!S || !S.me || S.stale) refreshLive(); refreshAgeLabels(); } catch (e) { logOnce('timer', e); }
+  try { renderStatus(); if (!S || !S.me) refreshLive(); refreshAgeLabels(); } catch (e) { logOnce('timer', e); }
   if (S && Date.now() - lastRender > 60000) paint(lastKey);
 }, 1000);
 
@@ -79,5 +88,6 @@ initGames();
 initGamecast();
 initLayout();
 initMktView();
+initFreeAgents();
 initMatchup();
 initStatus();

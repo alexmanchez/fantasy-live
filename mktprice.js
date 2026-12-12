@@ -17,7 +17,17 @@
 //     also 'settled'|'box' once resolved; 'ask'/'bid' = the clamp boundary, a quote and not a trade), wide (mid of a book 10c to 30c wide), chg (p minus baseline, or null), chgBase
 //     ('prevClose' Kalshi, '1h' Polymarket), venue ('Kalshi'|'Polymarket'; Polymarket rungs have ticker null), volUnit ('contracts'|'usd').
 //     Existing last/bid/ask/prev/vol/... stay; `last` is now the real last trade (null when none), not a mid stand-in.
+//     December 2026, the one change rule (change()): Kalshi chg is quote vs quote (midpoint now minus the midpoint of Kalshi's book 24 hours ago,
+//     prevBid/prevAsk) or trade vs trade (last trade, clamped into today's quote, minus the last trade 24 hours ago, prev); chgKind says which
+//     ('quote' | 'trade' | null). A midpoint is never compared with a last trade. chgBase 'prevClose' means Kalshi's previous_* fields, i.e. 24 hours
+//     ago (the key is kept; the label is "24h ago"). Settled and box-decided rungs have chg null. item.main is a copy of its ladder rung.
 //   game.kalshi.away/home: + volContracts (= vol), volUnit 'contracts'.
+//   game.kalshi.asOf / game.pm.asOf (December 2026): ms timestamp of the last successful read behind these numbers (the Kalshi game-events read; the
+//     Polymarket event read, kept with the old value when a refresh fails). The renderer dims a value older than its threshold and tags it "delayed"
+//     (core.js DELAY: Kalshi 30 s live / 2 min before kickoff, Polymarket 2.5 min, ladders 90 s / 8 min, props 2 min / 8 min); it never prints an age.
+//   game.kalshi.lines (December 2026): the medians use only tight rungs (two-sided, at most 10c wide) when at least 3 exist, and the ladder is made
+//     monotone by pool-adjacent-violators, not a running minimum.
+//     away + home always equal total; when the live score raises a side (clamped), margin and total are recomputed from the raised scores.
 //   game.kalshi.lines: margin/total/away/home rounded to 0.5, kind 'median', asOf (ms the ladders were read), clamped (final raised to the live score).
 //   game.pm: away/home are fair prices or null (never 0); fair {away,home}: {p,src,wide,bid,ask}; closed; ch1h null when closed; chg/chgBase '1h';
 //     spread/total rows are null unless open, two-sided (spread <= 10c) and traded; rows add p, bid, ask, vol, line, team.
@@ -29,8 +39,12 @@
 //   player.mkt (mktproj): + p10, p90, quality ('good'|'thin'), coverage [{key,label,src:'market'|'espn',n,nWide,reason}], asOf.
 //     coverage entries also carry strikes (distinct strikes that identify the stat); a count stat fitted from a single tight "1+" rung has n 1
 //     and makes quality 'thin'. A ladder that does not bracket the bulk of the distribution is 'thin' too (tails use the fitted family).
+//     December 2026: + tdOnly (only touchdown ladders were fitted) and mktShare (share of the points still to come that the market prices); either
+//     tdOnly or mktShare < 0.5 makes quality 'thin'. mean is exact (remainder + each fitted distribution's mean), not a simulation average. p10/p90
+//     include the spread of the ESPN-sourced remainder (det.rest.sd, by position, shrinking with the time left); det.rest.act/proj may be negative
+//     (interceptions, lost fumbles).
 //   player.mktSkip (snapshot player, present even without player.mkt): [{ label, line, p, reason }] one per priced rung set the engine did not use;
-//     reason is plain English ('only one price point', 'quote too wide', 'implausible').
+//     reason is plain English ('only one price point', 'quote too wide', 'implausible', 'prices only cover the low end').
 //   side.mkt (team total): mktN (starters fitted from the market), mktOf (starters still to play or playing), mktAsOf (oldest price time used).
 //   mhist candles: [ts, p, bid, ask, vol, lastTrade, src]; candles[0][7] = { kind: 'first', ts, p, window } is the baseline of the chart.
 
@@ -58,18 +72,40 @@ function fair(m) {
   return { p: null, src: null, wide: false };
 }
 
-// fair() merged onto a price object, plus the change against a baseline price.
-function withFair(o, prev) {
+// The ONE change rule for Kalshi prices (game sides and prop rungs): like is compared with like.
+//   quote vs quote   the price is a midpoint and Kalshi sent the book of 24 hours ago (prevBid/prevAsk, itself a usable two-sided
+//                    book): midpoint now minus midpoint then.                                              chgKind 'quote'
+//   trade vs trade   otherwise, when there is a last trade and a last trade of 24 hours ago (prev): last minus prev, the last trade
+//                    first clamped into today's quote, the way fair() does, so a stale trade can not show a move the book has undone. chgKind 'trade'
+//   nothing          no like-for-like baseline: chg null (shown as "–", never a guess).
+// A midpoint is never compared with a last trade: a 1c-wide book that had not traded used to "move" half a cent on its own.
+// o: { bid, ask, last, prev, prevBid, prevAsk }, f: fair(o) when already known.
+function change(o, f) {
+  f = f || fair(o);
+  if (!o || f.p == null) return { chg: null, chgKind: null };
+  const r3 = x => Math.round(x * 1000) / 1000;
+  if (f.src === 'mid') {
+    const pf = fair({ bid: o.prevBid, ask: o.prevAsk });
+    if (pf.src === 'mid') return { chg: r3(f.p - pf.p), chgKind: 'quote' };
+  }
+  const last = n(o.last), prev = n(o.prev);
+  if (last == null || !(last > 0) || prev == null || !(prev > 0)) return { chg: null, chgKind: null };
+  const bid = n(o.bid), ask = n(o.ask);
+  const cur = f.src === 'mid' ? Math.min(Math.max(last, Math.min(bid, ask)), Math.max(bid, ask)) : f.p;   // not a mid: f.p already is the clamped last trade
+  return { chg: r3(cur - prev), chgKind: 'trade' };
+}
+// fair() and change() merged onto a price object.
+function withFair(o) {
   const f = fair(o);
-  const chg = f.p != null && prev != null && prev > 0 ? Math.round((f.p - prev) * 1000) / 1000 : null;
-  return { ...o, p: f.p, src: f.src, wide: f.wide, chg };
+  return { ...o, p: f.p, src: f.src, wide: f.wide, ...change(o, f) };
 }
 
 const KAL = { JAX: 'JAC', WSH: 'WAS' };
 const kc = ab => KAL[ab] || ab;
 const num = v => n(v);
-const norm = s => String(s || '').toLowerCase().replace(/d\/st/g, 'dst').replace(/\b(jr|sr|ii|iii|iv|v)\b/g, '').replace(/[^a-z]/g, '');
-const letters = s => String(s || '').toLowerCase().replace(/[^a-z]/g, '');   // like norm, but a Jr/III suffix is kept
+const fold = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();   // accents folded first: "José" is "jose", not "jos"
+const norm = s => fold(s).replace(/d\/st/g, 'dst').replace(/\b(jr|sr|ii|iii|iv|v)\b/g, '').replace(/[^a-z]/g, '');
+const letters = s => fold(s).replace(/[^a-z]/g, '');   // like norm, but a Jr/III suffix is kept
 const half = x => Math.round(x * 2) / 2;
 const DAY = 86400000;
 
@@ -89,7 +125,7 @@ function etDay(iso) {   // the calendar day (US Eastern) of a kickoff, as a UTC-
 }
 function kalshiSide(m) {
   const last = num(m.last_price_dollars), prev = num(m.previous_price_dollars), vol = num(m.volume_fp != null ? m.volume_fp : m.volume);
-  return withFair({ ticker: m.ticker, last, prev, bid: num(m.yes_bid_dollars), ask: num(m.yes_ask_dollars), noAsk: num(m.no_ask_dollars), vol, volContracts: vol, volUnit: 'contracts', vol24: num(m.volume_24h_fp), oi: num(m.open_interest_fp), chgBase: 'prevClose' }, prev);
+  return withFair({ ticker: m.ticker, last, prev, prevBid: num(m.previous_yes_bid_dollars), prevAsk: num(m.previous_yes_ask_dollars), bid: num(m.yes_bid_dollars), ask: num(m.yes_ask_dollars), noAsk: num(m.no_ask_dollars), vol, volContracts: vol, volUnit: 'contracts', vol24: num(m.volume_24h_fp), oi: num(m.open_interest_fp), chgBase: 'prevClose' });
 }
 // With two open games between the same teams (a rematch) the one dated closest to the kickoff wins; none within two days: no match.
 function kalshiFor(g, events) {
@@ -110,12 +146,29 @@ function kalshiFor(g, events) {
 
 // ---------- Kalshi spread / total ladders -> market line + implied final score ----------
 // Each strike is a yes/no market ("CLE wins by over 7.5", "Over 41.5 points"); the 50% crossing of the ladder is the market's median.
-const kmid = m => fair({ bid: num(m.yes_bid_dollars), ask: num(m.yes_ask_dollars), last: num(m.last_price_dollars) }).p;
-// pts: [[x, P(value > x)]] -> x where P crosses 50% (null if the ladder never brackets it)
+const kfair = m => fair({ bid: num(m.yes_bid_dollars), ask: num(m.yes_ask_dollars), last: num(m.last_price_dollars) });
+const kmid = m => kfair(m).p;
+const isTight = f => f.src === 'mid' && !f.wide;   // a two-sided book at most 10c wide; a wide mid or a last trade can be badly off
+// Pool-adjacent-violators: the closest non-increasing sequence to ys (survival can only fall as the strike rises). One rung that is out
+// of line is averaged with its neighbours; a running minimum instead dragged every later rung down to it.
+function isotone(ys) {
+  const blocks = [];
+  for (const y of ys) {
+    blocks.push({ s: y, n: 1 });
+    while (blocks.length > 1 && blocks[blocks.length - 2].s / blocks[blocks.length - 2].n < blocks[blocks.length - 1].s / blocks[blocks.length - 1].n) { const b = blocks.pop(), a = blocks[blocks.length - 1]; a.s += b.s; a.n += b.n; }
+  }
+  return blocks.flatMap(b => new Array(b.n).fill(b.s / b.n));
+}
+const MIN_TIGHT = 3;
+// pts: [[x, P(value > x), tight?]] -> x where P crosses 50% (null if the ladder never brackets it). Wide and last-trade rungs (tight
+// === false) are dropped BEFORE the ladder is made monotone whenever at least MIN_TIGHT tight rungs remain: one stale rung used to move
+// the implied total by a touchdown.
 function ladderMedian(pts) {
   pts = pts.filter(p => p[0] != null && p[1] != null).sort((a, b) => a[0] - b[0]);
-  let lo = 1;
-  for (const p of pts) { lo = Math.min(lo, p[1]); p[1] = lo; }
+  const tight = pts.filter(p => p[2] !== false);
+  if (tight.length >= MIN_TIGHT) pts = tight;
+  const iso = isotone(pts.map(p => p[1]));
+  pts = pts.map((p, i) => [p[0], iso[i]]);
   for (let i = 1; i < pts.length; i++) {
     const [x0, p0] = pts[i - 1], [x1, p1] = pts[i];
     if (p0 >= 0.5 && p1 < 0.5) return x0 + (x1 - x0) * (p0 - 0.5) / (p0 - p1);
@@ -126,23 +179,26 @@ function ladderMedian(pts) {
 function linesFromEvents(spreadMs, totalMs, awayK, homeK, asOf) {
   const sp = [];
   for (const m of spreadMs || []) {
-    const team = (String(m.ticker).split('-').pop().match(/^[A-Z]+/) || [''])[0], x = num(m.floor_strike), p = kmid(m);
+    const team = (String(m.ticker).split('-').pop().match(/^[A-Z]+/) || [''])[0], x = num(m.floor_strike), f = kfair(m), p = f.p;
     if (x == null || p == null) continue;
-    if (team === homeK) sp.push([x, p]);            // P(home margin > x)
-    else if (team === awayK) sp.push([-x, 1 - p]);  // P(home margin > -x) ~ 1 - P(away wins by more than x)
+    if (team === homeK) sp.push([x, p, isTight(f)]);            // P(home margin > x)
+    else if (team === awayK) sp.push([-x, 1 - p, isTight(f)]);  // P(home margin > -x) ~ 1 - P(away wins by more than x)
   }
   const m0 = ladderMedian(sp);
-  const t0 = ladderMedian((totalMs || []).map(m => [num(m.floor_strike), kmid(m)]));
+  const t0 = ladderMedian((totalMs || []).map(m => { const f = kfair(m); return [num(m.floor_strike), f.p, isTight(f)]; }));
   const margin = m0 == null ? null : half(m0), total = t0 == null ? null : half(t0);
   const v = { margin, total, away: null, home: null, kind: 'median', asOf: asOf == null ? null : asOf, clamped: false };
-  if (margin != null && total != null) { v.home = half(Math.max(0, (total + margin) / 2)); v.away = half(Math.max(0, (total - margin) / 2)); }
+  // one side is rounded and the other is the rest of the total, so the two always add up to it
+  if (margin != null && total != null) { v.home = Math.min(total, half(Math.max(0, (total + margin) / 2))); v.away = total - v.home; }
   return margin == null && total == null ? null : v;
 }
 // The final score implied by the ladders can never be below the live score; applied when read, since the score moves between fetches.
 function applyScore(v, g) {
   if (!v || g.state !== 'in' || v.home == null || v.away == null) return v;
   const home = Math.max(v.home, Number(g.home.score) || 0), away = Math.max(v.away, Number(g.away.score) || 0);
-  return home === v.home && away === v.away ? v : { ...v, home, away, clamped: true };
+  // once a side is raised, the spread and total shown with it follow the raised scores (they used to stay, so a card could read
+  // "implied spread -1" above "implied final 31 / 23")
+  return home === v.home && away === v.away ? v : { ...v, home, away, margin: half(home - away), total: half(home + away), clamped: true };
 }
 
 // ---------- Kalshi player props ----------
@@ -155,7 +211,7 @@ function propRow(m, ser, label) {
   if (i < 0) return null;
   const name = sub.slice(0, i).trim(), last = num(m.last_price_dollars), prev = num(m.previous_price_dollars);
   return { ser, label, name, key: norm(name), seg: String(m.ticker).split('-').slice(-2, -1)[0] || '', line: sub.slice(i + 1).trim(), strike: num(m.floor_strike),
-    last: last > 0 ? last : null, prev: prev > 0 ? prev : null, ask: num(m.yes_ask_dollars), bid: num(m.yes_bid_dollars), status: m.status, result: m.result || '', ticker: m.ticker, vol: num(m.volume_fp) };
+    last: last > 0 ? last : null, prev: prev > 0 ? prev : null, prevBid: num(m.previous_yes_bid_dollars), prevAsk: num(m.previous_yes_ask_dollars), ask: num(m.yes_ask_dollars), bid: num(m.yes_bid_dollars), status: m.status, result: m.result || '', ticker: m.ticker, vol: num(m.volume_fp) };
 }
 const isFinal = m => m.status === 'finalized' || m.status === 'determined' || m.status === 'settled';
 function strikeOf(m) {   // the stat must reach t
@@ -168,7 +224,8 @@ function strikeOf(m) {   // the stat must reach t
 // Two different players are never merged: when several tickers share the name, only an exact match including Jr/III is kept.
 function marketsOf(markets, p) {
   const team = p.g && p.g.ab ? kc(p.g.ab) : '', key = norm(p.full);
-  if (p.pos === 'D/ST') return markets.filter(m => m.seg.startsWith(team) && (/DST/.test(m.seg) || (key && m.key.endsWith(key))));
+  // the defense's own ticker segment is the team code + DST; a player called "D. Stewart" on the same team (KCDSTEWART9) is not the defense
+  if (p.pos === 'D/ST') return markets.filter(m => m.seg.startsWith(team) && (/^DST\d*$/.test(m.seg.slice(team.length)) || (key && m.key.endsWith(key))));
   let c = markets.filter(m => m.key === key && m.seg.startsWith(team));
   const segs = [...new Set(c.map(m => m.seg))];
   if (segs.length > 1) {
@@ -190,19 +247,20 @@ function pickProps(markets, p) {
     const ladder = ms.map(m => {
       const fin = isFinal(m), f = fair(m), t = strikeOf(m), bs = BOX_STAT[ser];
       const boxHit = !sleeper && started && !!box && !!bs && t != null && box[bs] != null && box[bs] >= t;
-      const boxMiss = !sleeper && !boxHit && p.g && p.g.state === 'FINAL' && !!box && !!bs && t != null && (box[bs] == null ? 0 : box[bs]) < t;   // final game, strike not reached
+      // not for the touchdown prop: the box score counts rushing and receiving touchdowns only, and a return touchdown settles Yes
+      const boxMiss = !sleeper && ser !== 'KXNFLTD' && !boxHit && p.g && p.g.state === 'FINAL' && !!box && !!bs && t != null && (box[bs] == null ? 0 : box[bs]) < t;   // final game, strike not reached
       const hit = (fin && m.result === 'yes') || boxHit, miss = (fin && m.result === 'no') || (boxMiss && !(fin && m.result === 'yes'));
       const r = fin && (m.result === 'yes' || m.result === 'no') ? { p: m.result === 'yes' ? 1 : 0, src: 'settled', wide: false } : boxHit ? { p: 1, src: 'box', wide: false } : boxMiss ? { p: 0, src: 'box', wide: false } : f;
-      const chg = r.p != null && m.prev != null && m.prev > 0 ? Math.round((r.p - m.prev) * 1000) / 1000 : null;
+      const c = r === f ? change(m, f) : { chg: null, chgKind: null };   // a settled or box-decided rung has no change
       return { line: m.line, strike: m.strike, last: m.last, prev: m.prev, ask: m.ask, bid: m.bid, status: m.status, hit, miss, ticker: m.ticker,
-        venue: 'Kalshi', p: r.p, src: r.src, wide: r.wide, chg, chgBase: 'prevClose', vol: m.vol == null ? null : m.vol, volUnit: 'contracts', asOf: m.asOf == null ? null : m.asOf, ...(sleeper ? { scoring: 'sleeper-ppr' } : {}) };
+        venue: 'Kalshi', p: r.p, src: r.src, wide: r.wide, chg: c.chg, chgKind: c.chgKind, chgBase: 'prevClose', vol: m.vol == null ? null : m.vol, volUnit: 'contracts', asOf: m.asOf == null ? null : m.asOf, ...(sleeper ? { scoring: 'sleeper-ppr' } : {}) };
     });
     const open = ladder.filter(r => r.status === 'active' && !r.hit && !r.miss && r.p != null);
     const tight = open.filter(r => r.src === 'mid' && !r.wide);
     const main = (tight.length ? tight : open).slice().sort((a, b) => Math.abs(a.p - 0.5) - Math.abs(b.p - 0.5))[0];
     const hits = ladder.filter(r => r.hit);
     items.push({ ser, label, asOf: ladder.reduce((a, r) => (r.asOf != null && (a == null || r.asOf < a) ? r.asOf : a), null), ...(sleeper ? { scoring: 'sleeper-ppr' } : {}),
-      main: main ? { line: main.line, last: main.last, prev: main.prev, ask: main.ask, ticker: main.ticker, p: main.p, src: main.src, wide: main.wide } : null,
+      main: main ? { ...main } : null,   // the chip is its ladder row: same price, same change, same baseline
       hit: hits.length ? hits[hits.length - 1].line : null, ladder });
   }
   return items;
@@ -284,7 +342,7 @@ function pmTdFrom(ev) {
 }
 // The Polymarket anytime-TD quote as one more "1+" rung on a player's TD ladder (no ticker: there is no Kalshi market behind it).
 const pmTdRung = q => ({ line: '1+', strike: 0.5, bid: q.bid, ask: q.ask, last: null, prev: null, status: 'active', hit: false, miss: false, ticker: null,
-  venue: 'Polymarket', ...fair({ bid: q.bid, ask: q.ask }), chg: null, chgBase: '1h', vol: q.vol == null ? null : q.vol, volUnit: 'usd' });
+  venue: 'Polymarket', ...fair({ bid: q.bid, ask: q.ask }), chg: null, chgKind: null, chgBase: '1h', vol: q.vol == null ? null : q.vol, volUnit: 'usd' });
 
 // ---------- chart candles ----------
 // Mid of the bid/ask close when both exist, else the trade close; non-finite points are dropped (null).
@@ -296,5 +354,5 @@ function candle(x) {
   return !isFinite(ts) || f.p == null || !isFinite(f.p) ? null : [ts, f.p, bid, ask, num(x.volume_fp), last, f.src];
 }
 
-module.exports = { fair, withFair, WIDE, WIDE_MAX, kc, num, norm, tickerDay, etDay, kalshiFor, kalshiSide, kmid, ladderMedian, linesFromEvents, applyScore,
+module.exports = { fair, change, withFair, WIDE, WIDE_MAX, kc, num, norm, tickerDay, etDay, kalshiFor, kalshiSide, kmid, isotone, ladderMedian, linesFromEvents, applyScore,
   PROP_SERIES, propRow, pickProps, marketsOf, outcomeIdx, mapOutcomes, pmGame, pmPick, pmTdFrom, pmTdRung, candle };

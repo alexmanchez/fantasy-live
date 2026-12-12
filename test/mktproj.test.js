@@ -246,3 +246,79 @@ test('SH2-06: mktSkip says why a priced stat was not used, even with no projecti
   assert.ok(mixed.r && mixed.skip.length === 1 && mixed.skip[0].label === 'Catches', 'present next to a fitted stat');
   assert.deepStrictEqual(full([{ ser: 'KXNFLRECYDS', ladder: [Q('40+', 0.8), Q('60+', 0.5), Q('80+', 0.25)] }]).skip, []);
 });
+
+// ---- December 2026 audit ----
+const WQ = MP.weightsFrom({ scoringSettings: { scoringItems: [{ statId: 3, points: 0.04 }, { statId: 4, points: 4 }, { statId: 20, points: -2 }, { statId: 72, points: -2 }, { statId: 24, points: 0.1 }, { statId: 25, points: 6 }] } });
+const qb = [
+  { ser: 'KXNFLPASSYDS', ladder: L([['200+', 0.8], ['225+', 0.62], ['250+', 0.45], ['275+', 0.28], ['300+', 0.15]]) },
+  { ser: 'KXNFLPASSTDS', ladder: L([['1+', 0.85], ['2+', 0.55], ['3+', 0.22]]) },
+];
+test('AN-01/FT-01: a quarterback keeps ESPN\'s projected interception and fumble points (negative remainder), pre-game', () => {
+  // ESPN: 240 yds (9.6) + 1.6 TD (6.4) + 12 rush yds (1.2) - 0.8 INT (-1.6) - 0.3 fumbles (-0.6) = 15.0
+  const raw = { stats: { 3: 240, 4: 1.6, 20: 0.8, 24: 12, 72: 0.3 }, appliedStats: { 3: 9.6, 4: 6.4, 20: -1.6, 24: 1.2, 72: -0.6 } };
+  const pr = MP.pickStats(raw);
+  assert.strictEqual(Math.round(pr.neg * 10) / 10, -2.2);
+  const none = MP.project(qb, { w: WQ, pos: 'QB', act: 0, proj: 0, frac: 1 });
+  const r = MP.project(qb, { w: WQ, pos: 'QB', act: 0, proj: 15, frac: 1, pr });
+  assert.strictEqual(r.det.rest.proj, -1, 'rush 1.2 - INT 1.6 - fumbles 0.6');
+  assert.ok(Math.abs(r.mean - (none.mean - 1)) < 0.11, `${r.mean} vs ${none.mean}`);
+});
+test('AN-01: live, the points already lost to interceptions stay lost', () => {
+  // 100 pass yds (4.0) and 2 INT (-4.0): actual 0.0; ESPN's projection as above, 60% of the game left
+  const a = MP.pickStats({ stats: { 3: 100, 20: 2 }, appliedStats: { 3: 4, 20: -4 } });
+  const pr = MP.pickStats({ stats: { 3: 240, 4: 1.6, 20: 0.8 }, appliedStats: { 3: 9.6, 4: 6.4, 20: -1.6 } });
+  const r = MP.project(qb, { w: WQ, pos: 'QB', act: 0, proj: 14.4, frac: 0.6, a, pr });
+  assert.strictEqual(r.det.rest.act, -4);
+  assert.strictEqual(r.det.rest.proj, -1.6);
+  const clean = MP.project(qb, { w: WQ, pos: 'QB', act: 4, proj: 16, frac: 0.6, a: MP.pickStats({ stats: { 3: 100 }, appliedStats: { 3: 4 } }), pr: MP.pickStats({ stats: { 3: 240, 4: 1.6 }, appliedStats: { 3: 9.6, 4: 6.4 } }) });
+  assert.ok(Math.abs((clean.mean - r.mean) - (4 + 1.6 * 0.6)) < 0.11, `${clean.mean} vs ${r.mean}`);
+});
+test('AN-01: the remainder can not go below the negative-scoring stats themselves (ESPN total out of step with its detail)', () => {
+  const pr = MP.pickStats({ stats: { 3: 240, 4: 1.6, 20: 0.5 }, appliedStats: { 3: 9.6, 4: 6.4, 20: -1 } });
+  const r = MP.project(qb, { w: WQ, pos: 'QB', act: 0, proj: 3, frac: 1, pr });   // total 3 against 16 of priced detail
+  assert.ok(r.det.rest.proj >= -1.05 && r.det.rest.proj <= -1, String(r.det.rest.proj));
+});
+
+test('AN-03: the likely range includes the spread of the ESPN-sourced remainder, by position and time left', () => {
+  const td = [{ ser: 'KXNFLTD', ladder: L([['1+', 0.3], ['2+', 0.05]]) }];
+  const pr = MP.pickStats({ stats: { 42: 48, 53: 4.2, 43: 0.3 }, appliedStats: { 42: 4.8, 53: 4.2, 43: 1.8 } });
+  const r = MP.project(td, { w: W, pos: 'WR', act: 0, proj: 10.8, frac: 1, pr });
+  // 9 points of yards and catches from ESPN: before, P10 was the remainder itself (9.0) and the range was touchdown variance alone
+  assert.strictEqual(r.det.rest.proj, 9);
+  assert.ok(r.p10 < 6 && r.p10 > 1, `p10 ${r.p10}`);
+  assert.ok(r.p90 - r.p10 > 10, `range ${r.p10}-${r.p90}`);
+  assert.ok(r.det.rest.sd > 4 && r.det.rest.sd < 7, String(r.det.rest.sd));
+  // late in the game the unpriced spread has shrunk, and what is banked is a hard floor
+  const late = MP.project(td, { w: W, pos: 'WR', act: 6, proj: 10.8, frac: 0.1, pr, a: MP.pickStats({ stats: { 42: 30, 53: 3 }, appliedStats: { 42: 3, 53: 3 } }) });
+  assert.ok(late.det.rest.sd < 2 && late.p10 >= 6, JSON.stringify([late.det.rest, late.p10]));
+  // a quarterback's turnover remainder is drawn below zero, never above it
+  const q = MP.project(qb, { w: WQ, pos: 'QB', act: 0, proj: 14.4, frac: 1, pr: MP.pickStats({ stats: { 3: 240, 4: 1.6, 20: 0.8 }, appliedStats: { 3: 9.6, 4: 6.4, 20: -1.6 } }) });
+  const noRest = MP.project(qb, { w: WQ, pos: 'QB', act: 0, proj: 0, frac: 1 });
+  assert.ok(q.p90 < noRest.p90 && q.p10 < noRest.p10 - 1, `${q.p10}-${q.p90} vs ${noRest.p10}-${noRest.p90}`);
+});
+test('AN-03/AN-11: a projection priced on touchdowns only is thin and says so; a fully priced one is not', () => {
+  const td = [{ ser: 'KXNFLTD', ladder: L([['1+', 0.3], ['2+', 0.05]], { bid: 0.01, ask: 0.02 }).map((m, i) => ({ ...m, bid: m.last - 0.01, ask: m.last + 0.01 })) }];
+  const pr = MP.pickStats({ stats: { 42: 48, 53: 4.2, 43: 0.3 }, appliedStats: { 42: 4.8, 53: 4.2, 43: 1.8 } });
+  const r = MP.project(td, { w: W, pos: 'WR', act: 0, proj: 10.8, frac: 1, pr });
+  assert.strictEqual(r.tdOnly, true); assert.strictEqual(r.quality, 'thin'); assert.ok(r.mktShare < 0.3);
+  const tight = wr.map(it => ({ ...it, ladder: it.ladder.map(m => ({ ...m, bid: m.last - 0.01, ask: m.last + 0.01 })) }));
+  const full = MP.project(tight, { w: W, pos: 'WR', act: 0, proj: 13.3, frac: 1, pr: MP.pickStats({ stats: {}, appliedStats: { 42: 6, 53: 4, 43: 3, 24: 0.3 } }) });
+  assert.strictEqual(full.tdOnly, false); assert.strictEqual(full.quality, 'good'); assert.ok(full.mktShare > 0.9);
+});
+test('AN-07: the mean is exact (remainder + each fitted distribution\'s mean), not a 4,000-draw average', () => {
+  const r = MP.project(wr, { w: W, act: 0, proj: 0, frac: 1 });
+  const parts = r.det.stats.reduce((a, s) => a + s.exp * s.unit, 0);
+  assert.ok(Math.abs(r.mean - parts) < 0.06, `${r.mean} vs ${parts}`);
+  const rec = r.det.stats.find(s => s.key === 'rec'), d = MP._t.countDist(MP._t.ladderFor(wr[1].ladder, 'count', 'KXNFLREC', 0), 0, 25);
+  assert.strictEqual(rec.exp, Math.round(d.mean * 100) / 100);
+});
+test('AN-10: yards priced only at the low end stay with ESPN; a 99c rung is not informative', () => {
+  const deep = [{ ser: 'KXNFLRECYDS', ladder: L([['10+', 0.95], ['15+', 0.92]]) }, { ser: 'KXNFLTD', ladder: L([['1+', 0.4], ['2+', 0.08]]) }];
+  const pr = MP.pickStats({ stats: { 42: 60 }, appliedStats: { 42: 6, 43: 2 } });
+  const { r, skip } = MP.projectFull(deep, { w: W, pos: 'WR', act: 0, proj: 8, frac: 1, pr });
+  assert.deepStrictEqual(r.cov, ['TD']);
+  assert.strictEqual(r.coverage.find(c => c.key === 'recYds').src, 'espn');
+  assert.strictEqual(skip.find(x => x.label === 'Rec yds').reason, 'prices only cover the low end');
+  assert.strictEqual(r.det.rest.proj, 6, 'ESPN\'s 60 yards are kept');
+  assert.strictEqual(MP._t.scan(L([['20+', 0.99], ['30+', 0.99], ['40+', 0.99]]), 'cont', 'KXNFLRECYDS', 0).nInf, 0);
+});

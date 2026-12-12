@@ -8,7 +8,7 @@ const okRes = body => ({ ok: true, status: 200, headers: { get: () => null }, js
 const errRes = (status, ra) => ({ ok: false, status, headers: { get: k => (k === 'retry-after' ? ra : null) }, json: async () => ({}) });
 const saved = { ...net.opts };
 function setup(fetchImpl) {
-  net.reset(); Object.assign(net.opts, saved, { baseBackoffMs: 40, maxBackoffMs: 160 });
+  net.reset(); Object.assign(net.opts, saved, { baseBackoffMs: 40, maxBackoffMs: 160, retryMinMs: 5, retryMaxMs: 15 });
   const calls = []; globalThis.fetch = (url, o) => { calls.push(url); return fetchImpl(url, o); };
   return calls;
 }
@@ -32,9 +32,10 @@ test('BR2-02: four slow prio-0 requests leave the reserved slot to a prio-1 requ
   const h = 'https://site.api.espn.com/';
   const slow = [1, 2, 3, 4].map(i => net.getJSON(h + 'slow' + i));
   await sleep(10);
-  const t = Date.now();
+  // ordering, not wall-clock time (a loaded CI runner can be slow): the prio-1 request ends while every slow one is still running
+  let slowDone = 0; for (const p of slow) p.then(() => slowDone++);
   await net.getJSON(h + 'board', {}, 1000, 1);
-  assert.ok(Date.now() - t < 100, 'the prio-1 request did not wait for the slow ones');
+  assert.strictEqual(slowDone, 0, 'the prio-1 request did not wait for the slow ones');
   await Promise.all(slow);
 });
 
@@ -59,9 +60,9 @@ test('BR2-03: a 429 on a prio >= 1 request pauses the whole host', async () => {
 test('hosts do not block each other', async () => {
   setup(async url => { if (url.includes('kalshi')) await sleep(200); return okRes({ u: url }); });
   const slow = [1, 2, 3].map(i => net.getJSON(`https://api.elections.kalshi.com/${i}`));
-  const t = Date.now();
+  let slowDone = 0; for (const p of slow) p.then(() => slowDone++);
   await net.getJSON('https://site.api.espn.com/fast');
-  assert.ok(Date.now() - t < 100);
+  assert.strictEqual(slowDone, 0, 'the other host did not wait for the slow one');
   await Promise.all(slow);
 });
 
@@ -69,10 +70,8 @@ test('429 starts a cooldown: later requests fail fast without hitting the networ
   const calls = setup(async () => errRes(429));
   await assert.rejects(net.getJSON('https://api.elections.kalshi.com/a'), e => e.status === 429);
   const n = calls.length;
-  const t = Date.now();
   await assert.rejects(net.getJSON('https://api.elections.kalshi.com/b'), e => e.status === 429 && e.backoff === true);
-  assert.ok(Date.now() - t < 20);
-  assert.strictEqual(calls.length, n);
+  assert.strictEqual(calls.length, n, 'failed without a request (that is what "fast" means here: no wall-clock bound)');
   const st = net.hostState()['api.elections.kalshi.com'];
   assert.strictEqual(st.backoff, true);
   assert.ok(st.cooldownMs > 0 && st.cooldownMs <= 40);
@@ -133,11 +132,11 @@ test('identical in-flight GETs are de-duplicated', async () => {
 test('timeout rejects and frees the slot', async () => {
   const calls = setup(() => new Promise(() => {}));
   const t = Date.now();
-  await assert.rejects(net.getJSON('https://api.elections.kalshi.com/hang', {}, 60), e => e.timeout === true && /timed out/.test(e.message));
-  assert.ok(Date.now() - t < 500);
+  await assert.rejects(net.getJSON('https://api.elections.kalshi.com/hang', {}, 60), e => e.timeout === true && /timed out/.test(e.message) && e.code === 'ETIMEDOUT' && e.tries === 2 && e.ms >= 50);
+  assert.ok(Date.now() - t < 5000, 'ends by its timeouts (the stub never answers); generous for a loaded runner');
   await assert.rejects(net.getJSON('https://api.elections.kalshi.com/hang2', {}, 60));
   await assert.rejects(net.getJSON('https://api.elections.kalshi.com/hang3', {}, 60));
-  assert.strictEqual(calls.length, 3);
+  assert.strictEqual(calls.length, 5, 'the first two timed-out requests were retried once; by the third the host is known to be down');
   assert.strictEqual(net.hostState()['api.elections.kalshi.com'].active, 0);
 });
 
@@ -153,4 +152,85 @@ test('higher priority jumps the queue', async () => {
   const h = 'https://api.elections.kalshi.com/';
   await Promise.all([net.getJSON(h + 'a'), net.getJSON(h + 'b'), net.getJSON(h + 'low'), net.getJSON(h + 'high', {}, 1000, 1)]);
   assert.deepStrictEqual(order, ['a', 'high', 'b', 'low']);
+});
+
+// ---------- RL-02 / RL-04 / BR2-04: one quick retry, cause codes, Retry-After: 0 ----------
+const netErr = code => Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('socket'), { code }) });
+
+test('RL-02: a connection failure is retried once after a short pause, and the retry rescues the call', async () => {
+  let n = 0;
+  const calls = setup(async () => { if (n++ === 0) throw netErr('ECONNRESET'); return okRes({ v: 1 }); });
+  const t = Date.now();
+  assert.deepStrictEqual(await net.getJSON('https://site.api.espn.com/s'), { v: 1 });
+  assert.strictEqual(calls.length, 2);
+  assert.ok(Date.now() - t < 2000, 'the retry is quick (well under a backoff of several seconds)');
+  const st = net.hostState()['site.api.espn.com'];
+  assert.strictEqual(st.fails, 0); assert.ok(st.lastOk); assert.strictEqual(st.lastErr, null, 'a rescued call is not a failure');
+  assert.deepStrictEqual(Object.keys(net.takeStats()), ['site.api.espn.com']);
+});
+
+test('RL-02: one retry only; the error keeps the cause code, the tries and the elapsed time (RL-04)', async () => {
+  const calls = setup(async () => { throw netErr('ENOTFOUND'); });
+  await assert.rejects(net.getJSON('https://site.api.espn.com/s'), e => e.net === true && e.code === 'ENOTFOUND' && e.tries === 2 && typeof e.ms === 'number' && /could not be reached/.test(e.message));
+  assert.strictEqual(calls.length, 2);
+  const st = net.hostState()['site.api.espn.com'];
+  assert.strictEqual(st.lastErr.code, 'ENOTFOUND'); assert.strictEqual(st.fails, 1); assert.ok(st.failSince > 0);
+  const n = net.takeStats()['site.api.espn.com'];
+  assert.deepStrictEqual([n.ok, n.fail, n.retried], [0, 1, 1]);
+  assert.deepStrictEqual(net.takeStats(), {}, 'counters restart after each read');
+});
+
+test('RL-02: a host that keeps failing is not retried any more (an outage costs no extra time); a success re-arms the retry', async () => {
+  let down = true;
+  const calls = setup(async () => { if (down) throw netErr('UND_ERR_CONNECT_TIMEOUT'); return okRes({}); });
+  const h = 'https://site.api.espn.com/o';
+  await assert.rejects(net.getJSON(h + 1)); await assert.rejects(net.getJSON(h + 2));
+  assert.strictEqual(calls.length, 4, 'the first two failed calls were each retried');
+  await assert.rejects(net.getJSON(h + 3), e => e.tries === 1); await assert.rejects(net.getJSON(h + 4), e => e.tries === 1);
+  assert.strictEqual(calls.length, 6, 'then one attempt per call');
+  down = false; await net.getJSON(h + 5); down = true;
+  await assert.rejects(net.getJSON(h + 6), e => e.tries === 2);
+});
+
+test('RL-02: { retry: false } makes a single attempt; an HTTP error is never retried', async () => {
+  let calls = setup(async () => { throw netErr('ECONNREFUSED'); });
+  await assert.rejects(net.getJSON('https://external-api.kalshi.com/s', {}, 1000, 1, { retry: false }), e => e.code === 'ECONNREFUSED' && e.tries === 1);
+  assert.strictEqual(calls.length, 1);
+  for (const st of [403, 404, 500]) {
+    calls = setup(async () => errRes(st));
+    await assert.rejects(net.getJSON('https://site.api.espn.com/h' + st), e => e.status === st);
+    assert.strictEqual(calls.length, 1, st + ' is an answer, not a connection failure');
+  }
+});
+
+test('RL-02: no retry into a cooldown that started meanwhile', async () => {
+  const h = 'https://api.elections.kalshi.com/';
+  const calls = setup(async url => { if (url.includes('/games')) return errRes(429); await sleep(30); throw netErr('ECONNRESET'); });
+  const slow = net.getJSON(h + 'low').catch(e => e);
+  await sleep(5);
+  await assert.rejects(net.getJSON(h + 'games', {}, 1000, 1), e => e.status === 429);
+  const e = await slow;
+  assert.strictEqual(e.tries, 1); assert.strictEqual(calls.length, 2);
+});
+
+test('RL-04: a 200 whose body is not JSON says "unreadable data" and is not retried', async () => {
+  const calls = setup(async () => ({ ok: true, status: 200, headers: { get: () => null }, json: async () => JSON.parse('<html>') }));
+  await assert.rejects(net.getJSON('https://site.api.espn.com/html'), e => e.unreadable === true && e.code === 'EBADJSON' && /unreadable data/.test(e.message) && !e.net);
+  assert.strictEqual(calls.length, 1);
+});
+
+test('BR2-04: Retry-After: 0 still cools down (the usual backoff applies)', async () => {
+  const calls = setup(async () => errRes(429, '0'));
+  await assert.rejects(net.getJSON('https://api.elections.kalshi.com/z'), e => e.status === 429 && e.retryInMs === 40);
+  assert.ok(net.hostState()['api.elections.kalshi.com'].cooldownMs > 0);
+  await assert.rejects(net.getJSON('https://api.elections.kalshi.com/z2'), e => e.backoff === true);
+  assert.strictEqual(calls.length, 1);
+});
+
+test('RL-08: a fractional priority runs ahead of prio 0 but stays in the low lane', async () => {
+  const order = [];
+  setup(async url => { order.push(url.split('/').pop()); await sleep(10); return okRes({}); });
+  const h = 'https://api.elections.kalshi.com/';
+  await Promise.all([net.getJSON(h + 'a'), net.getJSON(h + 'b'), net.getJSON(h + 'c'), net.getJSON(h + 'live', {}, 1000, 0.5)]);
+  assert.deepStrictEqual(order, ['a', 'live', 'b', 'c']);
 });

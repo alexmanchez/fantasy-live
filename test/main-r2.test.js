@@ -7,24 +7,31 @@ const Module = require('module'), fs = require('fs'), os = require('os'), path =
 const net = require('../net');
 
 const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'fl-r2-'));
-let cookies = [], readyCb = null, cookieHang = false; const handlers = {}, sent = [];
+let readyCb = null, cookieHang = false; const handlers = {}, sent = [];
+const wcOn = {};   // the main window's webContents listeners, by event
+// The app reads the cookie jar once and again only after a cookie change (RL-12): assigning `cookies` here counts as that change.
+let jar = [], ckReads = 0, ckChanged = null;
+Object.defineProperty(globalThis, 'cookies', { configurable: true, get: () => jar, set: v => { jar = v; try { M.ckDirty(); } catch {} } });
 const noop = () => {};
 const electron = {
   app: { whenReady: () => ({ then: cb => { readyCb = cb; } }), on: noop, quit: noop, getPath: () => userData, setPath: noop, setAppUserModelId: noop, requestSingleInstanceLock: () => true },
-  BrowserWindow: function () { this.webContents = { on: noop, setWindowOpenHandler: noop, send: noop }; this.setMenuBarVisibility = noop; this.loadFile = noop; this.isDestroyed = () => false; },
+  BrowserWindow: function () { this.webContents = { on: (ev, f) => { wcOn[ev] = f; }, setWindowOpenHandler: noop, send: noop }; this.setMenuBarVisibility = noop; this.loadFile = noop; this.isDestroyed = () => false; },
   ipcMain: { handle: (n, f) => { handlers[n] = f; } },
-  session: { fromPartition: () => ({ cookies: { get: () => (cookieHang ? new Promise(() => {}) : Promise.resolve(cookies)), on: noop }, clearStorageData: async () => {} }) },
+  session: { fromPartition: () => ({ cookies: { get: () => { ckReads++; return cookieHang ? new Promise(() => {}) : Promise.resolve(cookies); }, on: (ev, f) => { if (ev === 'changed') ckChanged = f; } }, clearStorageData: async () => {} }) },
   Notification: { isSupported: () => false }, shell: {}, Menu: { setApplicationMenu: noop }
 };
 const orig = Module.prototype.require;
 Module.prototype.require = function (n) { return n === 'electron' ? electron : orig.apply(this, arguments); };
 const file = path.join(__dirname, '..', 'main.js');
 const src = fs.readFileSync(file, 'utf8') + `
-module.exports = { buildSnapshot, kickAll, loadCfg, saveCfg, resetLeagueData, SRC, WD, mkLoop, tick, LOOPS, loadKalshi, propsForGame, propsCached, propCache, pmFor, pmCache, pmPropsCached, pmPropCache,
+module.exports = { ckDirty, espnBad, espnSettle, sweepCaches, sendSnap, FAIL, buildSnapshot, kickAll, loadCfg, saveCfg, resetLeagueData, SRC, WD, mkLoop, tick, LOOPS, loadKalshi, propsForGame, propsCached, propCache, pmFor, pmCache, pmPropsCached, pmPropCache,
   tickReal: () => realTick(), feed, feedChange, ringAdd, ringUpdate, matchPlay, tdRole, playRing, ud, pickTeam,
-  getCfg: () => ({ ...cfg }), state: () => ({ busy }), setWin: w => { win = w; }, hook: fn => { buildSnapshot = fn; }, unhook: () => { buildSnapshot = realBuild; },
-  focus: v => { focusTid = v; },
-  hardReset: () => { resetLeagueData('test'); nflC = null; kalC = null; for (const k in SRC) Object.assign(SRC[k], { ok: true, lastOk: null, err: null }); curSwid = null; feedPrimed = true; feedWeek = null; feed.length = 0; },
+  getCfg: () => ({ ...cfg }), mhSize: () => Object.keys(mhCache).length, state: () => ({ busy }), setWin: w => { win = w; }, hook: fn => { buildSnapshot = fn; }, unhook: () => { buildSnapshot = realBuild; },
+  focus: v => { focusTid = v; }, nflHostSet: i => { nflHost = i; }, kal: () => ({ kalUse, kalFails }), T_KAL, T_KAL_ALT,
+  // makes every current run of failures look sustained (old enough, enough runs): the next failing run then marks its source as failing
+  age: (ms = 120000) => { for (const o of [...Object.values(SRC), ...Object.values(espnBad)]) if (o.failAt) { o.failAt -= ms; o.fails += 3; } },
+  heartbeatDue: () => { sentAt -= HEARTBEAT_MS; },
+  hardReset: () => { resetLeagueData('test'); nflC = null; kalC = null; for (const k in SRC) Object.assign(SRC[k], { ok: true, lastOk: null, err: null, fails: 0, failAt: 0 }); kalUse = 0; kalFails = 0; ckDirty(); curSwid = null; feedPrimed = true; feedWeek = null; feed.length = 0; },
   stop: () => { loopsOn = false; clearTimeout(timer); tick = async () => {}; for (const k in LOOPS) clearTimeout(LOOPS[k].timer); } };
 const realBuild = buildSnapshot, realTick = tick;`;
 const m = new Module(file); m.filename = file; m.paths = Module._nodeModulePaths(path.dirname(file)); m._compile(src, file);
@@ -314,9 +321,53 @@ test('loadKalshi: the second host is only tried after a network error or timeout
   assert.deepStrictEqual(hosts, ['api.elections.kalshi.com']);
   await assert.rejects(run(() => bad(500)), e => e.status === 500);
   assert.deepStrictEqual(hosts, ['api.elections.kalshi.com']);
-  const ev = await run(url => { if (/api\.elections/.test(url)) throw new TypeError('fetch failed'); return ok({ events: [{ event_ticker: 'E' }] }); });
-  assert.deepStrictEqual(hosts, ['api.elections.kalshi.com', 'external-api.kalshi.com']); assert.strictEqual(ev[0].event_ticker, 'E');
+  assert.strictEqual(M.kal().kalFails, 0, 'an HTTP answer is not a connection failure');
   restoreFetch();
+});
+
+test('RL-05: the second Kalshi host is tried only after 3 failed runs in a row, with one short attempt, and is remembered while it works', async () => {
+  const P = 'api.elections.kalshi.com', X = 'external-api.kalshi.com', hosts = [], ro = { ...net.opts };
+  Object.assign(net.opts, { retryMinMs: 1, retryMaxMs: 2 });
+  let primaryDown = true, altOk = true;
+  globalThis.fetch = async url => {
+    const h = new URL(url).host; hosts.push(h);
+    if (h === P) { if (primaryDown) throw new TypeError('fetch failed'); return ok({ events: [{ event_ticker: 'P' }] }); }
+    return altOk ? ok({ events: [{ event_ticker: 'X' }] }) : ok({ error: 'not this API' });
+  };
+  const run = () => { hosts.length = 0; return M.loadKalshi(); };
+  net.reset(); M.hardReset();
+  await assert.rejects(run(), e => e.net === true); assert.deepStrictEqual(hosts, [P, P], 'first failure: the primary (one retry) only');
+  await assert.rejects(run(), e => e.net === true); assert.deepStrictEqual(hosts, [P, P]);
+  let ev = await run();
+  assert.deepStrictEqual(hosts, [P, X], 'third failed run in a row: one attempt at the second host'); assert.strictEqual(ev[0].event_ticker, 'X');
+  ev = await run(); assert.deepStrictEqual(hosts, [X], 'the host that works is asked first'); assert.strictEqual(ev[0].event_ticker, 'X');
+  // the second host answers with something that is not the API: not trusted, back to the primary, its failure is the one reported
+  altOk = false;
+  await assert.rejects(run(), e => e.net === true); assert.deepStrictEqual(hosts, [X, P]);
+  assert.strictEqual(M.kal().kalUse, 0);
+  // the primary recovers: the count starts again
+  primaryDown = false; ev = await run(); assert.deepStrictEqual(hosts, [P]); assert.strictEqual(ev[0].event_ticker, 'P'); assert.strictEqual(M.kal().kalFails, 0);
+  // worst case of one run (primary: 2 attempts + pause, second host: 1 short attempt) stays under the kalshi loop watchdog
+  assert.ok(2 * M.T_KAL + ro.retryMaxMs + M.T_KAL_ALT < M.WD.loops.kalshi);
+  Object.assign(net.opts, ro); restoreFetch();
+});
+
+test('RL-06: every loop watchdog is longer than the longest legitimate run of that loop', () => {
+  const two = ms => 2 * ms + net.opts.retryMaxMs, L = M.WD.loops;
+  assert.ok(L.fa > 6 * (two(15000) + 150), 'free agents: 6 requests in sequence');
+  assert.ok(L.nfl > 2 * two(6000), 'scoreboard: both hosts');
+  assert.ok(L.meta > 2 * two(8000), 'league meta + pro schedule');
+  assert.ok(L.score > two(7000) + 2 * two(8000), 'scoreboard, after a first meta load');
+});
+
+test('RL-06: a run the watchdog gave up on cannot write when it comes back late', async () => {
+  let release, wrote = 0;
+  const L = M.mkLoop(async alive => { await new Promise(r => { release = r; }); if (alive()) wrote++; }, () => 100000, 'test', () => 40);
+  L.go(); await sleep(100);
+  assert.strictEqual(L.busy, false);
+  release(); await sleep(10);
+  assert.strictEqual(wrote, 0);
+  L.go(); release(); await L.p; assert.strictEqual(wrote, 1, 'a run inside its limit writes as usual');
 });
 
 // ---------- BR2-01: ESPN payload shapes ----------
@@ -326,6 +377,8 @@ test('ESPN: a 200 with the wrong shape is a failure and the last good data stays
   // mStatus view without teams
   mode.fantasy = { default: { status: { messages: ['maintenance'] }, score: L100.score } };
   await M.LOOPS.meta.go(); s = await M.buildSnapshot();
+  assert.strictEqual(s.sources.espn.ok, true, 'one bad answer is not a failing source yet (RL-01)'); assert.ok(s.me && s.teams.length === 4, 'and the last good data stays');
+  M.age(); await M.LOOPS.meta.go(); s = await M.buildSnapshot();
   assert.strictEqual(s.sources.espn.ok, false); assert.strictEqual(s.sources.espn.err, 'ESPN returned incomplete data');
   assert.ok(s.me && s.league.length === 2 && s.teams.length === 4, 'last good data stays'); assert.strictEqual(s.stale, true); assert.strictEqual(s.auth, 'ok');
   await M.LOOPS.score.go(); s = await M.buildSnapshot(); assert.strictEqual(s.sources.espn.ok, false, 'a good scoreboard does not hide a bad league payload');
@@ -334,7 +387,7 @@ test('ESPN: a 200 with the wrong shape is a failure and the last good data stays
   await M.LOOPS.meta.go(); s = await M.buildSnapshot(); assert.strictEqual(s.sources.espn.err, 'ESPN returned incomplete data'); assert.strictEqual(s.teams.length, 4);
   // scoreboard: {} or no matchups for the current period after a good load
   mode.fantasy = { default: { status: L100.status, score: {} } };
-  await M.LOOPS.score.go(); s = await M.buildSnapshot(); assert.strictEqual(s.sources.espn.err, 'ESPN returned incomplete data'); assert.ok(s.me && s.league.length === 2);
+  await M.LOOPS.meta.go(); await M.LOOPS.score.go(); M.age(); await M.LOOPS.score.go(); s = await M.buildSnapshot(); assert.strictEqual(s.sources.espn.err, 'ESPN returned incomplete data'); assert.ok(s.me && s.league.length === 2);
   mode.fantasy = { default: { status: L100.status, score: { schedule: [] } } };
   await M.LOOPS.score.go(); s = await M.buildSnapshot(); assert.strictEqual(s.sources.espn.ok, false); assert.ok(s.me);
   // a good answer recovers
@@ -376,7 +429,8 @@ test('watchdog: busy never stays true past the limit; a failed build repeats the
   await M.tickReal(); assert.strictEqual(sent.length, 1);
   M.hook(() => { throw new Error('boom'); });
   await M.tickReal();
-  const last = sent[sent.length - 1];
+  assert.ok(sent.every(x => typeof x === 'string'), 'snapshots travel as one JSON string (RL-03)');
+  const last = JSON.parse(sent[sent.length - 1]);
   assert.strictEqual(sent.length, 2); assert.ok(last.games.length === 1 && last.me.id === 1, 'the previous data is still there');
   assert.ok(last.errors.length === 1 && /problem/.test(last.errors[0])); assert.ok(last.seq > 41);
   M.hook(() => new Promise(() => {})); await M.tickReal(); assert.strictEqual(M.state().busy, false); assert.strictEqual(sent.length, 3);
@@ -408,11 +462,92 @@ test('config: when both files are unreadable the defaults load and one banner me
   set({ leagueId: 100, teamId: 0 });
 });
 
+// ---------- BR-05: Sign out leaves no cookie in config.json or config.json.bak, and the backup never signs anyone in ----------
+test('BR-05: a legacy cookie is gone from config.json and config.json.bak after Sign out', async () => {
+  const f = path.join(userData, 'config.json'), legacy = { leagueId: 100, season: 0, espn_s2: 'LEGACY-S2-COOKIE', swid: '{LEGACY-SWID}' };
+  const onDisk = () => ['config.json', 'config.json.bak', 'config.json.tmp'].filter(n => fs.existsSync(path.join(userData, n))).map(n => fs.readFileSync(path.join(userData, n), 'utf8')).join('\n');
+  // a backup written by an older version is a plain copy, cookie included
+  fs.writeFileSync(f, JSON.stringify(legacy)); fs.writeFileSync(f + '.bak', JSON.stringify(legacy));
+  M.loadCfg(); assert.strictEqual(M.getCfg().espn_s2, 'LEGACY-S2-COOKIE', 'the legacy cookie still signs the user in from config.json');
+  await M.saveCfg(); await M.saveCfg();
+  assert.ok(!/LEGACY/.test(fs.readFileSync(f + '.bak', 'utf8')), 'a settings save never copies a cookie into the backup');
+  assert.strictEqual(JSON.parse(fs.readFileSync(f + '.bak', 'utf8')).leagueId, 100, 'the backup still holds the settings');
+  fs.writeFileSync(f + '.bak', JSON.stringify(legacy));   // the old-version backup again, then Sign out
+  await handlers.logout();
+  assert.ok(!/LEGACY/.test(onDisk()), 'no cookie left in any settings file');
+  assert.strictEqual(M.getCfg().espn_s2, ''); assert.strictEqual(JSON.parse(fs.readFileSync(f, 'utf8')).leagueId, 100, 'settings survive Sign out');
+  // a backup that cannot be parsed does not keep whatever it holds: Sign out replaces it (or deletes it when config.json is unreadable too)
+  fs.writeFileSync(f + '.bak', '{"espn_s2":"LEGACY-S2-COOKIE", "swid": "{LEG');
+  await handlers.logout();
+  assert.ok(!/LEGACY/.test(onDisk())); JSON.parse(fs.readFileSync(f + '.bak', 'utf8'));
+});
+
+test('BR-05: the config.json.bak fallback never brings a cookie back', async () => {
+  const f = path.join(userData, 'config.json');
+  fs.writeFileSync(f, '{"leagueId": 77, "espn_s2": "LEGA');   // unreadable
+  fs.writeFileSync(f + '.bak', JSON.stringify({ leagueId: 4242, season: 0, espn_s2: 'LEGACY-S2-COOKIE', swid: '{LEGACY-SWID}' }));
+  M.loadCfg();
+  assert.strictEqual(M.getCfg().leagueId, 4242, 'settings come from the backup');
+  assert.strictEqual(M.getCfg().espn_s2, ''); assert.strictEqual(M.getCfg().swid, '');
+  fresh(F, null); const s = await M.buildSnapshot();
+  assert.strictEqual(s.auth, 'signedOut', 'the backup did not sign the user in');
+  fs.rmSync(f, { force: true }); fs.rmSync(f + '.bak', { force: true }); M.loadCfg(); set({ leagueId: 100, teamId: 0 });
+});
+
+// ---------- BR-09: ids from the renderer are checked before they reach a URL, a cache or the system browser ----------
+test('BR-09: mhist, player, gamelog, drive, history and open refuse a malformed argument without a request', async () => {
+  const realFetch = globalThis.fetch, urls = []; globalThis.fetch = async (u, o) => { urls.push(String(u)); return realFetch(u, o); };
+  const opened = []; electron.shell.openExternal = u => { opened.push(u); };
+  try {
+    for (const t of ['../../../portfolio/balance?x=', 'KXNFLGAME-..', '__proto__', '', null, 7]) assert.deepStrictEqual(await handlers.mhist({}, t), []);
+    for (let i = 0; i < 500; i++) await handlers.mhist({}, 'junk-' + i);
+    assert.deepStrictEqual(await handlers.player({}, '12/../../x'), { error: 'bad id' });
+    assert.deepStrictEqual(await handlers.player({}, 1e21), { error: 'bad id' });
+    assert.deepStrictEqual(await handlers.gamelog({}, '5?x=1'), { error: 'bad id', rows: [] });
+    assert.strictEqual(urls.length, 0, 'nothing was requested: ' + urls[0]);
+    assert.strictEqual(await handlers.drive({}, '__proto__', 1), null); assert.strictEqual(await handlers.drive({}, { a: 1 }, 1), null); assert.strictEqual(await handlers.drive({}, 'nope', 1), null);
+    assert.strictEqual(await handlers.history({}, '__proto__'), null); assert.strictEqual(await handlers.history({}, null), null);
+    for (const u of ['https://user:pass@espn.com/', 'https://example.com/', 'http://espn.com/', 'file:///etc/passwd', 'ms-settings:', null, {}]) await handlers.open({}, u);
+    assert.deepStrictEqual(opened, [], 'no link outside the allow-list was opened');
+    await handlers.open({}, 'https://www.espn.com/nfl/'); assert.deepStrictEqual(opened, ['https://www.espn.com/nfl/']);
+    // a well-formed ticker is fetched, with the ticker in the path as given
+    await handlers.mhist({}, 'KXNFLGAME-26DEC13AAABBB-AAA');
+    assert.ok(urls.length > 0 && urls.every(u => u.startsWith('https://api.elections.kalshi.com/trade-api/v2/series/KXNFLGAME/markets/KXNFLGAME-26DEC13AAABBB-AAA/candlesticks?')), urls[0]);
+  } finally { globalThis.fetch = realFetch; delete electron.shell.openExternal; }
+});
+
+test('BR-09: the candle cache stays bounded however many tickers are asked for', async () => {
+  const realFetch = globalThis.fetch; globalThis.fetch = async () => ({ ok: true, status: 200, headers: { get: () => null }, json: async () => ({ candlesticks: [] }) });
+  try {
+    net.reset();
+    await Promise.all(Array.from({ length: 700 }, (_, i) => handlers.mhist({}, 'KXNFLGAME-26DEC13AAABBB-T' + i)));
+    for (let i = 0; i < 50; i++) await handlers.mhist({}, 'KXNFLGAME-26DEC13AAABBB-U' + i);
+    assert.ok(M.mhSize() <= 301, 'cache entries: ' + M.mhSize());
+  } finally { globalThis.fetch = realFetch; net.reset(); }
+});
+
+// ---------- BR-10: a crashed renderer is reloaded, but not in a loop ----------
+test('BR-10: render-process-gone reloads the window, at most 3 times in a minute, and never after a clean exit', async () => {
+  let reloads = 0; M.setWin({ isDestroyed: () => false, webContents: { reload: () => { reloads++; }, send: noop } });
+  try {
+    const gone = wcOn['render-process-gone']; assert.strictEqual(typeof gone, 'function');
+    gone({}, { reason: 'clean-exit' }); await sleep(650); assert.strictEqual(reloads, 0);
+    gone({}, { reason: 'crashed' }); await sleep(650); assert.strictEqual(reloads, 1);
+    for (let i = 0; i < 5; i++) gone({}, { reason: 'oom' });
+    await sleep(650); assert.strictEqual(reloads, 3, 'the fourth and later crashes within a minute are not reloaded');
+  } finally { M.setWin(null); }
+});
+
+test('cfg:set refuses a league id that is not a safe integer (BR-09)', () => {
+  const before = M.getCfg().leagueId;
+  for (const v of [1e21, 1e12, -5, 1.5, '1e21']) assert.strictEqual(set({ leagueId: v }).leagueId, before, String(v));
+});
+
 test('NFL scores: a 403 from one ESPN host falls back to the other and is never called a sign-in problem', async () => {
   const real = globalThis.fetch, hits = [];
   try {
     globalThis.fetch = async url => { if (/\/sports\/football\/nfl\/scoreboard/.test(url)) { hits.push(new URL(url).host); return /site\.api\.espn\.com/.test(url) ? bad(403) : ok({ events: [] }); } return real(url); };
-    fresh(L100, A);
+    fresh(L100, A); M.nflHostSet(0);
     await M.LOOPS.nfl.go();
     assert.deepStrictEqual(hits, ['site.api.espn.com', 'site.web.api.espn.com']);
     assert.strictEqual(M.SRC.nfl.ok, true, 'the other host answered');
@@ -421,8 +556,47 @@ test('NFL scores: a 403 from one ESPN host falls back to the other and is never 
     // both hosts refuse: the source fails with a message about scores, and auth is untouched
     globalThis.fetch = async url => (/\/sports\/football\/nfl\//.test(url) ? bad(403) : real(url));
     net.reset(); await M.LOOPS.nfl.go();
+    assert.strictEqual(M.SRC.nfl.ok, true, 'one failed run is silent (RL-01)');
+    M.age(); await M.LOOPS.nfl.go();
     assert.strictEqual(M.SRC.nfl.ok, false);
     assert.ok(!/sign-in/.test(M.SRC.nfl.err), M.SRC.nfl.err);
     assert.match(M.SRC.nfl.err, /403/);
   } finally { globalThis.fetch = real; }
+});
+
+// ---------- package C: snapshot transport ----------
+test('RL-03: an unchanged snapshot is not sent again until the heartbeat; a change, or a page that just loaded, is sent at once', async () => {
+  const out = [];
+  M.setWin({ isDestroyed: () => false, webContents: { send: (c, d) => out.push(d) } });
+  const mk = (seq, act) => ({ seq, t: Date.now(), errors: [], buildMs: seq % 7, me: { id: 1, act }, sources: { espn: { ok: true, lastOk: Date.now() + seq, err: null, backoff: false } } });
+  const a = mk(500, 10);
+  M.sendSnap(a, true);
+  assert.strictEqual(out.length, 1); assert.strictEqual(typeof out[0], 'string');
+  assert.deepStrictEqual(JSON.parse(out[0]), a, 'the string is the whole snapshot, seq / t / lastOk included');
+  assert.strictEqual(a.seq, 500, 'the snapshot object itself is left as it was');
+  M.sendSnap(mk(501, 10)); M.sendSnap(mk(502, 10));
+  assert.strictEqual(out.length, 1, 'only seq, t, buildMs and lastOk changed: nothing to send');
+  M.sendSnap(mk(503, 10.1));
+  assert.strictEqual(out.length, 2); assert.strictEqual(JSON.parse(out[1]).seq, 503, 'seq skips the builds that were not sent');
+  const s = mk(504, 10.1); s.sources.espn.ok = false;
+  M.sendSnap(s); assert.strictEqual(out.length, 3, 'a source changing state is a change');
+  M.sendSnap(mk(505, 10.1)); assert.strictEqual(out.length, 4);
+  M.sendSnap(mk(506, 10.1)); assert.strictEqual(out.length, 4);
+  M.sendSnap(mk(507, 10.1), true); assert.strictEqual(out.length, 5, 'forced (the page has just loaded)');
+  M.heartbeatDue(); M.sendSnap(mk(508, 10.1));
+  assert.strictEqual(out.length, 6, 'heartbeat: at least one snapshot every 5 s');
+  M.setWin(null);
+});
+
+test('RL-03: two builds of an idle league are the same snapshot, so the second is not sent', async () => {
+  set({ leagueId: 100, teamId: 0 }); fresh(F, A);
+  const out = [];
+  M.setWin({ isDestroyed: () => false, webContents: { send: (c, d) => out.push(d) } });
+  await load(); const a = await M.buildSnapshot();
+  M.sendSnap(a, true); assert.strictEqual(out.length, 1);
+  await sleep(30);
+  const b = await M.buildSnapshot();
+  assert.ok(b.seq > a.seq && b.t > a.t);
+  M.sendSnap(b); assert.strictEqual(out.length, 1, 'nothing changed but seq, t, buildMs and lastOk');
+  M.setWin(null);
 });

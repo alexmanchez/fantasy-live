@@ -6,6 +6,11 @@ contextBridge.exposeInMainWorld('fl', {
   focus: tid => ipcRenderer.invoke('focus', tid),
   gamelog: id => ipcRenderer.invoke('gamelog', id),
   mhist: t => ipcRenderer.invoke('mhist', t),
+  // faopen(id): a free agent's (or any D/ST's) page is open, the main process adds him to each snapshot as faPlayer; faopen(null) closes it.
+  faopen: id => ipcRenderer.invoke('faopen', id),
+  // faview(): the Free agents tab or a free agent's page is on screen. Sent when it comes up and once a minute while it stays up; the main
+  // process polls Kalshi for the games only free agents play in for 5 minutes after the last call, and not at all otherwise.
+  faview: () => ipcRenderer.invoke('faview'),
   player: id => ipcRenderer.invoke('player', id),
   history: gid => ipcRenderer.invoke('history', gid),
   login: () => ipcRenderer.invoke('login'),

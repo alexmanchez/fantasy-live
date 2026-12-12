@@ -47,12 +47,17 @@ const BOUNDS = {
   td: { max: 6, maxMean: 2.5 },
 };
 const MIN_RUNGS = 2;                     // informative rungs needed before a ladder may set a stat's mean
-const INFO_LO = 0.01, INFO_HI = 0.99;    // a rung priced outside this says nothing about the shape
+const INFO_LO = 0.01, INFO_HI = 0.99;    // a rung priced at or outside these says nothing about the shape (a 99c rung is as good as settled)
 const SINGLE_MAX = 0.85;                 // one "1+" rung above this would imply a Poisson mean of 1.9+ TDs from a single price: not trusted
 const WIDE_WEIGHT = 0.4;                 // a quote wider than 10c counts this much against a tight quote at the same strike
 const GOOD_RUNGS = { cont: 3, count: 2 }; // informative rungs per fitted stat for quality 'good'
 const LEFT_TAIL = 0.15;                  // mass below the lowest rung beyond which the lower tail is a normal fit, not a line to zero
 const ONE_SIDED = 0.15;                  // a ladder entirely in one tail (lowest rung under 15% likely, or highest over 85%) does not bracket the bulk
+// The unpriced remainder still to come (ESPN's projection x time left) is uncertain too: its sd is REST_SD x sqrt(|points|), so it shrinks
+// with the game time left. Judgment calls: turnovers are roughly Poisson at 2 points each (a quarterback's remainder is mostly
+// turnovers and some rushing); a skill player's unpriced yards and catches run wider per point.
+const REST_SD = { QB: 1.4, RB: 1.8, WR: 1.8, TE: 1.8 }, REST_SD_DEF = 1.8;
+const MKT_SHARE = 0.5;                   // the market must price at least this share of the points still to come, else 'thin'
 const MIN_SPAN = 0.5;                    // yards: the rungs must also cover this much probability (lowest minus highest survival), else 'thin'
 
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
@@ -144,7 +149,7 @@ function scan(ladder, kind, ser, cur0) {
     e.s += r.p * wt; e.w += wt; if (live) { e.live++; if (wide) e.wide++; if (r.src === 'mid') e.tight++; }
     by.set(r.t, e);
   }
-  const inf = [...by.values()].filter(e => e.t > cur && e.live > 0 && e.s / e.w >= INFO_LO && e.s / e.w <= INFO_HI);
+  const inf = [...by.values()].filter(e => e.t > cur && e.live > 0 && e.s / e.w > INFO_LO && e.s / e.w < INFO_HI);
   const nInf = inf.length, nWide = inf.filter(e => e.wide === e.live).length;
   const single = kind === 'count' && nInf === 1 && inf[0].t === 1 && inf[0].tight > 0 && inf[0].s / inf[0].w <= SINGLE_MAX;
   let rs = [...by.values()].map(e => ({ t: e.t, p: e.s / e.w, w: e.w })).sort((x, y) => x.t - y.t);
@@ -276,14 +281,17 @@ function ptsOf(o, ids, w) {
  * @param opt    { w: weights (weightsFrom), slot/pos: the player's lineup slot id / position (per-slot scoring overrides),
  *               act, proj, frac, a: {st, ap}, pr: {st, ap} }
  *               act/proj = ESPN totals; frac = share of the game left (1 pre-game);
- *               a / pr = ESPN actual / projected stat + appliedStat maps (by stat id)
+ *               a / pr = ESPN actual / projected stat + appliedStat maps (by stat id), each optionally with neg: the sum of
+ *               that entry's negative appliedStats (pickStats builds all three)
  * @returns { mean, floor, ceil, p10, p90, cov: [labels of market-fitted stats], coverage: [{ key, label, src: 'market'|'espn', n, nWide, reason? }],
- *            quality: 'good'|'thin', det } or null when no stat could be fitted from the market.
+ *            quality: 'good'|'thin', tdOnly (only touchdown ladders were fitted), mktShare (share of the points still to come that the
+ *            market prices, 0..1), det } or null when no stat could be fitted from the market. mean is exact (not simulated); the range
+ *            includes the spread of the ESPN-sourced remainder (det.rest.sd).
  *            floor/ceil are the 10th/90th percentiles (same numbers as p10/p90), not bounds.
  */
 function project(items, opt) { return build(items, opt).r; }
 // Plain-English reason a stat's ladder was not used, for mktSkip.
-const SKIP_WORDS = r => (/fewer than/.test(r) ? 'only one price point' : /implausible/.test(r) ? 'implausible' : /no fit/.test(r) ? 'implausible' : r);
+const SKIP_WORDS = r => (/fewer than/.test(r) ? 'only one price point' : /implausible/.test(r) ? 'implausible' : /no fit/.test(r) ? 'implausible' : /low end/.test(r) ? 'prices only cover the low end' : r);
 function build(items, opt) {
   const w = weightsFor(opt.w, opt.slot, opt.pos);
   const dists = [], keys = [], raws = [], fitted = [], espn = [], seen = new Set(), skip = [];
@@ -308,6 +316,9 @@ function build(items, opt) {
     if (!d) { out('no fit'); continue; }
     if (d.mean - sc.cur > B.maxMean) { out('implausible (expects ' + Math.round((d.mean - sc.cur) * 10) / 10 + ' more)'); continue; }
     const lowS = sc.rs.length ? sc.rs[0].p : 1, highS = sc.rs.length ? sc.rs[sc.rs.length - 1].p : 0;
+    // Yards whose highest strike is still very likely reached: the ladder only says "more than that", and the fitted tail undershoots
+    // badly (rungs 10+ at 95% and 15+ at 92% read 22 yards where ESPN says 60). The stat stays with ESPN.
+    if (S.kind === 'cont' && highS > 1 - ONE_SIDED) { out('prices only cover the low end'); continue; }
     const open = lowS < ONE_SIDED || highS > 1 - ONE_SIDED || (S.kind === 'cont' && lowS - highS < MIN_SPAN);   // the bulk is left to the fitted tails
     dists.push(d); keys.push(k); fitted.push({ ...cov, src: 'market', cur: sc.cur, open });
     // what we read off the ladder, for the breakdown view
@@ -326,10 +337,16 @@ function build(items, opt) {
   // If ESPN's projection has no per-stat detail we can't tell which part Kalshi already covers;
   // count none of it rather than double-count the whole projection.
   const hasPr = !!opt.pr && ids.some(id => (opt.pr.ap && opt.pr.ap[id] != null) || (opt.pr.st && opt.pr.st[id] != null));
-  const restProj = hasPr ? Math.max(0, (opt.proj || 0) - ptsOf(opt.pr, ids, w)) : 0;
+  // The remainder may be negative: interceptions and lost fumbles score below zero, and clamping it at 0 put every quarterback
+  // about 2 points too high (more in-game, once the points already lost were erased). It can not be lower than the negative-scoring
+  // stats themselves, so when the caller passes their sum (`neg` on a / pr, see negPts) a bigger gap is treated as a mismatch
+  // between ESPN's total and its per-stat detail, not as lost points.
+  const floorOf = o => (o && typeof o.neg === 'number' ? Math.min(0, o.neg) - 0.05 : -Infinity);
+  const restProj = hasPr ? Math.max(floorOf(opt.pr), (opt.proj || 0) - ptsOf(opt.pr, ids, w)) : 0;
   // A stat the market says is already reached but ESPN has not counted yet (ESPN lag) still scores.
   const lag = espn.reduce((a, e) => a + Math.max(0, e.cur - e.espnCur) * unitOf(e.key), 0);
-  const rest = Math.max(0, (opt.act || 0) - ptsOf(opt.a, ids, w)) + restProj * frac + lag;
+  const restAct = Math.max(floorOf(opt.a), (opt.act || 0) - ptsOf(opt.a, ids, w));
+  const rest = restAct + restProj * frac + lag;
 
   const n = keys.length;
   const C = keys.map((a, i) => keys.map((b, j) => (i === j ? 1 : RHO[[a, b].sort().join('|')] || 0)));
@@ -337,13 +354,20 @@ function build(items, opt) {
   const rand = rng(hash(keys.join("|"))); // fixed seed per stat set: stable numbers, and ESPN-side changes shift the result exactly
   const z = new Array(n), out = new Float64Array(N_SIMS);
   const xs = keys.map(() => new Float64Array(N_SIMS));
-  let sum = 0;
+  // The unpriced part still to come is not a constant: it is drawn around its mean (lognormal, so yards and catches stay above zero
+  // and turnover points below it), from its own stream so the market draws do not move. Without it a player priced on touchdowns only
+  // got a "likely range" that was touchdown variance alone.
+  const toCome = restProj * frac, restSd = (REST_SD[opt.pos] || REST_SD_DEF) * Math.sqrt(Math.abs(toCome));
+  const noisy = Math.abs(toCome) >= 0.05, lnS2 = noisy ? Math.log(1 + restSd * restSd / (toCome * toCome)) : 0, lnS = Math.sqrt(lnS2);
+  const rand2 = rng(hash(keys.join('|') + '#rest'));
+  const restDraw = () => { const u1 = Math.max(1e-12, rand2()), u2 = rand2(); return toCome * Math.exp(lnS * Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2) - lnS2 / 2); };
+  const fixed = rest - toCome;
   for (let s = 0; s < N_SIMS; s++) {
     for (let i = 0; i < n; i++) { // Box-Muller
       const u1 = Math.max(1e-12, rand()), u2 = rand();
       z[i] = Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
     }
-    let pts = rest;
+    let pts = noisy ? fixed + restDraw() : rest;
     for (let i = 0; i < n; i++) {
       let c = 0;
       for (let j = 0; j <= i; j++) c += L[i][j] * z[j];
@@ -351,15 +375,19 @@ function build(items, opt) {
       xs[i][s] = x;
       pts += unit[i] * x;
     }
-    out[s] = pts; sum += pts;
+    out[s] = pts;
   }
+  // The mean is exact (the remainder plus each fitted distribution's own mean); the simulation only gives the percentiles. A mean
+  // read off 4,000 draws with a fixed seed carried the same sampling error for every player with the same ladders (about +0.3).
+  const mktPts = keys.map((k, i) => unit[i] * dists[i].mean);
+  const mean = rest + mktPts.reduce((a, b) => a + b, 0);
   out.sort();
   const r1 = x => Math.round(x * 10) / 10;
   const q = (arr, f) => arr[Math.min(arr.length - 1, Math.floor(f * arr.length))];
   // ---- breakdown for the Market tab ----
   const stats = keys.map((k, i) => {
     const S = STATS[k], a = xs[i];
-    let m = 0; for (let s = 0; s < N_SIMS; s++) m += a[s]; m /= N_SIMS;
+    const m = dists[i].mean;
     const sorted = Float64Array.from(a).sort();
     const cont = S.kind === 'cont';
     const rungs = raws[i].rungs.map(r => {
@@ -367,7 +395,9 @@ function build(items, opt) {
       let c = 0; for (let s = 0; s < N_SIMS; s++) if (a[s] >= thr) c++;
       return { ...r, model: Math.round(c / N_SIMS * 1000) / 1000 };
     });
-    return { key: k, label: S.label, kind: S.kind, src: 'market', n: raws[i].n, unit: Math.round(unit[i] * 1000) / 1000, cur: raws[i].cur, exp: Math.round(m * (cont ? 1 : 100)) / (cont ? 1 : 100), lo: Math.round(q(sorted, 0.1)), hi: Math.round(q(sorted, 0.9)), pts: r1(m * unit[i]), rungs };
+    return { key: k, label: S.label, kind: S.kind, src: 'market', n: raws[i].n, unit: Math.round(unit[i] * 1000) / 1000, cur: raws[i].cur, exp: Math.round(m * (cont ? 1 : 100)) / (cont ? 1 : 100), lo: Math.round(q(sorted, 0.1)), hi: Math.round(q(sorted, 0.9)), pts: r1(m * unit[i]), rungs,
+      // ESPN's own full-game projection of this stat, in league points (null when ESPN sent no per-stat detail)
+      espn: hasPr ? r1(ptsOf(opt.pr, S.ids, w)) : null, espnN: hasPr ? Math.round(S.ids.reduce((t, id) => t + ((opt.pr.st && opt.pr.st[id]) || 0), 0) * 100) / 100 : null };
   });
   const lo = q(out, 0.01), hi = Math.max(lo + 1, q(out, 0.99)), NB = 24, step = (hi - lo) / NB, bins = new Array(NB).fill(0);
   for (let s = 0; s < N_SIMS; s++) bins[clamp(Math.floor((out[s] - lo) / step), 0, NB - 1)]++;
@@ -376,15 +406,21 @@ function build(items, opt) {
   const det = {
     stats, corr, sims: N_SIMS,
     espnStats: espn.map(e => ({ key: e.key, label: e.label, n: e.n, reason: e.reason, cur: e.cur })),
-    rest: { act: r1(Math.max(0, (opt.act || 0) - ptsOf(opt.a, ids, w))), proj: r1(restProj), frac: Math.round(frac * 100) / 100, lag: r1(lag), pts: r1(rest), noDetail: !hasPr && (opt.proj || 0) > 0 },
+    rest: { act: r1(restAct), proj: r1(restProj), frac: Math.round(frac * 100) / 100, lag: r1(lag), pts: r1(rest), noDetail: !hasPr && (opt.proj || 0) > 0 },
     hist: { lo: r1(lo), step: Math.round(step * 100) / 100, bins },
     p: { p25: r1(q(out, 0.25)), p50: r1(q(out, 0.5)), p75: r1(q(out, 0.75)) },
   };
   const coverage = [...fitted, ...espn].map(e => ({ key: e.key, label: e.label, src: e.src, n: e.n, nWide: e.nWide, ...(e.reason ? { reason: e.reason } : {}) }));
   const nInf = fitted.reduce((a, e) => a + e.n, 0), nWide = fitted.reduce((a, e) => a + e.nWide, 0);
-  const thin = fitted.some(e => e.n < GOOD_RUNGS[STATS[e.key].kind] || e.open) || nWide * 2 > nInf;
-  const floor = r1(q(out, 0.1)), ceil = r1(q(out, 0.9));
-  return { r: { mean: r1(sum / N_SIMS), floor, ceil, p10: floor, p90: ceil, cov: keys.map(k => STATS[k].label), coverage, quality: thin ? 'thin' : 'good', det }, skip };
+  // How much of what is still to come the market prices. Touchdown ladders alone say nothing about yards and catches, so a projection
+  // resting only on them (or mostly on ESPN's remainder) is 'thin' however many rungs they have, and says so in tdOnly / mktShare.
+  const tdOnly = keys.every(k => k === 'td' || k === 'passTd');
+  const mktToCome = keys.reduce((a, k, i) => a + Math.max(0, unit[i] * (dists[i].mean - raws[i].cur)), 0), allToCome = mktToCome + Math.abs(toCome);
+  const mktShare = allToCome > 0.05 ? mktToCome / allToCome : 1;
+  const thin = fitted.some(e => e.n < GOOD_RUNGS[STATS[e.key].kind] || e.open) || nWide * 2 > nInf || tdOnly || mktShare < MKT_SHARE;
+  det.rest.sd = noisy ? r1(restSd) : 0;
+  const floor = r1(Math.min(q(out, 0.1), mean)), ceil = r1(Math.max(q(out, 0.9), mean));
+  return { r: { mean: r1(mean), floor, ceil, p10: floor, p90: ceil, cov: keys.map(k => STATS[k].label), coverage, quality: thin ? 'thin' : 'good', tdOnly, mktShare: Math.round(mktShare * 100) / 100, det }, skip };
 }
 
 // Memoized wrapper: identical inputs (same prices, stats, game fraction) reuse the last result.
@@ -404,4 +440,13 @@ function projectFull(items, opt) {
 }
 
 const STAT_IDS = [...new Set(KEYS.flatMap(k => STATS[k].ids))];
-module.exports = { project, projectCached, projectFull, weightsFrom, weightsFor, STAT_IDS, BOUNDS, _t: { ladderFor, scan, contDist, countDist, monotone, rung } };
+// Sum of the negative entries of an ESPN appliedStats map (interceptions, lost fumbles...): the lowest the unpriced remainder can be.
+const negPts = ap => { let s = 0; if (ap) for (const k in ap) if (typeof ap[k] === 'number' && ap[k] < 0) s += ap[k]; return s; };
+// The { st, ap, neg } maps project() wants from one ESPN stats entry ({ stats, appliedStats }), limited to the stats it prices.
+function pickStats(o) {
+  if (!o) return null;
+  const st = {}, ap = {};
+  for (const id of STAT_IDS) { if (o.stats && o.stats[id] != null) st[id] = o.stats[id]; if (o.appliedStats && o.appliedStats[id] != null) ap[id] = o.appliedStats[id]; }
+  return { st, ap, neg: negPts(o.appliedStats) };
+}
+module.exports = { project, projectCached, projectFull, weightsFrom, weightsFor, negPts, pickStats, STAT_IDS, STATS, BOUNDS, _t: { ladderFor, scan, contDist, countDist, monotone, rung } };

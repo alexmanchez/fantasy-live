@@ -48,8 +48,11 @@
     }
   },
   "devDependencies": {
-    "electron": "^33.2.0",
+    "electron": "^45.7.0",
     "electron-builder": "^26.18.0",
     "playwright-core": "^1.65.1"
+  },
+  "engines": {
+    "node": ">=22.12"
   }
 }

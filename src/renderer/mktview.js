@@ -2,11 +2,11 @@
    Publishes window.mktView = { render, select }, which state.js (setView) and main.js (the player click handler) call.
    The numbers come from p.mkt.det, computed by mktproj.js in the main process on every tick. */
 
-import { setH, $, esc, f1, RB, ageWords } from './core.js';
+import { setH, $, esc, f1, RB, ageWords, pct } from './core.js';
 import { S, view } from './state.js';
 import { allPlayers } from './players.js';
 import { emptyMsg } from './onboarding.js';
-import { fairOf, chanceTxt, isSleeper, SLEEPER_LBL, SLEEPER_TIP, skipLine } from './markets.js';
+import { fairOf, chanceTxt, isSleeper, itemLabel, SLEEPER_LBL, SLEEPER_TIP, skipLine } from './markets.js';
 import { termH } from './pop.js';
 
 const PVH = `<div class="pv-h"><h1>Projections</h1><span class="mut">Betting-market point forecasts for the players in this matchup.</span></div>`;
@@ -29,7 +29,7 @@ function recordMkt(d) {
   }
 }
 
-const pctS = x => x == null ? '–' : Math.round(x * 100) + '%';
+const pctS = pct;
 const sgn = x => (x > 0 ? '+' : '') + f1(x);
 
 function mktHist(det, mean, espn, avg) {
@@ -110,13 +110,14 @@ function mktEquation(p, m, d, espn, avg) {
     terms.push({ k: s.key, lab: s.label, sub: `${s.kind === 'cont' ? Math.round(rem) : rem.toFixed(s.key === 'td' ? 2 : 1)} ${live ? 'more ' : ''}× ${s.unit}`, v, col: EQC[i % EQC.length] });
   });
   const other = d.rest.proj * d.rest.frac;
-  if (other > 0.05) terms.push({ k: 'other', lab: 'Other', sub: 'ESPN', v: other, col: 'var(--mut)' });
+  // can be negative: interceptions and lost fumbles are in here
+  if (Math.abs(other) > 0.05) terms.push({ k: 'other', lab: 'Other', sub: other < 0 ? 'ESPN, incl. turnovers' : 'ESPN', v: other, col: 'var(--mut)' });
   const h = mktH[p.id] || [], prev = h.length > 1 ? h[h.length - 2].mean : null, dl = prev != null ? m.mean - prev : 0;
   const scale = Math.max(m.ceil, espn || 0, avg || 0, m.mean) * 1.08 || 1, pc = v => (v / scale * 100).toFixed(2) + '%';
   const tr = 'transition:width .6s ease,left .6s ease';
   let x = 0;
-  const segs = terms.map(t => { const seg = `<div title="${esc(t.lab)}: ${f1(t.v)}" style="position:absolute;top:0;bottom:0;left:${pc(x)};width:${pc(t.v)};background:${t.col};${tr};border-right:2px solid var(--card)"></div>`; x += t.v; return seg; }).join('');
-  const eq = terms.map((t, i) => `${i ? '<span class="mut" style="font-size:22px;padding:0 2px">+</span>' : ''}<div style="text-align:center;min-width:64px"><div class="pts" style="font-size:26px;color:${t.col}">${f1(t.v)}</div><div class="sm"><b>${esc(t.lab)}</b></div><div class="sm dim">${esc(t.sub)}</div></div>`).join('');
+  const segs = terms.filter(t => t.v > 0).map(t => { const seg = `<div title="${esc(t.lab)}: ${f1(t.v)}" style="position:absolute;top:0;bottom:0;left:${pc(x)};width:${pc(t.v)};background:${t.col};${tr};border-right:2px solid var(--card)"></div>`; x += t.v; return seg; }).join('');
+  const eq = terms.map((t, i) => `${i ? `<span class="mut" style="font-size:22px;padding:0 2px">${t.v < 0 ? '−' : '+'}</span>` : ''}<div style="text-align:center;min-width:64px"><div class="pts" style="font-size:26px;color:${t.col}">${f1(i ? Math.abs(t.v) : t.v)}</div><div class="sm"><b>${esc(t.lab)}</b></div><div class="sm dim">${esc(t.sub)}</div></div>`).join('');
   return `<div class="card">
     <div class="h"><span>The math, live</span><span class="sm hsub">${live ? 'points scored + market-implied rest of game' : 'each stat: market-expected amount × your league points'}</span></div>
     <div style="display:flex;align-items:flex-start;gap:6px;flex-wrap:wrap">${eq}<span class="mut" style="font-size:22px;padding:0 4px">=</span>
@@ -141,7 +142,10 @@ function qualityH(m) {
   const ns = ((m.det && m.det.stats) || []).map(s => s.n).filter(fin), lo = ns.length ? Math.min(...ns) : null, thin = m.quality === 'thin';
   if (!thin && lo == null) return '';
   const each = ((m.det && m.det.stats) || []).filter(s => fin(s.n)).map(s => `${s.label}: ${s.n}`).join(', ');
-  return ` <span class="mtag${thin ? ' thin' : ''}" title="${esc(`${thin ? 'Few or wide market prices behind this projection. ' : ''}Price points per stat: ${each}`)}">${thin ? 'thin' : 'good'}${lo != null ? `: ${lo} price point${lo === 1 ? '' : 's'}` : ''}</span>`;
+  // a projection priced on touchdowns only (or mostly resting on ESPN's remainder) says so, not just "thin"
+  const mostlyEspn = m.tdOnly || (m.mktShare != null && m.mktShare < 0.5);
+  const why = m.tdOnly ? 'Only touchdown prices: yards and catches are ESPN\'s projection, so most of this number is not from the market. ' : mostlyEspn ? 'The market prices under half of the points still to come; the rest is ESPN\'s projection. ' : thin ? 'Few or wide market prices behind this projection. ' : '';
+  return ` <span class="mtag${thin ? ' thin' : ''}" title="${esc(`${why}Price points per stat: ${each}`)}">${m.tdOnly ? 'thin: TD prices only' : mostlyEspn ? 'thin: mostly ESPN' : `${thin ? 'thin' : 'good'}${lo != null ? `: ${lo} price point${lo === 1 ? '' : 's'}` : ''}`}</span>`;
 }
 
 // Kalshi's own fantasy-points line (KXNFLFFPTS) as a cross-check. Different scoring (Sleeper full PPR), so not blended in.
@@ -195,11 +199,11 @@ function mktLogChart(rows, avg, m, wk) {
   const n = games.length + 1, bw = (W - 2 * P) / n, Y = v => H - 20 - v / maxV * (H - 34);
   const bars = games.map((r, i) => {
     const x = P + i * bw;
-    if (!r.played) return `<text x="${x + bw / 2}" y="${H - 24}" fill="var(--dim)" font-size="11" text-anchor="middle">${r.opp === 'BYE' ? 'bye' : 'dnp'}</text><text x="${x + bw / 2}" y="${H - 6}" fill="var(--dim)" font-size="11" text-anchor="middle">${r.wk}</text>`;
+    if (!r.played) return `<text x="${x + bw / 2}" y="${H - 24}" fill="var(--dim)" font-size="11" text-anchor="middle">${r.opp === 'BYE' ? 'bye' : 'dnp'}</text><text x="${x + bw / 2}" y="${H - 6}" fill="var(--dim)" font-size="11" text-anchor="middle">${esc(r.wk)}</text>`;
     const v = r.fpts || 0, col = avg != null && v >= avg ? 'var(--up)' : 'var(--dn)';
-    return `<rect x="${(x + 2).toFixed(1)}" y="${Y(v).toFixed(1)}" width="${(bw - 4).toFixed(1)}" height="${(H - 20 - Y(v)).toFixed(1)}" rx="2" fill="${col}" opacity=".8"><title>Wk ${r.wk} ${r.opp}: ${f1(v)} pts${r.proj != null ? ` (ESPN proj ${f1(r.proj)})` : ''}</title></rect>
+    return `<rect x="${(x + 2).toFixed(1)}" y="${Y(v).toFixed(1)}" width="${(bw - 4).toFixed(1)}" height="${(H - 20 - Y(v)).toFixed(1)}" rx="2" fill="${col}" opacity=".8"><title>Wk ${esc(r.wk)} ${esc(r.opp)}: ${f1(v)} pts${r.proj != null ? ` (ESPN proj ${f1(r.proj)})` : ''}</title></rect>
       ${r.proj != null ? `<line x1="${(x + 2).toFixed(1)}" x2="${(x + bw - 2).toFixed(1)}" y1="${Y(r.proj).toFixed(1)}" y2="${Y(r.proj).toFixed(1)}" stroke="var(--tx)" stroke-width="1.5" opacity=".55"/>` : ''}
-      <text x="${x + bw / 2}" y="${H - 6}" fill="var(--dim)" font-size="11" text-anchor="middle">${r.wk}</text>`;
+      <text x="${x + bw / 2}" y="${H - 6}" fill="var(--dim)" font-size="11" text-anchor="middle">${esc(r.wk)}</text>`;
   }).join('');
   const x = P + games.length * bw;
   const now = `<rect x="${(x + 2).toFixed(1)}" y="${Y(m.ceil).toFixed(1)}" width="${(bw - 4).toFixed(1)}" height="${(Y(m.floor) - Y(m.ceil)).toFixed(1)}" rx="2" fill="var(--mkt-bg)" stroke="var(--mkt)" stroke-dasharray="3 2"><title>This week: market ${f1(m.mean)} (P10 ${f1(m.floor)}, P90 ${f1(m.ceil)})</title></rect>
@@ -245,7 +249,7 @@ function mktPlayerInfo(p, m, av) {
       </div>
     </div>
     ${played.length ? `<div style="overflow-x:auto;margin-top:12px"><table class="sm" style="width:100%;border-collapse:collapse;white-space:nowrap"><thead><tr class="mut"><th style="text-align:left;font-weight:500">Wk</th><th style="text-align:left;font-weight:500">Opp</th><th style="text-align:right;font-weight:500">Pts</th><th style="text-align:right;font-weight:500">ESPN proj</th>${cols.map(c => `<th style="text-align:right;font-weight:500">${c[0]}</th>`).join('')}</tr></thead><tbody>
-      ${rows.filter(r => r.wk < wk || r.played).slice().reverse().map(r => `<tr style="border-top:1px solid var(--line)${r.played ? '' : ';opacity:.5'}"><td style="padding:5px 0">${r.wk}</td><td>${esc(r.opp)}</td><td style="text-align:right"><b class="${!r.played ? '' : av && r.fpts >= av.v ? 'up' : 'dn'}">${r.played ? f1(r.fpts) : r.opp === 'BYE' ? 'bye' : 'dnp'}</b></td><td style="text-align:right" class="mut">${r.proj != null ? f1(r.proj) : '–'}</td>${cols.map(c => `<td style="text-align:right">${r.played ? v(c[1](r)) : ''}</td>`).join('')}</tr>`).join('')}
+      ${rows.filter(r => r.wk < wk || r.played).slice().reverse().map(r => `<tr style="border-top:1px solid var(--line)${r.played ? '' : ';opacity:.5'}"><td style="padding:5px 0">${esc(r.wk)}</td><td>${esc(r.opp)}</td><td style="text-align:right"><b class="${!r.played ? '' : av && r.fpts >= av.v ? 'up' : 'dn'}">${r.played ? f1(r.fpts) : r.opp === 'BYE' ? 'bye' : 'dnp'}</b></td><td style="text-align:right" class="mut">${r.proj != null ? f1(r.proj) : '–'}</td>${cols.map(c => `<td style="text-align:right">${r.played ? v(c[1](r)) : ''}</td>`).join('')}</tr>`).join('')}
     </tbody></table></div>` : ''}
   </div>`;
 }
@@ -261,7 +265,7 @@ function agePart(p, m) {
 function notProjected() {
   const xs = allPlayers().filter(x => x.who !== 'lg' && !x.mkt && ((Array.isArray(x.mktSkip) && x.mktSkip.length) || ((S.propsById || {})[x.id] || []).some(i => (i.ladder || []).length)));
   if (!xs.length) return '';
-  const row = x => `<div class="np"><b>${esc(x.n)}</b> <span class="mut sm">${esc(x.bench ? 'BN' : x.slotName)} · ${esc(x.g.ab)}</span>${skipLine(x) || `<div class="sm mut mskip">Kalshi lists ${esc(((S.propsById || {})[x.id] || []).map(i => i.label).join(', '))}: too few usable prices to project from</div>`}</div>`;
+  const row = x => `<div class="np"><b>${esc(x.n)}</b> <span class="mut sm">${esc(x.bench ? 'BN' : x.slotName)} · ${esc(x.g.ab)}</span>${skipLine(x) || `<div class="sm mut mskip">Kalshi lists ${esc(((S.propsById || {})[x.id] || []).map(itemLabel).join(', '))}: ${x.pos === 'K' || x.pos === 'D/ST' ? 'kickers and defenses are not projected from props' : 'too few usable prices to project from'}</div>`}</div>`;
   return `<div class="side-h" style="margin:10px 10px 4px">Not projected from markets</div>${xs.map(row).join('')}`;
 }
 
@@ -288,7 +292,7 @@ function renderMkt() {
     return `<div data-mkp="${esc(x.id)}" ${RB} class="mrw${x.id === selMkt ? ' on' : ''}"${x.id === selMkt ? ' aria-current="true"' : ''}>
       <div style="flex:1;min-width:0"><b>${esc(x.n)}</b> <span class="mut sm">${esc(x.bench ? 'BN' : x.slotName)} · ${esc(x.g.ab)}${x.g.state === 'LIVE' ? ' · <span class="tlive">live</span>' : ''}</span></div>
       <span class="mut sm">${f1(e)}</span><b class="cmk" style="min-width:34px;text-align:right">${f1(x.mkt.mean)}</b><span class="sm ${dl >= 0 ? 'up' : 'dn'}" style="min-width:36px;text-align:right">${sgn(dl)}</span></div>`; };
-  const list = who => { const xs = P.filter(x => x.who === who); return xs.length ? `<div class="side-h" style="margin:10px 10px 4px">${esc(who === 'me' ? S.me.name : S.op.name)}</div>${xs.map(row).join('')}` : ''; };
+  const list = who => { const xs = P.filter(x => x.who === who); return xs.length ? `<div class="side-h" style="margin:10px 10px 4px">${esc(who === 'me' ? S.me.name : who === 'fa' ? 'Free agent' : S.op.name)}</div>${xs.map(row).join('')}` : ''; };
 
   const total = d.stats.reduce((a, s) => a + s.pts, 0) + d.rest.pts;
   const restTxt = d.rest.noDetail ? 'ESPN sent no per-stat projection, so nothing else is added'
@@ -297,7 +301,7 @@ function renderMkt() {
   setH(el, `${PVH}<div class="mkgrid">
     <div class="card mk-side">
       <div class="h pad-h"><span>Players</span><span class="sm hsub">ESPN · market · difference</span></div>
-      ${list('me')}${list('op')}${notProjected()}
+      ${list('me')}${list('op')}${list('fa')}${notProjected()}
     </div>
     <div style="display:grid;gap:14px">
       <div class="card">

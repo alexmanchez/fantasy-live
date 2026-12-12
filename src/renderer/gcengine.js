@@ -4,6 +4,8 @@
    Field frame: x = 0..100 yards from the away goal line (left), v = 0 (far sideline) .. 1 (near sideline).
    Play animations are choreographed from ESPN play-by-play (start/end spot, type, text); there is no tracking data. */
 
+import { kind, toOff, yardLine, playKey, newPlay } from './gcplay.js';
+
 const LW = 1000, FW = 53.33;
 const VIEW = { big: { H: 420, hz: -640.5, k: 1040.5, lift: 100 }, mini: { H: 300, hz: -491, k: 777, lift: 76 } }; // logical height + perspective per canvas size
 let G = VIEW.big;
@@ -66,33 +68,11 @@ function onTurf(c, yd, v, alongYd, alongV, fn) {
 }
 
 /* ---------- play choreography (offense frame: offense always drives toward o = 100) ---------- */
-function kind(pl) {
-  if (pl._k) return pl._k;
-  // a replay-reversed play animates as its final ruling: classify from the text after the last "reversed"/"overturned"
-  let t = pl.t || '';
-  const rv = [...t.matchAll(/\b(?:reversed|overturned)\b[^.]*\.\s*/gi)].pop();
-  if (rv && t.slice(rv.index + rv[0].length).trim().length > 3) t = t.slice(rv.index + rv[0].length);
-  const T = pl.ty || '', ty = T + ' ' + t; let k;
-  // the type field wins: a penalty or "no play" is never a completed pass or run, whatever its text says
-  if (/penalty|no play/i.test(T) || /^\s*no play\b/i.test(t)) k = 'pen';
-  else if (/kickoff/i.test(T) || /\bkicks\b.*\byards?\b/i.test(t)) k = 'kick';
-  else if (/punt/i.test(T) || /\bpunts\b/i.test(t)) k = 'punt';
-  else if (/field goal/i.test(ty)) k = 'fg';
-  else if (/extra point|two-point|kneel|spike|coin toss|official timeout/i.test(ty)) k = 'none';
-  else if (/sack/i.test(ty)) k = 'sack';
-  else if (/incomplet/i.test(ty)) k = 'inc';
-  else if (/intercept/i.test(ty)) k = 'int';
-  else if (/pass|reception/i.test(ty)) k = 'pass';
-  else if (/penalty/i.test(T) || /^\s*penalty/i.test(t)) k = 'pen';
-  else if (/rush|scramble|up the middle|tackle|\bend\b|guard|run/i.test(ty)) k = 'rush';
-  else k = 'move';
-  return (pl._k = k);
-}
 function prep(pl, m, dir) {
-  const O = x => dir > 0 ? x : 100 - x;
+  const O = x => toOff(x, dir);
   const t = pl.t || '', ty = (pl.ty || '') + ' ' + t, T = pl.ty || '';
   const s = O(pl.s), e0 = O(pl.e == null ? pl.s : pl.e);
-  const X = (ab, n) => { n = /end/i.test(n) ? -3 : Number(n); const x = ab === m.away.ab ? n : ab === m.home.ab ? 100 - n : null; return x == null || isNaN(x) ? null : O(x); };
+  const X = (ab, n) => { const x = yardLine(ab, n, m.away.ab, m.home.ab); return x == null ? null : O(x); };
   const k = kind(pl);
   const td = !!pl.sc && /touchdown/i.test(ty);
   const lane = /\bleft\b/i.test(t) ? .2 : /\bright\b/i.test(t) ? .8 : /middle/i.test(t) ? .5 : (t.length % 2 ? .38 : .62);
@@ -430,63 +410,72 @@ function draw(cv, st, clock) {
 }
 
 /* ---------- state + loop ---------- */
-const key = p => p.s + '|' + p.e + '|' + p.t;
 function item(m, p, i, fast) { const dir = m.drive.away ? 1 : -1, a = prep(p, m, dir); return { a, i, dir, pre: fast ? .3 : .7, post: a.td ? 2.8 : fast ? .8 : 1.6, speed: fast ? 1.5 : 1, fast }; }
 // explicit requests from the drive list: animate one play, or the whole drive
 function show(id, from, to, fast) {
   const st = states[id], D = st && st.m && st.m.drive; if (!D) return;
   try { st.queue = reduced() ? [] : D.plays.slice(from, to).map((p, j) => item(st.m, p, from + j, fast)); st.cur = null; st.dirty = true; } catch (e) { st.queue = []; }
+  wake();
 }
+// A live play waits at most this long to be drawn: one that arrived while its tab or card was hidden is stale by the time the field shows again.
+const AUTO_MAX_MS = 20000;
 function set(id, m) {
   const st = states[id] || (states[id] = { queue: [], cur: null, t: 0, hits: [] });
-  const D = m.drive, plays = (D && D.plays) || [], dir = D ? (D.away ? 1 : -1) : 0;
+  const D = m.drive, plays = (D && D.plays) || [];
   const dk = D ? D.id + '|' + (m.viewing ? 'v' : 'l') : 'none';
-  const mk = (p, i, fast) => item(m, p, i, fast);
-  const push = list => list.forEach(x => { if (x.a.k !== 'none' && !reduced()) st.queue.push(x); });
+  // Only ever the newest live play: it replaces whatever is still waiting (plays that came in while the field was hidden are never
+  // replayed one after another). A clicked play or "Replay drive" (show) is the only way to queue more than one.
+  const latest = () => { const i = plays.length - 1, x = item(m, plays[i], i, false); st.queue = x.a.k !== 'none' && !reduced() ? [{ ...x, auto: Date.now() }] : st.queue.filter(q => !q.auto); };
   try {
     if (st.dk !== dk) {
       const first = st.dk === undefined; st.queue = []; st.cur = null;
-      // only ever the latest play: once when the field first appears or a new drive starts, then one per new play
-      if (!m.viewing && D && D.live && plays.length && !(first && m.mini)) push([mk(plays[plays.length - 1], plays.length - 1, false)]);
+      // once when the field first appears or a new drive starts, then one per new play
+      if (!m.viewing && D && D.live && plays.length && !(first && m.mini)) latest();
       st.dk = dk;
-    } else if (plays.length && st.last != null && !m.viewing) {
-      let idx = -1; for (let i = plays.length - 1; i >= 0; i--) if (key(plays[i]) === st.last) { idx = i; break; }
-      if (idx >= 0 && idx < plays.length - 1) push([mk(plays[plays.length - 1], plays.length - 1, false)]);
-    }
+    } else if (plays.length && !m.viewing && newPlay(plays, st.prev) >= 0) latest();
   } catch (e) { st.queue = []; st.cur = null; }
-  st.last = plays.length ? key(plays[plays.length - 1]) : null;
+  const lp = plays[plays.length - 1];
+  st.prev = lp ? { n: plays.length, last: playKey(lp), spot: lp.s + '|' + lp.e } : null;
   const sig = JSON.stringify(m); if (sig !== st.sig) { st.sig = sig; st.dirty = true; }
   st.m = m;
+  wake();
 }
 let lastT = 0, clock = 0, warned = false, sizeKey = '';
 let looping = false;
+// The loop runs only while something animates or needs a redraw: set(), show(), a resize or the window becoming visible wake it,
+// and it stops itself after a frame in which no visible canvas had anything to do.
+function wake() { if (!looping && !document.hidden) { looping = true; lastT = 0; requestAnimationFrame(frame); } }
 function frame(now) {
   if (document.hidden) { looping = false; return; }       // no frames for a hidden window; visibilitychange restarts the loop
-  requestAnimationFrame(frame);
   const dt = Math.min(.05, (now - lastT) / 1000 || 0); lastT = now; clock += dt;
-  const list = document.querySelectorAll('canvas.gcfx'); if (!list.length) return;
+  const list = document.querySelectorAll('canvas.gcfx');
   const sk = opt.skin + opt.players + (document.documentElement.dataset.theme || '');
+  let busy = false;
   for (const cv of list) {
     const st = states[cv.dataset.gc]; if (!st || !st.m) continue;
     // size from the wrapper, never from the canvas itself, and cap it: a canvas's pixel size must not be able to feed back into layout
-    const cw = Math.min(1600, (cv.parentElement || cv).clientWidth), dpr = Math.min(2, Math.ceil(window.devicePixelRatio || 1)); if (!cw) continue;
+    const cw = Math.min(1600, (cv.parentElement || cv).clientWidth), dpr = Math.min(2, Math.ceil(window.devicePixelRatio || 1)); if (!cw) { if (st.cur) { st.cur = null; st.dirty = true; } continue; }   // hidden tab or card: nothing is consumed, and a half-shown play is not resumed later
     const H = (st.m.mini ? VIEW.mini : VIEW.big).H, retro = opt.skin === 'retro';
     const lw = Math.max(120, Math.round(cw / 3)), lh = Math.round(lw * H / LW); // arcade: one game pixel = 3 screen pixels
     const w = retro ? lw * 3 * dpr : Math.round(cw * dpr), h = retro ? lh * 3 * dpr : Math.round(w * H / LW);
     if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; st.dirty = true; }
     st.U = retro ? LW / lw : 4; st.H = H;
     if (sk !== sizeKey || cv !== st.cv) { st.dirty = true; st.cv = cv; }
-    if (!st.cur && st.queue.length) { st.cur = st.queue.shift(); st.t = 0; }
-    if (st.cur) { st.t += dt * st.cur.speed; if (st.t > st.cur.pre + st.cur.a.dur + st.cur.post) { st.cur = null; st.dirty = true; if (st.queue.length) { st.cur = st.queue.shift(); st.t = 0; } } }
+    const next = () => { while (st.queue.length) { const x = st.queue.shift(); if (!x.auto || Date.now() - x.auto <= AUTO_MAX_MS) { st.cur = x; st.t = 0; return; } } };
+    if (!st.cur) next();
+    if (st.cur) { st.t += dt * st.cur.speed; if (st.t > st.cur.pre + st.cur.a.dur + st.cur.post) { st.cur = null; st.dirty = true; next(); } }
     if (!st.cur && !st.dirty) continue;
     st.dirty = false;
     U = st.U;
     try { draw(cv, st, reduced() ? 0 : clock); } catch (e) { st.cur = null; st.queue = []; if (!warned) { warned = true; console.error('GameCast draw failed', e); } }
+    if (st.cur) busy = true;
   }
   sizeKey = sk;
+  if (busy) requestAnimationFrame(frame); else looping = false;
 }
-looping = true; requestAnimationFrame(frame);
-document.addEventListener('visibilitychange', () => { if (!document.hidden && !looping) { looping = true; lastT = 0; requestAnimationFrame(frame); } });
+wake();
+document.addEventListener('visibilitychange', wake);
+window.addEventListener('resize', wake);
 // clicking a play bar on the big field animates that play (cards keep their click-to-open behavior)
 document.addEventListener('click', e => {
   const cv = e.target; if (!cv.classList || !cv.classList.contains('gcfx')) return;
@@ -501,6 +490,7 @@ window.GC = {
   play(id, i) { show(id, i, i + 1, false); },
   replay(id) { show(id, 0, undefined, true); },
   hits(id) { return (states[id] || {}).hits || []; },
+  peek(id) { const st = states[id] || {}; return { looping, queued: (st.queue || []).length, playing: st.cur ? st.cur.i : null }; },   // for tests: is the loop running, what waits, which play index animates
   hit(e) { // the play bar under the pointer, if any
     const cv = e.target, st = states[cv.dataset.gc]; if (!st || !st.hits) return null;
     const r = cv.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * LW, y = (e.clientY - r.top) / r.height * (st.H || 420);

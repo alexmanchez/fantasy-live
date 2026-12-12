@@ -79,7 +79,7 @@ test('kalshiFor: late Eastern kickoff that is already the next UTC day still mat
 test('kalshiFor: sides carry fair price, contract volume unit and the change baseline', () => {
   const k = M.kalshiFor(game('2026-11-29T18:00:00Z'), [ev('KXNFLGAME-26NOV29CINCLE', 'CIN', 'CLE', { yes_bid_dollars: '0.60', yes_ask_dollars: '0.64', previous_price_dollars: '0.50', volume_fp: '710537.87' })]);
   near(k.away.p, 0.62); assert.strictEqual(k.away.src, 'mid'); assert.strictEqual(k.away.wide, false);
-  near(k.away.chg, 0.12); assert.strictEqual(k.away.chgBase, 'prevClose');
+  near(k.away.chg, 0.10); assert.strictEqual(k.away.chgKind, 'trade'); assert.strictEqual(k.away.chgBase, 'prevClose');   // last trade 0.50 clamped into the 60/64 book, minus the trade of 24h ago
   assert.strictEqual(k.away.volUnit, 'contracts'); assert.strictEqual(k.away.volContracts, k.away.vol);
   assert.strictEqual(k.away.last, 0.5);   // existing fields stay
   assert.strictEqual(k.home.p, 0.5); assert.strictEqual(k.home.src, 'last');
@@ -161,7 +161,7 @@ test('pickProps: hit = finalized yes, or started and the box score meets the str
 test('pickProps: rungs carry fair price, venue, change baseline and volume unit; main is chosen on the fair price', () => {
   const mk = [row('A Back', 'DAL', 'KXNFLRECYDS', '40+', 39.5, { last: 0.9, bid: 0.88, ask: 0.9, prev: 0.8, vol: 100 }), row('A Back', 'DAL', 'KXNFLRECYDS', '60+', 59.5, { last: 0.2, bid: 0.4, ask: 0.46 })];
   const it = M.pickProps(mk, P('A Back', 'DAL'))[0], r = it.ladder[0];
-  assert.strictEqual(r.venue, 'Kalshi'); assert.strictEqual(r.chgBase, 'prevClose'); near(r.chg, 0.09); assert.strictEqual(r.volUnit, 'contracts');
+  assert.strictEqual(r.venue, 'Kalshi'); assert.strictEqual(r.chgBase, 'prevClose'); near(r.chg, 0.10); assert.strictEqual(r.chgKind, 'trade'); assert.strictEqual(r.volUnit, 'contracts');   // trade vs trade, not mid vs trade
   near(r.p, 0.89); assert.strictEqual(r.src, 'mid'); assert.strictEqual(r.last, 0.9);
   near(it.ladder[1].p, 0.43);                       // the stale 0.2 last is ignored: the book is two-sided
   assert.strictEqual(it.main.line, '60+'); near(it.main.p, 0.43);
@@ -285,4 +285,73 @@ test('props: rungs and items carry the time of the read (asOf)', () => {
   const it = M.pickProps([row('A Back', 'DAL', 'KXNFLRECYDS', '40+', 39.5, { last: 0.5, asOf: 123 })], P('A Back', 'DAL'))[0];
   assert.strictEqual(it.ladder[0].asOf, 123); assert.strictEqual(it.asOf, 123);
   assert.strictEqual(M.pickProps([row('A Back', 'DAL', 'KXNFLRECYDS', '40+', 39.5, { last: 0.5 })], P('A Back', 'DAL'))[0].asOf, null);
+});
+
+// ---- December 2026 audit: one change rule ----
+test('SH-02: a Kalshi change compares like with like, never a midpoint with a last trade', () => {
+  // a 1c-wide book that has not traded since the baseline: no phantom half-cent move
+  let c = M.change({ bid: 0.37, ask: 0.38, last: 0.38, prev: 0.38 });
+  assert.deepStrictEqual(c, { chg: 0, chgKind: 'trade' });
+  c = M.change({ bid: 0.37, ask: 0.38, last: 0.37, prev: 0.37 });
+  assert.strictEqual(c.chg, 0);
+  // trade vs trade
+  near(M.change({ bid: 0.6, ask: 0.62, last: 0.61, prev: 0.55 }).chg, 0.06);
+  // a stale trade outside today's book is clamped into it, so the move the book shows is not lost and not overstated
+  near(M.change({ bid: 0.6, ask: 0.64, last: 0.5, prev: 0.5 }).chg, 0.1);
+  // quote vs quote when Kalshi sent the book of 24 hours ago
+  c = M.change({ bid: 0.6, ask: 0.62, last: 0.2, prev: 0.2, prevBid: 0.5, prevAsk: 0.54 });
+  near(c.chg, 0.09); assert.strictEqual(c.chgKind, 'quote');
+  // an empty or one-sided book of 24 hours ago is not a baseline quote: trade vs trade again
+  assert.strictEqual(M.change({ bid: 0.6, ask: 0.62, last: 0.61, prev: 0.55, prevBid: 0.01, prevAsk: 0.99 }).chgKind, 'trade');
+  // nothing like-for-like: no change, never a guess
+  assert.deepStrictEqual(M.change({ bid: 0.6, ask: 0.62, last: null, prev: 0.5 }), { chg: null, chgKind: null });
+  assert.deepStrictEqual(M.change({ bid: 0.6, ask: 0.62, last: 0.61, prev: null }), { chg: null, chgKind: null });
+  assert.deepStrictEqual(M.change({ bid: null, ask: null, last: null, prev: 0.5 }), { chg: null, chgKind: null });
+  // a price that is a last trade (no two-sided book) is trade vs trade on the shown price
+  near(M.change({ bid: null, ask: null, last: 0.3, prev: 0.25 }).chg, 0.05);
+  // game sides use the same rule and read Kalshi's previous book
+  const k = M.kalshiFor(game('2026-11-29T18:00:00Z'), [ev('KXNFLGAME-26NOV29CINCLE', 'CIN', 'CLE', { yes_bid_dollars: '0.37', yes_ask_dollars: '0.38', last_price_dollars: '0.38', previous_price_dollars: '0.38' })]);
+  assert.strictEqual(k.away.chg, 0);
+  const k2 = M.kalshiFor(game('2026-11-29T18:00:00Z'), [ev('KXNFLGAME-26NOV29CINCLE', 'CIN', 'CLE', { yes_bid_dollars: '0.40', yes_ask_dollars: '0.42', previous_yes_bid_dollars: '0.30', previous_yes_ask_dollars: '0.34' })]);
+  near(k2.away.chg, 0.09); assert.strictEqual(k2.away.chgKind, 'quote');
+});
+test('SH-01: a prop chip (item.main) is its ladder row: same price, change and baseline', () => {
+  const mk = [row('A Back', 'DAL', 'KXNFLRSHYDS', '55+', 54.5, { last: 0.56, bid: 0.5, ask: 0.52, prev: 0.48, vol: 9 }), row('A Back', 'DAL', 'KXNFLRSHYDS', '75+', 74.5, { last: null, bid: 0.2, ask: 0.22, prev: 0.3 }),
+    row('A Back', 'DAL', 'KXNFLRSHYDS', '35+', 34.5, { status: 'finalized', result: 'yes', prev: 0.8, last: 0.99 })];
+  const it = M.pickProps(mk, P('A Back', 'DAL'))[0], r = it.ladder.find(x => x.line === '55+');
+  assert.strictEqual(it.main.line, '55+');
+  for (const k of ['p', 'src', 'wide', 'chg', 'chgKind', 'chgBase', 'bid', 'ask', 'status', 'hit', 'miss', 'venue']) assert.deepStrictEqual(it.main[k], r[k], k);
+  near(r.chg, 0.04);                                                    // last 0.56 clamped to the 0.52 ask, minus 0.48: not mid (0.51) minus last
+  assert.strictEqual(it.ladder.find(x => x.line === '75+').chg, null);  // never traded: no baseline of the same kind
+  assert.strictEqual(it.ladder.find(x => x.line === '35+').chg, null);  // settled: no change
+});
+test('SH-07: one stale or wide rung no longer moves the implied total by a touchdown', () => {
+  const tot = (x, bid, ask, last) => ({ ticker: 'KXNFLTOTAL-X-' + x, floor_strike: x, yes_bid_dollars: bid == null ? null : String(bid), yes_ask_dollars: ask == null ? null : String(ask), last_price_dollars: last == null ? null : String(last) });
+  const clean = [[38.5, 0.82], [41.5, 0.7], [44.5, 0.6], [47.5, 0.48], [50.5, 0.36], [53.5, 0.25]];
+  const mk = over => clean.map(([x, p]) => (over[x] ? tot(x, ...over[x]) : tot(x, p - 0.01, p + 0.01, p)));
+  const total = ms => M.linesFromEvents([], ms, 'AAA', 'BBB', 1).total;
+  const base = total(mk({}));
+  assert.strictEqual(base, 47);
+  assert.strictEqual(total(mk({ 41.5: [0.2, 0.6, 0.25] })), base, 'a 40c-wide book priced by its stale last trade is ignored');
+  assert.strictEqual(total(mk({ 41.5: [0.35, 0.62, 0.3] })), base, 'a 27c-wide midpoint is ignored');
+  // with too few tight rungs everything is used, and an out-of-line rung is averaged with its neighbours, not copied down the ladder
+  assert.deepStrictEqual(M.isotone([0.8, 0.3, 0.6, 0.4]).map(x => Math.round(x * 100) / 100), [0.8, 0.45, 0.45, 0.4]);
+  assert.deepStrictEqual(M.isotone([0.9, 0.7, 0.5]), [0.9, 0.7, 0.5]);
+  const few = M.ladderMedian([[40.5, 0.7, true], [43.5, 0.25, false], [46.5, 0.55, true], [49.5, 0.3, false]]);
+  assert.ok(Math.abs(few - 42.5) < 1e-9, String(few));   // 0.25 and 0.55 pool to 0.4; the running minimum copied 0.25 down and gave 41.8
+});
+test('SH-09: implied scores add up to the total, and a raised live score takes the spread and total with it', () => {
+  const v = M.linesFromEvents([sm('CLE', 9.5, 0.62), sm('CLE', 10.5, 0.55), sm('CLE', 11.5, 0.42)], [tm(52.5, 0.6), tm(53.5, 0.52), tm(54.5, 0.4)], 'LV', 'CLE', 1);
+  assert.strictEqual(v.home + v.away, v.total);
+  const live = M.applyScore({ margin: -1, total: 47, home: 23, away: 24, kind: 'median', asOf: 1, clamped: false }, { state: 'in', home: { score: 10 }, away: { score: 31 } });
+  assert.deepStrictEqual([live.away, live.home, live.margin, live.total, live.clamped], [31, 23, -8, 54, true]);
+});
+test('SH-12/SH-13/SH-14: touchdown props wait for settlement, a "D. St..." player is not the defense, accents are folded', () => {
+  const mk = [row('A Back', 'DAL', 'KXNFLTD', '1+', 0.5, { bid: 0.02, ask: 0.04 }), row('A Back', 'DAL', 'KXNFLRSHYDS', '90+', 89.5, { bid: 0.02, ask: 0.04 })];
+  const it = M.pickProps(mk, P('A Back', 'DAL', { g: { ab: 'DAL', state: 'FINAL' }, box: { td: 0, rushYds: 40 } }));
+  assert.strictEqual(it.find(i => i.ser === 'KXNFLTD').ladder[0].miss, false, 'a return touchdown is not in the box score line');
+  assert.strictEqual(it.find(i => i.ser === 'KXNFLRSHYDS').ladder[0].miss, true);
+  const dst = [{ ...row('Kansas City', 'KC', 'KXNFLFFPTS', 'Over 6.5', 6.5), seg: 'KCDST', key: 'kansascity' }, { ...row('D Stewart', 'KC', 'KXNFLTD', '1+', 0.5), seg: 'KCDSTEWART9' }];
+  assert.deepStrictEqual(M.marketsOf(dst, { full: 'Chiefs D/ST', pos: 'D/ST', g: { ab: 'KC' } }).map(m => m.seg), ['KCDST']);
+  assert.strictEqual(M.norm('José Ramírez'), 'joseramirez'); assert.strictEqual(M.norm('Jose Ramirez Jr.'), 'joseramirez');
 });

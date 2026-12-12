@@ -1,11 +1,11 @@
 /* Sidebar game cards, the small SVG field, field position (spot), Kalshi live-data helpers and the Around the NFL list. */
 
-import { setH, $, esc, f1, BALL, half, sgn, ORD, RB, ageWords } from './core.js';
+import { setH, $, esc, f1, BALL, half, sgn, ORD, RB, pct, isDelayed, delayedH } from './core.js';
 import { S, viewingOther } from './state.js';
 import { gcField } from './gamecast.js';
 import { DRAG, gameOrder } from './layout.js';
 import { GC } from './gcengine.js';
-import { fairOf, chanceH, chgH, ageH } from './markets.js';
+import { fairOf, chanceH, chgH } from './markets.js';
 import { termH } from './pop.js';
 
 export function spot(g) {
@@ -100,17 +100,17 @@ function klineRows(L, live) {
   if (!L || (L.margin == null && L.away == null && L.total == null)) return '';
   const cell = (t, fav) => `<span class="px${fav ? ' fav' : ''}"><b>${t}</b></span>`;
   const fh = L.margin != null && Math.round(L.margin * 2) > 0, fa = L.margin != null && Math.round(L.margin * 2) < 0;
-  const old = L.asOf != null && S && S.t - L.asOf > 120000;
-  const tip = `Median of Kalshi's spread and total markets, to half a point${old ? ', read ' + ageWords(S.t - L.asOf) + ' ago' : ''}${live && L.clamped ? '; raised to the live score' : ''}. Not a posted line.`;
+  const old = isDelayed(L.asOf, S && S.t, 'lines', live);
+  const tip = `Median of Kalshi's spread and total markets, to half a point${old ? '; these prices have stopped updating for now' : ''}${live && L.clamped ? '; raised to the live score' : ''}. Not a posted line.`;
   const lbl = t => termH(t, tip, `src impl${old ? ' stale' : ''}`);
   return (L.margin != null ? `${lbl('IMPLIED SPREAD')}${cell(sgn(L.margin), fa)}${cell(sgn(-L.margin), fh)}` : '')
     + (L.away != null ? `${lbl(live ? 'IMPLIED FINAL' : 'IMPLIED PTS')}${cell(half(L.away), fa)}${cell(half(L.home), fh)}` : L.total != null ? `${lbl('IMPLIED TOTAL')}<span class="px" style="grid-column:span 2;justify-content:center"><b>${half(L.total)}</b></span>` : '')
-    + `<span class="mcap" style="grid-column:1/-1">Kalshi median${ageH(L.asOf, S && S.t) ? ' · ' + ageH(L.asOf, S && S.t) : ''}</span>`;
+    + `<span class="mcap" style="grid-column:1/-1">Kalshi median${old ? ' · ' + delayedH(true) : ''}</span>`;
 }
 // Odds cell: a faint fill as wide as the win chance; the favorite's fill is tinted, the underdog's is neutral.
-function oddsCell(p, inner) {
-  if (p == null || isNaN(p)) return `<span class="px">${inner}</span>`;
-  return `<span class="px odds ${p >= .5 ? 'fav' : 'dog'}" style="--p:${Math.max(0, Math.min(100, Math.round(p * 100)))}%">${inner}</span>`;
+function oddsCell(p, inner, cls = '') {
+  if (p == null || isNaN(p)) return `<span class="px${cls}">${inner}</span>`;
+  return `<span class="px odds ${p >= .5 ? 'fav' : 'dog'}${cls}" style="--p:${Math.max(0, Math.min(100, Math.round(p * 100)))}%">${inner}</span>`;
 }
 // Timeouts left for one team: filled dot = still available, hollow = used.
 export const toPips = n => { n = Math.max(0, Math.min(3, n)); return `${'●'.repeat(n)}<span class="dim">${'○'.repeat(3 - n)}</span>`; };
@@ -161,8 +161,32 @@ export function kl(g) {
   const dd = K.down ? `${ORD(K.down)} & ${K.goal ? 'Goal' : K.yfd}` + (K.pos != null ? ` at ${K.pos === 50 ? '50' : K.pos < 50 ? g.away.ab + ' ' + K.pos : g.home.ab + ' ' + (100 - K.pos)}` : '') : '';
   return { ...K, detail: `${K.clock} - ${q}`, dd };
 }
-// The game with Kalshi's score, clock and down-and-distance when its feed is fresh; otherwise ESPN's own values and no Kalshi live data.
-export function mg(g0) { const K = kl(g0); return K && g0.state === 'in' ? { ...g0, detail: g0.half ? g0.detail : K.detail, away: { ...g0.away, score: K.away }, home: { ...g0.home, score: K.home }, sit: { ...g0.sit, dd: K.dd || g0.sit.dd, last: K.last || g0.sit.last } } : g0.klive ? { ...g0, klive: null } : g0; }
+// Inside the 20 of the goal the offense attacks (the ball spot and direction come from one source).
+const redAt = sp => !!sp && !!sp.dir && (sp.dir > 0 ? sp.pos >= 80 : sp.pos <= 20);
+// One source per game per snapshot for everything that describes the moment: score, clock, down and distance, possession and red zone.
+// Kalshi's live feed when it is fresh (kl): then nothing of ESPN's situation is mixed in, so a down Kalshi does not have yet (right after
+// a score) is shown as no down, never as ESPN's old one. Otherwise ESPN's own values and no Kalshi live data. `src` says which.
+// The red zone is derived from the ball spot of that source; ESPN's own flag only counts when ESPN gives no spot or direction to check it.
+const mgC = new WeakMap();
+export function mg(g0) {
+  if (mgC.has(g0)) return mgC.get(g0);
+  let g = g0;
+  if (g0.state === 'in') {
+    const K = kl(g0);
+    if (K) {
+      const poss = K.possHome == null ? null : K.possHome ? g0.home.id : g0.away.id;
+      g = { ...g0, src: 'kalshi', detail: g0.half ? g0.detail : K.detail, away: { ...g0.away, score: K.away }, home: { ...g0.home, score: K.home },
+        sit: { ...g0.sit, dd: K.dd, sdd: '', poss, possText: '', down: K.down || null, dist: K.goal ? null : K.yfd || null, red: false, last: K.last || g0.sit.last } };
+      g.sit.red = redAt(spot(g));
+    } else {
+      g = { ...g0, src: 'espn', klive: null, sit: { ...g0.sit } };
+      const sp = spot(g);
+      g.sit.red = sp && sp.dir ? redAt(sp) : !!g0.sit.red && (!sp || sp.pos <= 20 || sp.pos >= 80);
+    }
+  } else if (g0.klive) g = { ...g0, klive: null };
+  mgC.set(g0, g);
+  return g;
+}
 // my players in one game, as chips: mine solid, the opponent's dashed (shape, not only colour)
 function playerChips(bg) {
   if (!bg) return '';
@@ -172,12 +196,14 @@ function playerChips(bg) {
 }
 // the Kalshi / Polymarket / ESPN win-chance rows and the implied lines
 function marketRows(g, live) {
-  const k = g.kalshi, pm = g.pm, ew = g.espnHomeWP;
+  const k = g.kalshi, pm = g.pm, ew = g.espnHomeWP, now = S && S.t;
+  // a venue that has stopped refreshing is dimmed and tagged "delayed": an old price must not look live
+  const kOld = isDelayed(k && k.asOf, now, 'kalshi', live), pOld = isDelayed(pm && pm.asOf, now, 'pm', live), kS = kOld ? ' stl' : '', pS = pOld ? ' stl' : '';
   return `<div class="mk">
       <span></span><span class="mut sm">${esc(g.away.ab)}</span><span class="mut sm">${esc(g.home.ab)}</span>
-      <span class="src" title="Kalshi fair price (midpoint of bid and ask); the arrow is the change vs yesterday's close">KALSHI</span>${oddsCell(fairOf(k && k.away).p, kpx(k && k.away))}${oddsCell(fairOf(k && k.home).p, kpx(k && k.home))}
-      <span class="src" title="Polymarket fair price">POLY</span>${oddsCell(pmSide(pm, 'away').p, `<span>${chanceH(pmSide(pm, 'away'))}</span>`)}${oddsCell(pmSide(pm, 'home').p, `<span>${chanceH(pmSide(pm, 'home'))}</span>`)}
-      ${ew != null ? `<span class="src">ESPN</span>${oddsCell(1 - ew, `<b>${Math.round((1 - ew) * 100)}%</b>`)}${oddsCell(ew, `<b>${Math.round(ew * 100)}%</b>`)}` : ''}
+      <span class="src" title="Kalshi fair price (midpoint of bid and ask); the arrow is the change vs 24 hours ago">KALSHI${delayedH(kOld)}</span>${oddsCell(fairOf(k && k.away).p, kpx(k && k.away), kS)}${oddsCell(fairOf(k && k.home).p, kpx(k && k.home), kS)}
+      <span class="src" title="Polymarket fair price">POLY${delayedH(pOld)}</span>${oddsCell(pmSide(pm, 'away').p, `<span>${chanceH(pmSide(pm, 'away'))}</span>`, pS)}${oddsCell(pmSide(pm, 'home').p, `<span>${chanceH(pmSide(pm, 'home'))}</span>`, pS)}
+      ${ew != null ? `<span class="src">ESPN</span>${oddsCell(1 - ew, `<b>${pct(1 - ew)}</b>`)}${oddsCell(ew, `<b>${pct(ew)}</b>`)}` : ''}
       ${klineRows(k && k.lines, live)}
     </div>`;
 }
@@ -240,10 +266,10 @@ export function renderGames() {
   const rest = all.filter(g => !mine.includes(g)).sort((a, b) => so(a) - so(b));
   setH($('ticker'), rest.map(g => {
     const k = g.kalshi;
-    const kp = s => { const q = fairOf(s).p; return q == null ? '–' : `${Math.round(q * 100)}%`; };
+    const kp = s => pct(fairOf(s).p), kOld = isDelayed(k && k.asOf, S && S.t, 'kalshi', g.state === 'in');
     return `<div class="tk clk2" ${RB} data-gid="${esc(g.id)}"><div class="tt"><span><img src="${esc(g.away.logo)}" alt="">${esc(g.away.ab)}</span><span><img src="${esc(g.home.logo)}" alt="">${esc(g.home.ab)}</span></div>
       <div class="kp"><b>${g.state === 'pre' ? '' : g.away.score}</b><b>${g.state === 'pre' ? '' : g.home.score}</b></div>
-      <div class="kp"><span>${kp(k && k.away)}</span><span>${kp(k && k.home)}</span></div>
+      <div class="kp${kOld ? ' stl' : ''}" title="Kalshi fair price: chance to win${kOld ? '. These prices have stopped updating for now' : ''}"><span>${kp(k && k.away)}</span><span>${kp(k && k.home)}</span></div>
       <div class="mut sm tk-d">${esc(g.state === 'in' ? (g.detail + (g.sit.dd ? ' · ' + g.sit.dd : '')) : g.state === 'post' ? g.detail : new Date(g.date).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }))}</div></div>`;
   }).join('') || '<div class="mut sm pad8">—</div>');
 }
