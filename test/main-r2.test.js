@@ -325,6 +325,21 @@ test('loadKalshi: the second host is only tried after a network error or timeout
   restoreFetch();
 });
 
+test('SH-17: more than 100 open game events: the game list follows Kalshi\'s cursor; a failed later page keeps the first', async () => {
+  const urls = [];
+  const page = (n, cursor) => ({ events: Array.from({ length: n }, (_, i) => ({ event_ticker: 'E' + urls.length + '-' + i })), cursor });
+  const run = fn => { net.reset(); urls.length = 0; globalThis.fetch = async url => { urls.push(url); return fn(url); }; return M.loadKalshi(); };
+  let ev = await run(url => ok(/cursor=c2/.test(url) ? page(5, '') : /cursor=c1/.test(url) ? page(100, 'c2') : page(100, 'c1')));
+  assert.strictEqual(ev.length, 205); assert.strictEqual(urls.length, 3); assert.ok(/limit=100&cursor=c1$/.test(urls[1]));
+  ev = await run(url => (/cursor=/.test(url) ? bad(500) : ok(page(100, 'c1'))));
+  assert.strictEqual(ev.length, 100, 'the first page stays');
+  ev = await run(() => ok(page(3, '')));
+  assert.strictEqual(ev.length, 3); assert.strictEqual(urls.length, 1, 'one page: one request');
+  ev = await run(() => ok(page(100, 'again')));   // a cursor that never ends stops after KAL_PAGES pages
+  assert.strictEqual(urls.length, 4);
+  restoreFetch();
+});
+
 test('RL-05: the second Kalshi host is tried only after 3 failed runs in a row, with one short attempt, and is remembered while it works', async () => {
   const P = 'api.elections.kalshi.com', X = 'external-api.kalshi.com', hosts = [], ro = { ...net.opts };
   Object.assign(net.opts, { retryMinMs: 1, retryMaxMs: 2 });

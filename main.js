@@ -291,8 +291,16 @@ async function loadKalshi() {
     try { const ev = await alt(); kalUse = 1; kalProbeAt = Date.now() + KAL_PROBE_MS; LOG('kalshi', KAL_HOSTS[0], 'failed', kalFails, 'runs in a row (' + errCode(e) + '), game list now from', KAL_HOSTS[1]); return ev; }
     catch (e2) { LOGK('kalalt|' + errCode(e2), 'kalshi fallback host', KAL_HOSTS[1], 'did not help:', errCode(e2), 'after', (e2 && e2.ms) || 0, 'ms'); throw e; }   // report the primary's failure
   }
-  return d.events || [];
+  // SH-17: more than one page of open game events (limit=100) follows Kalshi's cursor, at most KAL_PAGES pages. A later page that fails
+  // keeps the events already read (the games on it lose their prices until the next run, as before).
+  let ev = d.events || [], cur = d.cursor;
+  for (let i = 1; cur && i < KAL_PAGES; i++) {
+    try { const n = await getJSON(`https://${KAL_HOSTS[0]}/trade-api/v2${q}&cursor=${encodeURIComponent(cur)}`, {}, T_KAL, 1); ev = ev.concat((n && n.events) || []); cur = n && n.cursor; }
+    catch (e) { LOGK('kalpage', 'kalshi game list: page', i + 1, 'failed', '(' + errCode(e) + ')'); break; }
+  }
+  return ev;
 }
+const KAL_PAGES = 4;
 // Pure market logic (pricing rule, event matching, props, Polymarket parsing) lives in mktprice.js; see its MARKET CONTRACT.
 const { kalshiFor, norm, PROP_SERIES, pickProps } = MPR;
 
