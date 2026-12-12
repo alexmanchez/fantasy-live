@@ -368,6 +368,18 @@ test('RL-05 / RL-06: the full-shape fixture (as main.js builds it) renders every
   expectClean(res);
 });
 
+test('SH-11: a player page says how much each prop line has traded, and tags a line with no trades yet', () => {
+  const full = JSON.parse(fs.readFileSync(path.join(FIX, 'snapshot-full.json'), 'utf8'));
+  const p = full.me.S.find(x => x.g.state === 'PRE' && (full.propsById[x.id] || []).some(it => it.ladder.some(r => r.vol === 0)));
+  const res = run([
+    { send: 'snapshot-full.json' },
+    { click: '#nPlayers' },
+    { click: `.pcard[data-pid="${p.id}"]` },
+    { text: { sel: '#vPlayers', includes: ['540 contracts', 'NO TRADES YET'] } }
+  ]);
+  expectClean(res);
+});
+
 test('all games final: hero shows FINAL and every tab renders', () => {
   const res = run([
     { send: 'snapshot-final.json' },
