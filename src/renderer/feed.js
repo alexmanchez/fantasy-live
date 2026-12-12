@@ -1,12 +1,13 @@
 /* Point-updates feed and the rolling Big Plays ticker. */
 
-import { setH, $, esc, f1, agoAttr, agoText, refreshAgo, RB, PR } from './core.js';
+import { setH, $, esc, f1, RB, SEG } from './core.js';
 import { S, viewingOther } from './state.js';
 import { reduced } from './motion.js';
 
 /* ---------- point-change feed ---------- */
 let feedMode = 'match';
-const ago = t => `<span ${agoAttr(t, 'f')}>${agoText(t, 'f')}</span>`;
+// When a change happened: the game clock it was seen at ("Q2 4:12"), else the time of day. Never an age, so nothing ticks (DS-08).
+export const whenH = x => esc(x.clk || (x.t ? new Date(x.t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : ''));
 // What stands under a player's name. `play` is only present when the text fits this player and this change (a negative change with its
 // interception or fumble shows that play). With no play: a catch-up item (points from a stretch nobody watched) says so, a touchdown that
 // was taken back says so, only a `corr` item is called a stat correction, a D/ST losing points reads as points or yards allowed, and an
@@ -28,8 +29,8 @@ export function renderFeed() {
   const F = (S.feed || []).filter(x => feedMode === 'league' || side(x));
   // keep the reader's place: if they've scrolled down, new updates arriving on top must not push the list
   const fe0 = el.querySelector('.feed'), st0 = fe0 ? fe0.scrollTop : 0, sh0 = fe0 ? fe0.scrollHeight : 0, mode0 = el.dataset.mode;
-  setH(el, `<div class="h"><span>Live feed</span><span class="segs"><button class="seg fm ${feedMode === 'match' ? 'on' : ''}" data-f="match"${PR(feedMode === 'match')}>This matchup</button><button class="seg fm ${feedMode === 'league' ? 'on' : ''}" data-f="league"${PR(feedMode === 'league')}>League</button></span></div>
-    <div class="feed">${F.slice(0, 300).map(x => `<div class="fi ${side(x)}">${x.head ? `<img src="${esc(x.head)}" alt="" data-pid="${esc(x.id)}">` : '<div class="ph2 fph" aria-hidden="true"></div>'}<div class="fb"><div><b class="lnk" ${RB} data-pid="${esc(x.id)}">${esc(x.n)}</b> <span class="mut sm">${esc(x.pos)} · ${esc(x.ab)} · ${esc(x.team)}</span></div>${playLine(x)}</div><div class="fd"><b class="${x.d >= 0 ? 'up' : 'dn'}">${x.d >= 0 ? '+' : ''}${f1(x.d)}</b><div class="dim sm">${f1(x.act)} pts · ${ago(x.t)}</div></div>${x.tot != null ? `<div class="ftot" ${RB} data-mu="${esc(x.tid)}"><span class="${side(x) === 'mine' ? 'cme' : side(x) === 'opp' ? 'copp' : ''}">${esc(x.team)}</span> <b>${f1(x.tot)}</b> <span class="dim">–</span> <b>${f1(x.oppTot)}</b> <span class="mut">${esc(x.oppName)}</span></div>` : ''}</div>`).join('') || '<div class="mut sm pad8">Scoring changes show up here the moment ESPN posts them.</div>'}</div>`);
+  setH(el, `<div class="h"><span>Live feed</span><span class="segs"><button class="seg fm ${feedMode === 'match' ? 'on' : ''}" data-f="match"${SEG(feedMode === 'match')}>This matchup</button><button class="seg fm ${feedMode === 'league' ? 'on' : ''}" data-f="league"${SEG(feedMode === 'league')}>League</button></span></div>
+    <div class="feed">${F.slice(0, 300).map(x => `<div class="fi ${side(x)}">${x.head ? `<img src="${esc(x.head)}" alt="" data-pid="${esc(x.id)}">` : '<div class="ph2 fph" aria-hidden="true"></div>'}<div class="fb"><div><b class="lnk" ${RB} data-pid="${esc(x.id)}">${esc(x.n)}</b> <span class="mut sm">${esc(x.pos)} · ${esc(x.ab)} · ${esc(x.team)}</span></div>${playLine(x)}</div><div class="fd"><b class="${x.d >= 0 ? 'up' : 'dn'}">${x.d >= 0 ? '+' : ''}${f1(x.d)}</b><div class="dim sm">${f1(x.act)} pts · <span class="fclk">${whenH(x)}</span></div></div>${x.tot != null ? `<div class="ftot" ${RB} data-mu="${esc(x.tid)}"><span class="${side(x) === 'mine' ? 'cme' : side(x) === 'opp' ? 'copp' : ''}">${esc(x.team)}</span> <b>${f1(x.tot)}</b> <span class="dim">–</span> <b>${f1(x.oppTot)}</b> <span class="mut">${esc(x.oppName)}</span></div>` : ''}</div>`).join('') || '<div class="mut sm pad8">Scoring changes show up here the moment ESPN posts them.</div>'}</div>`);
   const fe1 = el.querySelector('.feed');
   if (fe1) { if (mode0 !== feedMode) fe1.scrollTop = 0; else if (st0 > 2) fe1.scrollTop = st0 + (fe1.scrollHeight - sh0); }
   el.dataset.mode = feedMode;
@@ -48,7 +49,7 @@ const tickerCls = x => `tci ${x.mine ? 'mine' : x.opp ? 'opp' : ''} ${TK.newIds.
 function tickerInner(x) {
   const note = feedNote(x), txt = note ? note.txt.slice(0, 120) : '';
   return `${x.head ? `<img src="${esc(x.head)}" alt="">` : ''}
-    <div class="tcb"><div class="tcl1"><b class="tn">${esc(x.n)}</b> <span class="tteam">${esc(x.team)}</span>${x.tot != null ? ` <span class="tt">${f1(x.tot)}–${f1(x.oppTot)}</span>` : ''} <span class="tag">${x.mine ? 'YOUR PLAYER' : x.opp ? 'OPPONENT' : ''}</span><span class="tago" ${agoAttr(x.t, 't')}>${agoText(x.t, 't')}</span></div>
+    <div class="tcb"><div class="tcl1"><b class="tn">${esc(x.n)}</b> <span class="tteam">${esc(x.team)}</span>${x.tot != null ? ` <span class="tt">${f1(x.tot)}–${f1(x.oppTot)}</span>` : ''} <span class="tag">${x.mine ? 'YOUR PLAYER' : x.opp ? 'OPPONENT' : ''}</span><span class="tago">${whenH(x)}</span></div>
     ${txt ? `<div class="tcl2" title="${esc(note.tip)}">${esc(txt)}</div>` : ''}</div>
     <div class="tpts ${x.d >= 0 ? 'up' : 'dn'}">${x.d >= 0 ? '+' : ''}${f1(x.d)}<span>pts</span></div>`;
 }
@@ -74,7 +75,7 @@ function tickerPlays(feed) {
 const head = `<div class="tkh"><span>FANTASY</span>BIG PLAYS</div>`;
 function drawTicker() {
   const tk = $('ticker2'); if (!tk) return;
-  if (!TK.q.length) { TK.tr = null; setH(tk, `${head}<div class="tview"><div class="tempty">${TK.list.length ? '' : 'No point updates in your matchup yet. New scoring plays will roll here.'}</div></div>`); return; }
+  if (!TK.q.length) { TK.tr = null; setH(tk, `${head}<div class="tview"><div class="tempty">${TK.list.length ? '' : `No point updates in ${viewingOther(S) ? 'this' : 'your'} matchup yet. New scoring plays will roll here.`}</div></div>`); return; }
   const before = tk._h;
   setH(tk, `${head}<div class="tview" tabindex="0" role="region" aria-label="Big plays ticker"><div class="ttrack" data-ks>${TK.q.map(e => {
     if (e.sp) return `<div class="tsp" id="${e.id}" style="width:${e.w}px"></div>`;
@@ -141,7 +142,7 @@ function wireTicker(tk) {
 // reduced motion: the same items as a plain row that scrolls by hand, no crawl
 function drawStaticTicker(F) {
   const tk = $('ticker2');
-  setH(tk, `${head}<div class="tview tview-static" tabindex="0" role="region" aria-label="Big plays ticker">${F.length ? `<div class="ttrack">${F.map(x => `<div class="${tickerCls(x)}" data-k="${esc(x.k)}" ${RB} data-pid="${esc(x.id)}">${tickerInner(x)}</div>`).join('')}</div>` : '<div class="tempty">No point updates in your matchup yet. New scoring plays will show here.</div>'}</div>`);
+  setH(tk, `${head}<div class="tview tview-static" tabindex="0" role="region" aria-label="Big plays ticker">${F.length ? `<div class="ttrack">${F.map(x => `<div class="${tickerCls(x)}" data-k="${esc(x.k)}" ${RB} data-pid="${esc(x.id)}">${tickerInner(x)}</div>`).join('')}</div>` : `<div class="tempty">No point updates in ${viewingOther(S) ? 'this' : 'your'} matchup yet. New scoring plays will show here.</div>`}</div>`);
 }
 // Settings > Display: "Show the Big Plays ticker" (on by default). Off removes the bar and the space reserved for it (theme.js sets the attribute before first paint).
 export const tickerOn = () => document.documentElement.dataset.ticker !== 'off';
@@ -167,5 +168,3 @@ export function renderTicker() {
   drawTicker(); tickerFill(); ensureLoop();
 }
 
-/* once a second: relative-time labels in the feed and ticker, without a render */
-export function refreshAgeLabels() { if (refreshAgo()) measureTicker(); }

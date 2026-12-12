@@ -48,6 +48,10 @@ test('dst score distribution: follows the ladder exactly at every strike and nee
   assert.strictEqual(DST.pmfFromLadder([{ x: 3.5, p: 0.99 }, { x: 7.5, p: 0.99 }, { x: 10.5, p: 0.985 }, { x: 14.5, p: 0.99 }, { x: 40.5, p: 0.01 }]), null);
   const pm2 = DST.pmfFromMean(17.5), mean = pm2.reduce((a, p, k) => a + p * k, 0);
   assert.ok(Math.abs(mean - 17.5) < 0.05, 'the fallback distribution has the implied mean');
+  // AN-12: and the spread the constant says (9.5 points; the score prior used to narrow it to about 7), except near zero where scores cannot go below 0
+  const sdOf = pm => { const m = pm.reduce((a, p, k) => a + p * k, 0); return Math.sqrt(pm.reduce((a, p, k) => a + p * (k - m) ** 2, 0)); };
+  for (const mu of [17.5, 21, 27, 35]) assert.ok(Math.abs(sdOf(DST.pmfFromMean(mu)) - 9.5) < 0.1, `sd at ${mu}: ${sdOf(DST.pmfFromMean(mu))}`);
+  for (const mu of [4, 8]) { const pm = DST.pmfFromMean(mu); assert.ok(Math.abs(pm.reduce((a, p, k) => a + p * k, 0) - mu) < 0.06 && sdOf(pm) < 9.5, 'low totals keep their mean'); }
   assert.strictEqual(DST.pmfFromMean(null), null);
 });
 
@@ -347,4 +351,20 @@ test('FT-02: my starters are valued inside the view, by the engine and ladders t
   // the market row against a starter with only ESPN's number: ESPN against ESPN as well
   const v4 = viewOf(parse([entry(11, 'Player A', 3, 1)]), { starters: [{ id: 9, n: 'S. Nine', pid: 3, slot: 4, slotName: 'WR', state: 'PRE', calc: calc('Nobody Priced', { proj: 8 }) }] });
   assert.deepStrictEqual(v4.rows[0].up, { d: 1.5, n: 'S. Nine', slot: 'WR', val: 8, espn: true });
+});
+
+test('CO-01: every ESPN lineup slot has a label; an unknown one is "Slot N", never empty', () => {
+  for (const [id, l] of [[0, 'QB'], [1, 'TQB'], [3, 'RB/WR'], [5, 'WR/TE'], [7, 'OP'], [8, 'DT'], [9, 'DE'], [10, 'LB'], [11, 'DL'], [12, 'CB'], [13, 'S'], [14, 'DB'], [15, 'DP'], [16, 'D/ST'], [17, 'K'], [18, 'P'], [19, 'HC'], [20, 'BN'], [21, 'IR'], [23, 'FLEX']]) assert.strictEqual(FA.slotName(id), l);
+  assert.strictEqual(FA.slotName(24), 'Slot 24');
+  assert.strictEqual(FA.slotName(null), '');
+});
+
+test('CO-05: canPlay uses the player\'s ESPN eligibleSlots when present (IDP), else the one ELIG table (superflex, RB/WR, WR/TE)', () => {
+  assert.ok(FA.canPlay(7, 1) && FA.canPlay(7, 2) && !FA.canPlay(7, 16), 'OP takes QB/RB/WR/TE');
+  assert.ok(FA.canPlay(3, 2) && FA.canPlay(3, 3) && !FA.canPlay(3, 4), 'RB/WR');
+  assert.ok(FA.canPlay(5, 4) && !FA.canPlay(5, 2), 'WR/TE');
+  assert.ok(!FA.canPlay(10, 11), 'an IDP slot is never matched by a guessed position id');
+  assert.ok(FA.canPlay(10, 11, [10, 15, 20, 21]) && FA.canPlay(15, 99, [10, 15]) && !FA.canPlay(12, 11, [10, 15]));
+  assert.strictEqual(FA.posFromSlots([11, 9, 15, 20]), 'DE');
+  assert.strictEqual(FA.posFromSlots([]), '');
 });

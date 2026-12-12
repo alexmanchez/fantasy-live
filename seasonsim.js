@@ -6,22 +6,25 @@ const PHI_ERF = x => { const s = Math.sign(x); x = Math.abs(x); const t = 1 / (1
 const phi = z => 0.5 * (1 + PHI_ERF(z / Math.SQRT2));
 
 // ---------- lineup slots ----------
-// ESPN slot id -> eligible position ids (1 QB, 2 RB, 3 WR, 4 TE, 5 K, 16 D/ST). 20 bench and 21 IR never score.
-const SLOT_ELIG = { 0: [1], 2: [2], 4: [3], 6: [4], 17: [5], 16: [16], 3: [2, 3], 5: [3, 4], 23: [2, 3, 4], 7: [1, 2, 3, 4] };
-const FILL_ORDER = [0, 2, 4, 6, 17, 16, 3, 5, 23, 7];   // dedicated slots first, then flex slots from narrowest to widest
+// The slot table and its eligibility are freeagents.js (SLOTS, ELIG, canPlay): one table for the whole app. A player carrying ESPN's
+// eligibleSlots is matched through them (that is how IDP, P and HC slots fill); otherwise by position id. 20 bench and 21 IR never score.
+const { ELIG: SLOT_ELIG, SLOTS, canPlay } = require('./freeagents');
+// dedicated slots first, then flex slots from narrowest to widest
+const FILL_ORDER = [0, 1, 2, 4, 6, 8, 9, 10, 12, 13, 17, 16, 18, 19, 3, 5, 11, 14, 23, 15, 7];
 const NON_SCORING = new Set([20, 21]);
 const DEFAULT_SLOTS = { 0: 1, 2: 2, 4: 2, 6: 1, 16: 1, 17: 1, 23: 1 };
 const warned = new Set();
 function slotPlan(counts, log) {
   const c = counts && Object.keys(counts).length ? counts : DEFAULT_SLOTS;
-  for (const k of Object.keys(c)) if (Number(c[k]) > 0 && !SLOT_ELIG[k] && !NON_SCORING.has(Number(k)) && !warned.has(k)) { warned.add(k); if (log) log('season: lineup slot id ' + k + ' is not supported and is ignored'); }
-  return FILL_ORDER.filter(id => Number(c[id]) > 0).map(id => [SLOT_ELIG[id], Number(c[id])]);
+  for (const k of Object.keys(c)) if (Number(c[k]) > 0 && !SLOTS[k] && !NON_SCORING.has(Number(k)) && !warned.has(k)) { warned.add(k); if (log) log('season: lineup slot id ' + k + ' is not supported and is ignored'); }
+  return FILL_ORDER.filter(id => Number(c[id]) > 0).map(id => [SLOT_ELIG[id] || [], Number(c[id]), id]);
 }
-// Best lineup total from pool values {pos, v}, filling the plan greedily.
+// Best lineup total from pool values {pos, v, slots?}, filling the plan greedily (slots: the player's ESPN eligibleSlots).
 function lineupSum(pool, plan) {
   pool = pool.slice().sort((a, b) => b.v - a.v);
   const used = new Array(pool.length).fill(false); let sum = 0;
-  for (const [elig, n] of plan) for (let i = 0; i < n; i++) { const j = pool.findIndex((x, k) => !used[k] && elig.includes(x.pos)); if (j >= 0) { used[j] = true; sum += pool[j].v; } }
+  const fits = (x, elig, id) => id != null ? canPlay(id, x.pos, x.slots) : elig.includes(x.pos);
+  for (const [elig, n, id] of plan) for (let i = 0; i < n; i++) { const j = pool.findIndex((x, k) => !used[k] && fits(x, elig, id)); if (j >= 0) { used[j] = true; sum += pool[j].v; } }
   return sum;
 }
 
@@ -51,14 +54,20 @@ function simulate({ d, liveMs, proMap, log, rng, sims }) {
   const teams = {};
   for (const t of d.teams) {
     const o = t.record.overall;
-    teams[t.id] = { id: t.id, name: (t.name || `${t.location || ''} ${t.nickname || ''}`).trim(), logo: t.logo || '', w: o.wins, l: o.losses, t: o.ties || 0, pf: o.pointsFor, pa: o.pointsAgainst, gb: o.gamesBack, seedNo: t.playoffSeed || 0,
+    teams[t.id] = { id: t.id, name: (t.name || `${t.location || ''} ${t.nickname || ''}`).trim(), logo: t.logo || '', w: o.wins, l: o.losses, t: o.ties || 0, pf: o.pointsFor, pa: o.pointsAgainst, gb: o.gamesBack, seedNo: t.playoffSeed || 0, div: t.divisionId,
       streak: o.streakType ? (o.streakType === 'WIN' ? 'W' : o.streakType === 'LOSS' ? 'L' : 'T') + o.streakLength : '', players: [], scores: [] };
   }
   const ids = Object.keys(teams).map(Number), n = ids.length, ix = {}; ids.forEach((id, i) => { ix[id] = i; });
-  const nPO = Math.min(ss.playoffTeamCount || 6, n);
+  // playoffTeamCount 0 is a league without playoffs: no bracket, no cut line, the title goes to the best record. Only a missing count is 6.
+  const nPO = Math.min(typeof ss.playoffTeamCount === 'number' ? Math.max(0, ss.playoffTeamCount) : 6, n);
+  // Divisions (scheduleSettings.divisions, team.divisionId): each division's winner is seeded ahead of every wild card, as ESPN does.
+  // Only with two or more divisions, every team in one, and at least as many playoff spots as divisions.
+  const divList = Array.isArray(ss.divisions) ? ss.divisions : [];
+  const divOn = divList.length > 1 && nPO >= divList.length && ids.every(id => teams[id].div != null);
+  const divs = divOn ? Object.fromEntries(ids.map(id => [id, teams[id].div])) : null;
   const names = Object.fromEntries(ids.map(id => [id, teams[id].name])), logos = Object.fromEntries(ids.map(id => [id, teams[id].logo]));
   const rule = ss.playoffSeedingRule;
-  const base = { t: Date.now(), cur, regN, nPO, reseed: !!ss.playoffReseed, names, logos, seedNote: rule && !/POINT/i.test(rule) ? prettyRule(rule) : null, phase: postSeason ? 'playoffs' : 'regular' };
+  const base = { t: Date.now(), cur, regN, nPO, reseed: !!ss.playoffReseed, names, logos, ...(divs ? { divs } : {}), seedNote: rule && !/POINT/i.test(rule) ? prettyRule(rule) : null, phase: postSeason ? 'playoffs' : 'regular' };
   if (!hasSchedule(proMap)) {
     const standings = ids.map(id => ({ id, name: teams[id].name, logo: teams[id].logo, w: teams[id].w, l: teams[id].l, t: teams[id].t, pf: teams[id].pf, pa: teams[id].pa, gb: teams[id].gb, streak: teams[id].streak, projW: null }));
     return { ...base, degraded: 'no NFL schedule', sims: 0, sd: null, standings, weeks: {}, bracket: null };
@@ -84,8 +93,16 @@ function simulate({ d, liveMs, proMap, log, rng, sims }) {
   // in length; a round it does not list takes the league's playoffMatchupPeriodLength after the previous round.
   const roundLen = Math.max(1, ss.playoffMatchupPeriodLength || 1);
   const mps = ss.matchupPeriods || {};
-  const poBase = mps[regN + 1] && mps[regN + 1][0] != null ? Number(mps[regN + 1][0]) : sp + (regN + 1 - cur);
   const B = nPO >= 2 ? nextPow2(nPO) : 0, R = B ? Math.log2(B) : 0;
+  // The winners bracket as ESPN lists it; round r is its r-th matchup period. A game is decided by ESPN's winner, or by the scores of a
+  // period already past. The season is complete once the last round's game is decided: then every bracket game is a real result.
+  const wb = postSeason ? d.schedule.filter(m => m.playoffTierType === 'WINNERS_BRACKET' && m.home && m.away && teams[m.home.teamId] && teams[m.away.teamId]) : [];
+  const periods = [...new Set(wb.map(m => m.matchupPeriodId))].sort((a, b) => a - b);
+  const decided = m => m.winner === 'HOME' || m.winner === 'AWAY' || (m.matchupPeriodId < cur && typeof m.home.totalPoints === 'number' && typeof m.away.totalPoints === 'number' && m.home.totalPoints !== m.away.totalPoints);
+  const complete = !!R && periods.length >= R && wb.some(m => m.matchupPeriodId === periods[R - 1] && decided(m));
+  // the first playoff round's first week: from matchupPeriods, else this week's offset between scoring and matchup periods. Once the
+  // season is over ESPN's scoring period runs on past the last round, so a finished season without matchupPeriods counts weeks as periods.
+  const poBase = mps[regN + 1] && mps[regN + 1][0] != null ? Number(mps[regN + 1][0]) : complete ? regN + 1 : sp + (regN + 1 - cur);
   const rwCache = [];
   const roundWeeks = r => {
     if (rwCache[r]) return rwCache[r];
@@ -105,9 +122,9 @@ function simulate({ d, liveMs, proMap, log, rng, sims }) {
     const p = e.playerPoolEntry.player, st = p.stats || [];
     const ros = st.find(x => x.seasonId === Number(season || x.seasonId) && x.scoringPeriodId === 0 && x.statSourceId === 1 && x.statSplitTypeId === 0);
     let games = 0; for (let w = sp; w <= rosEnd; w++) if (!byeIn(p.proTeamId, w)) games++;
-    teams[t.id].players.push({ pos: p.defaultPositionId, pro: p.proTeamId, per: ros && games ? ros.appliedTotal / games : 0, out: e.lineupSlotId === 21 || OUT_STATUS.has(p.injuryStatus), outNow: OUT_WEEK.has(p.injuryStatus) });
+    teams[t.id].players.push({ pos: p.defaultPositionId, ...(Array.isArray(p.eligibleSlots) ? { slots: p.eligibleSlots } : {}), pro: p.proTeamId, per: ros && games ? ros.appliedTotal / games : 0, out: e.lineupSlotId === 21 || OUT_STATUS.has(p.injuryStatus), outNow: OUT_WEEK.has(p.injuryStatus) });
   }
-  const weekMean = (id, wk) => lineupSum(teams[id].players.filter(x => !x.out && !(x.outNow && wk === sp)).map(x => ({ pos: x.pos, v: byeIn(x.pro, wk) ? 0 : x.per })), plan);
+  const weekMean = (id, wk) => lineupSum(teams[id].players.filter(x => !x.out && !(x.outNow && wk === sp)).map(x => ({ pos: x.pos, slots: x.slots, v: byeIn(x.pro, wk) ? 0 : x.per })), plan);
   // a week no NFL team plays in (beyond the schedule ESPN published) is not a week of zeros: use the last week that has games and flag the result
   const noGames = wk => !Object.values(proMap).some(t => t && t.games && (t.games[wk] || t.games[String(wk)] || []).length);
   let beyond = false;
@@ -124,6 +141,13 @@ function simulate({ d, liveMs, proMap, log, rng, sims }) {
   const isOver = lm => !!lm && sideOver(lm.h) && sideOver(lm.a) && (lm.h.act > 0 || lm.a.act > 0);
   // a matchup period that spans several scoring periods is only over in its last one
   const lastWeekOf = mp => { const w = mps[mp]; return !(Array.isArray(w) && w.length) || Number(w[w.length - 1]) <= sp; };
+  // A live side covers this NFL week only, unless main.js already added the weeks still to come of its matchup (side.restN): the weeks
+  // after this one get their weekly means and one weekly variance each, so a two-week matchup or round is never decided after week one.
+  // Returns [mean to add, variance to add].
+  const restOf = (s, id, wks) => { const left = wks.filter(w => w > sp); if (!left.length || s.restN > 0) return [0, 0]; const v = sdOf[ix[id]] * sdOf[ix[id]]; return [left.reduce((t, w) => t + weekMean(id, playWk(w)), 0), v * left.length]; };
+  // the NFL weeks of a regular-season matchup period still to be played (a two-week matchup sums two weekly means, sd x sqrt(2))
+  const weeksLeftOf = mp => { const w = mps[mp]; return (Array.isArray(w) && w.length ? w.map(Number) : [sp + (mp - cur)]).filter(x => x >= sp); };
+  const sumMean = (id, mp) => weeksLeftOf(mp).reduce((t, w) => t + weekMean(id, w), 0), sdFor = (id, mp) => sdOf[ix[id]] * Math.sqrt(Math.max(1, weeksLeftOf(mp).length));
 
   // remaining regular-season matchups (none once the regular season is over)
   const future = [];
@@ -141,53 +165,60 @@ function simulate({ d, liveMs, proMap, log, rng, sims }) {
         future.push({ wk: cur, h, a, hm: lm.h.act, am: lm.a.act, hsd: 0, asd: 0, hact: lm.h.act, aact: lm.a.act, espnWP: m.home.winProbability, done: true });
         continue;
       }
-      const mean = (s, id) => { const v = projOf(s); return idle && !(v > 0) ? weekMean(id, sp) : v; };
-      const sd = (s, id) => idle ? sdOf[ix[id]] : Math.max(1, Math.sqrt(s.varr));
-      future.push({ wk: cur, h, a, hm: lm ? mean(lm.h, h) : weekMean(h, sp), am: lm ? mean(lm.a, a) : weekMean(a, sp), hsd: lm ? sd(lm.h, h) : sdOf[ix[h]], asd: lm ? sd(lm.a, a) : sdOf[ix[a]], hact: lm ? lm.h.act : 0, aact: lm ? lm.a.act : 0, espnWP: m.home.winProbability });
+      const wl = weeksLeftOf(cur);
+      const mean = (s, id) => { const v = projOf(s); return idle && !(v > 0) ? sumMean(id, cur) : v + restOf(s, id, wl)[0]; };
+      const sd = (s, id) => idle ? sdFor(id, cur) : Math.max(1, Math.sqrt(s.varr + restOf(s, id, wl)[1]));
+      future.push({ wk: cur, h, a, hm: lm ? mean(lm.h, h) : sumMean(h, cur), am: lm ? mean(lm.a, a) : sumMean(a, cur), hsd: lm ? sd(lm.h, h) : sdFor(h, cur), asd: lm ? sd(lm.a, a) : sdFor(a, cur), hact: lm ? lm.h.act : 0, aact: lm ? lm.a.act : 0, espnWP: m.home.winProbability });
     } else {
-      const wk = sp + (m.matchupPeriodId - cur);
-      future.push({ wk: m.matchupPeriodId, h, a, hm: weekMean(h, wk), am: weekMean(a, wk), hsd: sdOf[ix[h]], asd: sdOf[ix[a]] });
+      future.push({ wk: m.matchupPeriodId, h, a, hm: sumMean(h, m.matchupPeriodId), am: sumMean(a, m.matchupPeriodId), hsd: sdFor(h, m.matchupPeriodId), asd: sdFor(a, m.matchupPeriodId) });
     }
   }
   for (const f of future) f.p = f.done ? (f.hm > f.am ? 1 : f.hm < f.am ? 0 : 0.5) : phi((f.hm - f.am) / Math.sqrt(f.hsd * f.hsd + f.asd * f.asd));
 
   // playoff round means and SDs per team (a multi-week round sums the weekly means and scales the SD by sqrt(weeks))
-  const poMean = ids.map(id => Array.from({ length: R }, (_, r) => roundWeeks(r).reduce((s, w) => s + weekMean(id, playWk(w)), 0)));
+  // (a complete season needs no projection: every game is a real result, and weeks past the NFL schedule must not flag it)
+  const poMean = ids.map(id => Array.from({ length: R }, (_, r) => complete ? 0 : roundWeeks(r).reduce((s, w) => s + weekMean(id, playWk(w)), 0)));
   const poSd = (i, r) => sdOf[i] * Math.sqrt(roundWeeks(r).length);
 
   // real playoff results: rounds already played are fixed, the round in progress uses live scores
-  const known = Array.from({ length: R }, () => new Map()), live = Array.from({ length: R }, () => new Map());
+  // score: the real points of a decided game, or the points so far of the game in progress (the bracket shows them, CO-08)
+  const known = Array.from({ length: R }, () => new Map()), live = Array.from({ length: R }, () => new Map()), score = Array.from({ length: R }, () => new Map());
   const key = (a, b) => a < b ? a * 64 + b : b * 64 + a;
   if (postSeason && R) {
-    const wb = d.schedule.filter(m => m.playoffTierType === 'WINNERS_BRACKET' && m.home && m.away && teams[m.home.teamId] && teams[m.away.teamId]);
-    const periods = [...new Set(wb.map(m => m.matchupPeriodId))].sort((a, b) => a - b);
     for (const m of wb) {
       const r = periods.indexOf(m.matchupPeriodId); if (r >= R) continue;
       const a = ix[m.home.teamId], b = ix[m.away.teamId], hp = m.home.totalPoints, ap = m.away.totalPoints;
       let win = m.winner === 'HOME' ? a : m.winner === 'AWAY' ? b : -1;
-      if (win < 0 && m.matchupPeriodId < cur && typeof hp === 'number' && typeof ap === 'number' && hp !== ap) win = hp > ap ? a : b;
-      if (win >= 0) known[r].set(key(a, b), win);
-      else {
-        const lm = liveMs && liveMs.find(x => x.h && x.a && x.h.id === m.home.teamId && x.a.id === m.away.teamId);
-        // The same two ends as a regular-season week. An idle round (no points, nothing known) keeps the round's own projection: with
-        // zero means and the floor sd it was a silent coin flip, and the bracket then advanced whichever team was listed first.
-        if (!lm || isIdle(lm)) continue;
-        const rw = roundWeeks(r);
-        if (isOver(lm) && lm.h.act !== lm.a.act && rw[rw.length - 1] <= sp) { known[r].set(key(a, b), lm.h.act > lm.a.act ? a : b); continue; }
-        live[r].set(key(a, b), { [a]: [projOf(lm.h), Math.max(1, Math.sqrt(lm.h.varr))], [b]: [projOf(lm.a), Math.max(1, Math.sqrt(lm.a.varr))] });
+      if (win < 0 && decided(m)) win = hp > ap ? a : b;
+      const lm = liveMs && liveMs.find(x => x.h && x.a && x.h.id === m.home.teamId && x.a.id === m.away.teamId);
+      if (win >= 0) {
+        known[r].set(key(a, b), win);
+        if (typeof hp === 'number' && typeof ap === 'number' && (hp > 0 || ap > 0)) score[r].set(key(a, b), { [a]: hp, [b]: ap });
+        else if (lm && (lm.h.act > 0 || lm.a.act > 0)) score[r].set(key(a, b), { [a]: lm.h.act, [b]: lm.a.act });
+        continue;
       }
+      // The same two ends as a regular-season week. An idle round (no points, nothing known) keeps the round's own projection: with
+      // zero means and the floor sd it was a silent coin flip, and the bracket then advanced whichever team was listed first.
+      if (!lm || isIdle(lm)) continue;
+      score[r].set(key(a, b), { [a]: lm.h.act, [b]: lm.a.act });
+      const rw = roundWeeks(r);
+      if (isOver(lm) && lm.h.act !== lm.a.act && rw[rw.length - 1] <= sp) { known[r].set(key(a, b), lm.h.act > lm.a.act ? a : b); continue; }
+      const ra = restOf(lm.h, m.home.teamId, rw), rb = restOf(lm.a, m.away.teamId, rw);
+      live[r].set(key(a, b), { [a]: [projOf(lm.h) + ra[0], Math.max(1, Math.sqrt(lm.h.varr + ra[1]))], [b]: [projOf(lm.a) + rb[0], Math.max(1, Math.sqrt(lm.a.varr + rb[1]))] });
     }
   }
 
   const w0 = ids.map(id => teams[id].w), l0 = ids.map(id => teams[id].l), t0 = ids.map(id => teams[id].t), pf0 = ids.map(id => teams[id].pf);
-  // seeding: win percentage (a tie is half a win), then points for. Head-to-head and division tiebreaks are not modelled.
+  // seeding: win percentage (a tie is half a win), then points for; with divisions each division's best team first (divFirst).
+  // Head-to-head and division tiebreaks are not modelled.
+  const divFirst = order => { if (!divs) return order; const seen = new Set(), top = [], rest = []; for (const i of order) { const v = divs[ids[i]]; if (seen.has(v)) rest.push(i); else { seen.add(v); top.push(i); } } return top.concat(rest); };
   const seed0 = (() => {
     const order = ids.map((id, i) => i);
     if (postSeason) {
       const real = order.filter(i => teams[ids[i]].seedNo > 0);
       if (real.length === n && new Set(real.map(i => teams[ids[i]].seedNo)).size === n) return order.sort((a, b) => teams[ids[a]].seedNo - teams[ids[b]].seedNo);
       // no playoffSeed for every team: seed the way the regular season does (record, then points for), never by team id
-      return order.sort((a, b) => norm(w0[b], l0[b], t0[b]) - norm(w0[a], l0[a], t0[a]) || pf0[b] - pf0[a]);
+      return divFirst(order.sort((a, b) => norm(w0[b], l0[b], t0[b]) - norm(w0[a], l0[a], t0[a]) || pf0[b] - pf0[a]));
     }
     return order;
   })();
@@ -219,10 +250,10 @@ function simulate({ d, liveMs, proMap, log, rng, sims }) {
       PF[h] += hs; PF[a] += as;
       if (hs > as) { W[h]++; L[a]++; } else if (hs < as) { W[a]++; L[h]++; } else { T[h]++; T[a]++; }
     }
-    const seeds = postSeason ? seed0 : ids.map((id, i) => i).sort(cmp);
+    const seeds = postSeason ? seed0 : divFirst(ids.map((id, i) => i).sort(cmp));
     for (let i = 0; i < n; i++) { const a = acc[i]; a.w += W[i]; a.l += L[i]; a.t += T[i]; a.pf += PF[i]; }
     seeds.forEach((tm, i) => { acc[tm].seeds[i]++; acc[tm].seedSum += i + 1; });
-    if (!R) continue;
+    if (!R) { if (nPO === 1) acc[seeds[0]].po++; acc[seeds[0]].champ++; continue; }   // no playoffs (or one team): the best record takes the title
     const P = seeds.slice(0, nPO);
     P.forEach(tm => { acc[tm].po++; });
     let cr = order.map(s => s <= nPO ? P[s - 1] : -1);
@@ -252,9 +283,10 @@ function simulate({ d, liveMs, proMap, log, rng, sims }) {
   if (R) {
     const S0 = standings.slice(0, nPO).map(x => x.id);
     const pm = (a, b, r) => {
-      const ia = ix[a], ib = ix[b], k = key(ia, ib), fx = known[r].get(k), lv = live[r].get(k);
+      const ia = ix[a], ib = ix[b], k = key(ia, ib), fx = known[r].get(k), lv = live[r].get(k), sc = score[r].get(k);
       const [ma, sa] = lv ? lv[ia] : [poMean[ia][r], poSd(ia, r)], [mb, sb] = lv ? lv[ib] : [poMean[ib][r], poSd(ib, r)];
-      return { a, b, am: ma, bm: mb, p: fx !== undefined ? (fx === ia ? 1 : 0) : phi((ma - mb) / Math.sqrt(sa * sa + sb * sb)), ...(fx !== undefined ? { done: true } : {}) };
+      // a decided game carries its real score (as, bs; done), a game in progress its points so far (as, bs; live) beside the projection
+      return { a, b, am: ma, bm: mb, p: fx !== undefined ? (fx === ia ? 1 : 0) : phi((ma - mb) / Math.sqrt(sa * sa + sb * sb)), ...(fx !== undefined ? { done: true } : lv ? { live: true } : {}), ...(sc ? { as: sc[ia], bs: sc[ib] } : {}) };
     };
     let cr = order.map(s => s <= nPO ? S0[s - 1] : null);
     const byes = []; const rounds = [];
@@ -274,7 +306,7 @@ function simulate({ d, liveMs, proMap, log, rng, sims }) {
   }
   const weeks = {}; for (const f of future) (weeks[f.wk] = weeks[f.wk] || []).push(f);
   const sdv = ids.map((id, i) => sdOf[i]);
-  return { ...base, ...(beyond ? { degraded: 'playoff weeks beyond the NFL schedule' } : {}), assumptions: ASSUMPTIONS, sims: N, sd: Math.round(sdv.reduce((a, b) => a + b, 0) / n), sdMin: Math.round(Math.min(...sdv)), sdMax: Math.round(Math.max(...sdv)), sdTeams: sdKnown, roundLen, lastWk, standings, weeks, bracket };
+  return { ...base, ...(beyond ? { degraded: 'playoff weeks beyond the NFL schedule' } : {}), ...(complete && bracket ? { complete: true } : {}), assumptions: ASSUMPTIONS, sims: N, sd: Math.round(sdv.reduce((a, b) => a + b, 0) / n), sdMin: Math.round(Math.min(...sdv)), sdMax: Math.round(Math.max(...sdv)), sdTeams: sdKnown, roundLen, lastWk, standings, weeks, bracket };
 }
 
 // "Standings if this week plays out": W-L-T of every team after the live matchups finish as projected. Only regular-season weeks.
@@ -290,7 +322,10 @@ function liveStandings(T, ms, season, ties) {
     if (m.h.live > m.a.live) { h.pw++; a.pl++; } else if (m.h.live < m.a.live) { a.pw++; h.pl++; } else { h.pt++; a.pt++; }
     h.pf += m.h.live; a.pf += m.a.live; h.pa += m.a.live; a.pa += m.h.live;
   }
-  const rows = Object.values(rec).map(r => ({ ...r, xw: r.pw + 0.5 * r.pt })).sort((a, b) => norm(b.pw, b.pl, b.pt) - norm(a.pw, a.pl, a.pt) || b.pf - a.pf);
+  let rows = Object.values(rec).map(r => ({ ...r, xw: r.pw + 0.5 * r.pt })).sort((a, b) => norm(b.pw, b.pl, b.pt) - norm(a.pw, a.pl, a.pt) || b.pf - a.pf);
+  // with divisions (season.divs from simulate) each division's best team is listed first, so the cut line counts its automatic berth
+  const dv = season && season.divs;
+  if (dv) { const seen = new Set(), top = [], rest = []; for (const r of rows) { const v = dv[r.id]; if (v == null || seen.has(v)) rest.push(r); else { seen.add(v); top.push({ ...r, divWin: true }); } } rows = top.concat(rest); }
   return { off, rows };
 }
 

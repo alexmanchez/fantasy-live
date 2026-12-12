@@ -14,7 +14,6 @@ import { initOnboarding, refreshLive } from './onboarding.js';
 import { initMktView } from './mktview.js';
 import { initFreeAgents } from './freeagents.js';
 import { renderStatus, initStatus, noteArrival } from './status.js';
-import { refreshAgeLabels } from './feed.js';
 import { closeDialog } from './dialog.js';
 import { initA11y } from './a11y.js';
 import { initMotion } from './motion.js';
@@ -74,10 +73,10 @@ window.addEventListener('resize', () => { S && renderMarket(); setHeaderH(); });
 // the sticky section nav sits under the header: tell the stylesheet how tall the header is
 const setHeaderH = () => document.documentElement.style.setProperty('--hh', document.querySelector('.top').offsetHeight + 'px');
 setHeaderH();
-// Once a second, without a render: source status and the "Not updating" state, relative-time labels, and the start-up / slow-loading messages.
+// Once a second, without a render: source status and the "Not updating" state, and the start-up messages (no age label ticks).
 // Once a minute a full render also runs, for labels that depend on the clock (kickoff phases, "WARMING UP" and so on).
 setInterval(() => {
-  try { renderStatus(); if (!S || !S.me) refreshLive(); refreshAgeLabels(); } catch (e) { logOnce('timer', e); }
+  try { renderStatus(); if (!S || !S.me) refreshLive(); } catch (e) { logOnce('timer', e); }
   if (S && Date.now() - lastRender > 60000) paint(lastKey);
 }, 1000);
 

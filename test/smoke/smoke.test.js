@@ -49,7 +49,7 @@ test('live: matchup hero, lineups and sidebar game cards or final rows render', 
     { send: 'snapshot-live.json' },
     { exists: '#hero' },
     { text: { sel: '#hero h1', includes: [ME, OP] } },
-    { text: { sel: '#hero .big', re: '\\d+\\.\\d' } },
+    { text: { sel: '#hero .sb-r2', re: '\\d+\\.\\d' } },
     { count: { sel: '#h2h table.h2h tbody tr', min: 1 } },
     { count: { sel: '#games .gc, #games .gfr', min: 1 } }
   ]);
@@ -278,6 +278,108 @@ test('signed out: sign-in button is visible and nothing errors', () => {
   expectClean(res);
 });
 
+const typeIn = (id, v) => ({ eval: `(() => { const i = document.getElementById(${JSON.stringify(id)}); if (!i) return false; i.value = ${JSON.stringify(v)}; i.dispatchEvent(new Event('input', { bubbles: true })); return true; })()` });
+const cfgOf = k => `window.fl.getCfg().then(c => c[${JSON.stringify(k)}])`;
+
+test('CO-04: with no league the welcome panel asks for it first and takes a pasted ESPN league link', () => {
+  const res = run([
+    { send: 'snapshot-signedout.json', set: { leagueId: null } },
+    { text: { sel: '#hero', includes: ['Welcome to Fantasy Live', 'Your ESPN league', 'Sign in to ESPN'] } },
+    { exists: '#hero #onbLg' }, { absent: '#hero [data-fl="lgCancel"]' },
+    { eval: `(() => { const t = document.getElementById('hero').innerText; return t.indexOf('Your ESPN league') < t.indexOf('Sign in to ESPN'); })()` },
+    typeIn('onbLg', 'https://fantasy.espn.com/football/players/add'), { click: '#hero [data-fl="lgSave"]' },
+    { text: { sel: '#onbLgH', includes: ['no league in it'] } },
+    typeIn('onbLg', 'https://fantasy.espn.com/football/league/standings?leagueId=424242&seasonId=2025'), { click: '#hero [data-fl="lgSave"]' },
+    { eval: cfgOf('leagueId'), want: 424242 }, { eval: cfgOf('season'), want: 2025 },
+    { text: { sel: '#hero', includes: ['424242'] } }
+  ]);
+  expectClean(res);
+});
+
+test('CO-04: signed in with no league, the hero asks which league; the other tabs say so', () => {
+  const res = run([
+    { send: 'snapshot-signedout.json', set: { leagueId: null, needLogin: false, auth: 'noLeague' } },
+    { text: { sel: '#hero', includes: ['Which league do you want to follow?'] } },
+    { absent: '#banner .bn' },
+    { click: '#nPlayers' }, { text: { sel: '#vPlayers', includes: ['Choose your league'] } },
+    { click: '#nMatch' },
+    typeIn('onbLg', '777001'), { click: '#hero [data-fl="lgSave"]' }, { eval: cfgOf('leagueId'), want: 777001 }
+  ]);
+  expectClean(res);
+});
+
+test('CO-11 / CO-12: an expired sign-in says so; a missing season is not blamed on the league id', () => {
+  const res = run([
+    { send: 'snapshot-notmember.json', set: { auth: 'expired' } },
+    { text: { sel: '#banner', includes: ['Your ESPN sign-in has expired', 'Sign in again'] } },
+    { send: 'snapshot-notmember.json', set: { auth: 'leagueNotFound', seasonAuto: false, seasonYear: 2024 } },
+    { text: { sel: '#banner', includes: ['has no 2024 season on ESPN', 'Pick another season'] } },
+    { send: 'snapshot-notmember.json', set: { auth: 'leagueNotFound', seasonAuto: true, seasonBack: true, seasonYear: 2025 } },
+    { text: { sel: '#banner', includes: ["wasn't found on ESPN for 2026 or 2025"] } },
+    { send: 'snapshot-live.json', set: { seasonAuto: true, seasonBack: true, seasonYear: 2025 } },
+    { text: { sel: '#banner', includes: ['has not been set up for 2026 on ESPN yet, so this is the 2025 season'] } }
+  ]);
+  expectClean(res);
+});
+
+test('RL-04 / CO-16: a newer release shows a quiet link in the top bar and a line in Settings; no notice without one', () => {
+  const res = run([
+    { send: 'snapshot-live.json' },
+    { absent: '#newVer .newv' },
+    { send: 'snapshot-live.json', set: { update: { v: '1.2.0', url: 'https://github.com/alexmanchez/fantasy-live/releases/tag/v1.2.0' } } },
+    { text: { sel: '#newVer', includes: ['New version'] } },
+    { eval: `document.querySelector('#newVer .newv').title.includes('1.2.0')` },
+    { click: '#newVer .newv' },
+    { click: '#bSet' },
+    { text: { sel: '#modal', includes: ['Fantasy Live', 'Version 1.2.0 is available', 'Open the release page'] } },
+    { click: '#sCancel' }
+  ]);
+  expectClean(res);
+});
+
+test('CO-04: Settings takes a pasted league link, fills in its season, and offers no season after the current one', () => {
+  const res = run([
+    { send: 'snapshot-live.json' },
+    { click: '#bSet' },
+    { eval: `[...document.getElementById('sSeason').options].every(o => Number(o.value) <= (new Date().getMonth() >= 5 ? new Date().getFullYear() : new Date().getFullYear() - 1))` },
+    typeIn('sLeague', 'https://fantasy.espn.com/football/league?leagueId=5150&seasonId=2024'),
+    { eval: `document.getElementById('sSeason').value`, want: '2024' },
+    { click: '#sSave' }, { absent: '#sSave' },
+    { eval: cfgOf('leagueId'), want: 5150 }, { eval: cfgOf('season'), want: 2024 }
+  ]);
+  expectClean(res);
+});
+
+test('RL-05 / RL-06: the full-shape fixture (as main.js builds it) renders every tab, its live game opens a GameCast that animates its own drive, with zero console errors', () => {
+  const full = JSON.parse(fs.readFileSync(path.join(FIX, 'snapshot-full.json'), 'utf8')), gid = full.games.find(g => g.state === 'in').id;
+  const res = run([
+    { send: 'snapshot-full.json', set: { 'sources.espn.lastOk': 'now', 'sources.nfl.lastOk': 'now', 'sources.kalshi.lastOk': 'now', 'sources.pm.lastOk': 'now' } },
+    { text: { sel: '#hero h1', includes: [full.me.name, full.op.name] } },
+    { text: { sel: '#newVer', includes: ['New version'] } },
+    ...TABS,
+    { click: '#nMatch' },
+    { click: `#games .gc[data-gid="${gid}"]` },
+    { exists: `.gcast[data-gcg="${gid}"]` },
+    { wait: 2000 },
+    { send: 'snapshot-full.json', as: 'string', set: { seq: full.seq + 1 } },
+    { wait: 500 },
+    { text: { sel: 'body', notRe: 'undefined|NaN' } }
+  ]);
+  expectClean(res);
+});
+
+test('SH-11: a player page says how much each prop line has traded, and tags a line with no trades yet', () => {
+  const full = JSON.parse(fs.readFileSync(path.join(FIX, 'snapshot-full.json'), 'utf8'));
+  const p = full.me.S.find(x => x.g.state === 'PRE' && (full.propsById[x.id] || []).some(it => it.ladder.some(r => r.vol === 0)));
+  const res = run([
+    { send: 'snapshot-full.json' },
+    { click: '#nPlayers' },
+    { click: `.pcard[data-pid="${p.id}"]` },
+    { text: { sel: '#vPlayers', includes: ['540 contracts', 'NO TRADES YET'] } }
+  ]);
+  expectClean(res);
+});
+
 test('all games final: hero shows FINAL and every tab renders', () => {
   const res = run([
     { send: 'snapshot-final.json' },
@@ -390,9 +492,11 @@ test('d: four live games offer the compact density, the strip shows status chips
     { exists: '#strip button.mc.mine .mc-st' },
     { count: { sel: '#secnav [data-sec]', min: 3 } },
     { text: { sel: '#hero', includes: ['Win chance'] } },
-    { click: '#gMulti' },
-    { exists: 'body.multi' },
-    { count: { sel: '#games .gc.live.dense', min: 4 } }
+    { exists: 'body.multi' },                                // SW-14: compact by itself once 3 or more of my games are live
+    { count: { sel: '#games .gc.live.dense', min: 4 } },
+    { click: '#gMulti' },                                    // the switch turns it off, and the choice is kept
+    { absent: 'body.multi' },
+    { eval: `localStorage.getItem('fl.multi')`, want: '0' }
   ]);
   expectClean(res);
 });
@@ -437,7 +541,8 @@ test('d: all games final collapses into one-line rows with a Final group', () =>
 test('SW-05: a team\'s projected total is one number everywhere, and ESPN\'s is shown as ESPN\'s', () => {
   const res = run([
     { send: 'd-four-live.json', set: { 'me.live': 111.1, 'me.espn': 99.9, 'league.3.a.live': 111.1 } },
-    { text: { sel: '#hero', includes: ['Projected 111.1', 'ESPN projects 99.9'] } },
+    { text: { sel: '#hero', includes: ['Projected 111.1'] } },
+    { eval: `/ESPN projects 99\\.9/.test(document.querySelector('#hero .sb-pjl').dataset.pop)` },   // ESPN's own number, under ESPN's name, behind "Projected"
     { text: { sel: '#h2h tr.tot', includes: ['Projected 111.1'] } },
     { text: { sel: '#league', includes: ['projected 111.1'] } },
     { text: { sel: '#hero', re: 'Projected', notRe: 'time-weighted|Projected 99\\.9' } }
@@ -449,6 +554,7 @@ const K_SIDES = { away: { p: 0.575, src: 'mid', wide: false, bid: 0.57, ask: 0.5
 test('SH-04/SH-02: a half-cent midpoint prints as 57.5% / 42.5% and a half-point change is no arrow', () => {
   const res = run([
     { send: 'd-four-live.json', set: { 'games.1.kalshi': K_SIDES, 'games.1.kalshi.asOf': '$now-1000', 'games.1.pm.asOf': '$now-1000' } },
+    { click: '#gMulti' }, { absent: 'body.multi' },          // full cards (four live games are compact by default): the market rows
     { text: { sel: '#games .gc', includes: ['57.5%', '42.5%'], notRe: 'delayed|▲|▼|min old' } }
   ]);
   expectClean(res);
@@ -456,6 +562,7 @@ test('SH-04/SH-02: a half-cent midpoint prints as 57.5% / 42.5% and a half-point
 test('SH-03: a market price that has stopped refreshing is dimmed and tagged "delayed", with no age', () => {
   const res = run([
     { send: 'd-four-live.json', set: { 'games.1.kalshi': K_SIDES, 'games.1.kalshi.asOf': '$now-600000', 'games.1.pm.asOf': '$now-600000' } },
+    { click: '#gMulti' }, { absent: 'body.multi' },          // full cards (four live games are compact by default): the market rows
     { text: { sel: '#games .gc', re: 'KALSHI\\s*DELAYED[\\s\\S]*POLY\\s*DELAYED', notRe: '\\d+ ?(s|min|h) (old|ago)' } },
     { count: { sel: '#games .gc .px.stl', min: 4 } },
     // fresh again: the tag and the dimming go away on their own
@@ -740,6 +847,324 @@ test('final game rows: every player chip is shown whole (SW-10)', () => {
     { send: 'snapshot-final.json' },
     { count: { sel: '#games .gfr .gfr-p .pc', min: 3 } },
     { eval: `[...document.querySelectorAll('#games .gfr')].every(r => { const b = r.getBoundingClientRect(); return [...r.querySelectorAll('.pc')].every(c => { const q = c.getBoundingClientRect(); return q.width > 0 && q.left >= b.left - 1 && q.right <= b.right + 1 && q.bottom <= b.bottom + 1; }); })` }
+  ]);
+  expectClean(res);
+});
+
+// ---------- layout (DS-01, DS-02, DS-10, DS-11, DS-12, DS-13, DS-16, SW-14) ----------
+test('CO-01: superflex, IDP and unknown-slot starters appear in the Lineups table under their own slot names', () => {
+  const res = run([
+    { send: 'snapshot-live.json', mut: `s.me.S[0].slotName = 'OP'; s.me.S.push({ ...s.me.S[1], id: 990001, n: 'I. Defender', pos: 'LB', slotName: 'LB' }); s.op.S.push({ ...s.op.S[1], id: 990002, n: 'U. Known', pos: 'LB', slotName: 'Slot 24' });` },
+    { text: { sel: '#h2h table.h2h', includes: ['OP', 'LB', 'Slot 24', 'I. Defender', 'U. Known'] } },
+    { eval: `[...document.querySelectorAll('#h2h table.h2h tbody tr td.sl')].map(t => t.textContent).filter(t => t === 'LB' || t === 'Slot 24' || t === 'OP').length === 3` }
+  ]);
+  expectClean(res);
+});
+
+test('CO-02 / CO-09: a two-week matchup is not FINAL after its first week, and the header names both weeks', () => {
+  const res = run([
+    { send: 'snapshot-final.json', mut: `s.matchupPeriod = s.week; s.mpWeeks = [s.week, s.week + 1]; s.weeksLeft = 1;` },
+    { text: { sel: '#hero .pill', notRe: 'FINAL' } },
+    { text: { sel: '#crumb', re: 'Weeks [0-9]+-[0-9]+ · week 1 of 2' } }
+  ]);
+  expectClean(res);
+});
+
+test('CO-10 / CO-08: after the championship the Season tab shows the champion and the real scores, no paused notice', () => {
+  const res = run([
+    { send: 'w4a-snapshot-postseason.json' },
+    { click: '#nSeason' },
+    { text: { sel: '#vSeason', includes: ['Season complete', 'Champion', 'Team C', '115.9', '112.4', '121.7'], re: '[Ww][Ee][Ee][Kk] 17', notRe: 'paused|NaN|undefined|where you finish|%' } }
+  ]);
+  expectClean(res);
+});
+
+test('CO-14: viewing another matchup, the Players filter and the ticker use that matchup, not "Mine" / "your"', () => {
+  const v = JSON.parse(fs.readFileSync(path.join(FIX, 'u2-viewing.json'), 'utf8'));
+  const res = run([
+    { send: 'u2-viewing.json', mut: 's.feed = [];' },
+    { click: '#nPlayers' },
+    { text: { sel: '#vPlayers .pfbar', includes: [v.me.name, v.op.name], notRe: 'Mine|Opponent' } },
+    { text: { sel: '#ticker2', re: 'this matchup', notRe: 'your matchup' } }
+  ]);
+  expectClean(res);
+});
+const FEED_MINE = `Object.assign(s.feed[0], { mine: true, opp: false, tid: s.me.id, n: 'Scorer A', d: 6, play: 'Scorer A 24 yd pass, TOUCHDOWN', clk: '4:12 - 2nd' }); s.me.winProb = 0.31;`;
+const ROWS = `[...document.querySelectorAll('#h2h table.h2h tbody tr:not(.tot)')]`;
+// nothing in the header is cut off: the week is whole and every tab and button sits inside the window, left of the actions
+const HEADER_WHOLE = `(() => { const c = document.getElementById('crumb'), a = document.querySelector('.top .actions').getBoundingClientRect();
+  return c.scrollWidth <= c.clientWidth && [...document.querySelectorAll('.top .nav .seg')].every(b => b.scrollWidth <= b.clientWidth && b.getBoundingClientRect().right <= a.left)
+    && [...document.querySelectorAll('.top .actions > *')].filter(e => e.getClientRects().length).every(e => e.getBoundingClientRect().right <= innerWidth); })()`;
+const SECNAV_FLUSH = `(() => { const n = document.querySelector('.secnav'), m = document.querySelector('#hero .sbmini'), bg = getComputedStyle(n).backgroundColor;
+  return Math.abs(n.getBoundingClientRect().top - m.getBoundingClientRect().bottom) <= 1 && (/^rgb\\(/.test(bg) || /, ?1\\)$/.test(bg)); })()`;
+test('DS-01 / DS-02 / DS-11: at 1280x720 the scorebug is about 132 px, lineup rows are 44 px, most starters are on the first screen and the header is whole', () => {
+  const res = run([
+    { eval: `(localStorage.setItem('fl.tour', '1'), true)` },
+    { size: '1280x720' },
+    { send: 'd-four-live.json', mut: FEED_MINE },
+    { eval: `(() => { const h = document.getElementById('hero').offsetHeight; return h >= 110 && h <= 140; })()` },
+    { text: { sel: '#hero', includes: ['TRAIL BY 17.9', '4 playing', '2 playing', 'Projected 107.2', 'Win chance', '31%', 'ESPN', 'Scorer A', 'Q2 4:12', 'Week 12'] } },
+    { absent: '#hero .dots' },
+    { eval: `${ROWS}.length >= 10 && ${ROWS}.every(r => Math.abs(r.offsetHeight - 44) <= 1)` },
+    { eval: `${ROWS}.filter(r => r.getBoundingClientRect().bottom <= innerHeight - 44).length >= 5` },
+    { text: { sel: '#crumb', includes: ['Week 12'], notRe: 'Test League' } },
+    { eval: HEADER_WHOLE },
+    { eval: `(window.scrollTo(0, 900), true)` },
+    { eval: `document.body.classList.contains('sbstuck') && Math.abs(document.querySelector('#hero .sbmini').getBoundingClientRect().top - document.querySelector('.top').offsetHeight) <= 1` },
+    { text: { sel: '#hero .sbmini', includes: ['107.2', 'TRAIL 17.9', '125.1', '31%'] } },
+    // the section bar sits flush under the stuck scorebug (no gap) and is opaque in both themes, so rows never show through it
+    { eval: SECNAV_FLUSH }, { theme: 'light' }, { eval: SECNAV_FLUSH }, { theme: 'dark' },
+    { eval: `(window.scrollTo(0, 0), true)` },
+    { eval: `!document.body.classList.contains('sbstuck')` }
+  ]);
+  expectClean(res);
+});
+
+test('DS-02: the scorebug row of the last change is absent until something happens, and a catch-up item is never shown there', () => {
+  const res = run([
+    { send: 'd-four-live.json', mut: `for (const x of s.feed) { x.mine = false; x.opp = false; }` },
+    { absent: '#hero .sb-r4' },
+    { send: 'd-four-live.json', mut: `Object.assign(s.feed[0], { mine: true, tid: s.me.id, catchup: true, play: '' });` },
+    { absent: '#hero .sb-r4' },
+    { send: 'snapshot-final.json' },
+    { text: { sel: '#hero', includes: ['LOST BY 17.9', 'FINAL'], notRe: 'Projected' } }
+  ]);
+  expectClean(res);
+});
+
+test('DS-10: large windows scale the page (1920 by 1.15, 2560 by 1.4), the header is still whole and the lineups stay one column', () => {
+  const res = run([
+    { size: '1920x1080' },
+    { send: 'd-four-live.json' },
+    { eval: `Math.round(innerWidth)`, want: 1670 },
+    { eval: HEADER_WHOLE },
+    { eval: `document.getElementById('w-h2h').getBoundingClientRect().width >= 900` },
+    { size: '2560x1440' },
+    { eval: `Math.abs(innerWidth - 1829) <= 1` },
+    { eval: `(() => { const h = document.getElementById('hero').offsetHeight; return h >= 110 && h <= 140; })()` },
+    { eval: `document.getElementById('w-h2h').getBoundingClientRect().width >= 900 && ${ROWS}.every(r => Math.abs(r.offsetHeight - 44) <= 1)` },
+    { eval: HEADER_WHOLE },
+    { eval: `Math.abs(document.querySelector('.top .brand').getBoundingClientRect().left - document.getElementById('hero').getBoundingClientRect().left) <= 2` }
+  ]);
+  expectClean(res);
+});
+
+test('DS-12 / SW-14: every game card uses one grid, labels stay on one line, and on a short window four compact cards fit', () => {
+  const res = run([
+    { send: 'd-four-live.json', mut: `for (const g of s.games) if (g.state === 'in') (g.kalshi = g.kalshi || { away: { p: 0.4, src: 'mid' }, home: { p: 0.6, src: 'mid' }, asOf: now }).lines = { margin: -3.5, away: 20.5, home: 24, asOf: now };` },
+    { click: '#gMulti' }, { absent: 'body.multi' },          // full cards: these carry the market rows
+    { count: { sel: '#games .gc .mk .src.impl', min: 4 } },
+    { eval: `new Set([...document.querySelectorAll('#games .gc .mk')].map(m => getComputedStyle(m).gridTemplateColumns.split(' ')[0])).size === 1 && [...document.querySelectorAll('#games .mk .src')].every(e => e.offsetHeight <= 20 && e.scrollWidth <= e.clientWidth)` },
+    { size: '1280x720' },
+    { click: '#gMulti' }, { exists: 'body.multi' },
+    { eval: `[...document.querySelectorAll('#games .gc.live')].length === 4 && [...document.querySelectorAll('#games .gc.live')].every(c => c.getBoundingClientRect().bottom <= innerHeight - 44)` }
+  ]);
+  expectClean(res);
+});
+
+test('DS-16 / DS-13: no lower-case text under 12 px on Matchup, a popover term is a 24 px target, and paired cards do not stretch', () => {
+  const res = run([
+    { send: 'd-four-live.json', mut: FEED_MINE },
+    { eval: `(() => { const w = document.createTreeWalker(document.getElementById('vMatch'), NodeFilter.SHOW_TEXT); let n, bad = 0; while ((n = w.nextNode())) { const t = n.textContent.trim(), e = n.parentElement; if (!t || !e.getClientRects().length) continue; const cs = getComputedStyle(e); if (parseFloat(cs.fontSize) < 12 && cs.textTransform !== 'uppercase' && t !== t.toUpperCase()) bad++; } return bad; })()`, want: 0 },
+    // says what was hit instead of false, so a failure names the element covering the term
+    { eval: `(() => { const t = document.querySelector('#hero .sb-pjl'), r = t.getBoundingClientRect(); const ext = -parseFloat(getComputedStyle(t, '::after').top) || 0; if (r.height + 2 * ext < 24) return 'hit area ' + (r.height + 2 * ext) + ' px tall';
+      const d = e => e ? e.tagName.toLowerCase() + (e.id ? '#' + e.id : '') + (e.className && typeof e.className === 'string' ? '.' + e.className.trim().split(/ +/).join('.') : '') : 'nothing';
+      const bad = [r.top - 4, r.bottom + 4].map(y => { const e = document.elementFromPoint(r.left + r.width / 2, y); return !!e && e.closest('.term') === t ? '' : 'y=' + Math.round(y) + ' hits ' + d(e) + ' (term ' + Math.round(r.top) + '-' + Math.round(r.bottom) + ', window ' + innerWidth + 'x' + innerHeight + ')'; }).filter(Boolean);
+      return bad.join('; ') || 'ok'; })()`, want: 'ok' },
+    { eval: `getComputedStyle(document.getElementById('rowIns')).alignItems`, want: 'start' }
+  ]);
+  expectClean(res);
+});
+const CONTRAST = `(() => {
+  const probe = document.createElement('i'); document.body.appendChild(probe);
+  const rgba = v => { probe.style.color = ''; probe.style.color = 'var(--' + v + ')'; const m = getComputedStyle(probe).color.match(/[\\d.]+/g).map(Number); return [m[0], m[1], m[2], m.length > 3 ? m[3] : 1]; };
+  const over = (f, b) => [0, 1, 2].map(i => f[i] * f[3] + b[i] * (1 - f[3])).concat(1);
+  const lum = c => { const a = c.slice(0, 3).map(x => { x /= 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); }); return 0.2126 * a[0] + 0.7152 * a[1] + 0.0722 * a[2]; };
+  const cr = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+  const card = rgba('card'), bad = [];
+  const pairs = [['tx','card'],['tx2','card'],['mut','card'],['mut','bg'],['dim','card'],['dim','card2'],['dim','bg'],['me','card'],['opp','card'],['live','card'],['live','live-bg'],
+    ['up','up-bg'],['up-mark','card'],['dn','card'],['mkt','card'],['mkt','mkt-bg'],['warn','card'],['warn','warn-bg'],['alert-tx','card'],['pre','card'],['axis','card'],['chart-a','card'],['chart-b','card'],
+    ['me2','me-bg'],['warn-box-tx','warn-box'],['alert-box-tx','alert-box'],['good-box-tx','good-box'],['focus','card',3],['focus','bg',3],['ctl','card',3]];
+  for (const [f, b, min = 4.5] of pairs) { const bg = over(rgba(b), card), r = cr(over(rgba(f), bg), bg); if (r < min) bad.push(f + ' on ' + b + ' ' + r.toFixed(2)); }
+  probe.remove(); return bad;
+})()`;
+const TOKEN = v => `getComputedStyle(document.documentElement).getPropertyValue('--${v}').trim()`;
+
+test('colour: every text token passes WCAG AA in both themes, and each colour has one meaning (DS-03, DS-17, DS2-17)', () => {
+  const res = run([
+    { send: 'snapshot-live.json' },
+    { theme: 'dark' }, { eval: CONTRAST, want: [] },
+    { eval: `${TOKEN('up')} !== ${TOKEN('live')} && ${TOKEN('up-bg')} !== ${TOKEN('live-bg')}` },
+    { eval: `${TOKEN('chart-b')} !== ${TOKEN('dn')} && ${TOKEN('focus')} !== ${TOKEN('warn')} && ${TOKEN('s3')} !== ${TOKEN('warn')}` },
+    { theme: 'light' }, { eval: CONTRAST, want: [] },
+    { eval: `${TOKEN('up')} !== ${TOKEN('live')} && ${TOKEN('chart-b')} !== ${TOKEN('dn')} && ${TOKEN('focus')} !== ${TOKEN('warn')}` }
+  ]);
+  expectClean(res);
+});
+
+test('colour: Season paints only my matchup in my / opponent colours; stale market numbers are dimmed by colour, not opacity (DS-03c, DS-17a)', () => {
+  const res = run([
+    { send: 'snapshot-live.json' },
+    { click: '#nSeason' },
+    { count: { sel: '#vSeason .schtbl .wpt', min: 2 } },
+    { eval: `[...document.querySelectorAll('#vSeason .schtbl tr')].every(r => r.classList.contains('me-row') === !r.querySelector('.wpt.neu'))` },
+    { eval: `document.getElementById('strip').classList.contains('hid')` },
+    { click: '#nMatch' },
+    { eval: `(() => { const d = document.createElement('span'), e = document.createElement('span'); d.className = 'dim'; e.className = 'stl'; document.body.append(d, e); const r = getComputedStyle(e).opacity + ' ' + (getComputedStyle(e).color === getComputedStyle(d).color); d.remove(); e.remove(); return r; })()`, want: '1 true' }
+  ]);
+  expectClean(res);
+});
+
+test('silence: no age narration anywhere, and the feed shows the game clock of the change (DS-08)', () => {
+  // an age, not a baseline: "vs 24h ago" labels a change and stays (market numbers say what they are)
+  const AGE = '\\b\\d+ ?(s|m|min|minutes?|seconds?) ago\\b|\\b\\d+ ?(s|min|h) old\\b|refreshes every|Last updated|press F5|Retry now|since the app opened';
+  const res = run([
+    { send: 'snapshot-live.json', mut: `s.feed[0].clk = 'Q2 4:12'; s.feed[0].mine = true; for (const x of s.feed.slice(1)) delete x.clk;` },
+    { text: { sel: '#feed', includes: ['Q2 4:12'] } },
+    { absent: '[data-ago]' },
+    { text: { sel: 'body', re: '\\S', notRe: AGE } },
+    { click: '#nMarket' }, { text: { sel: 'body', re: '\\S', notRe: AGE } },
+    { click: '#nPlayers' }, { text: { sel: 'body', re: '\\S', notRe: AGE } },
+    // the feed's when-label does not tick: the same text a few seconds later
+    { click: '#nMatch' },
+    { eval: `(window.__fd = document.querySelector('#feed .fd .fclk').textContent, true)` },
+    { wait: 2200 },
+    { eval: `document.querySelector('#feed .fd .fclk').textContent === window.__fd` }
+  ]);
+  expectClean(res);
+});
+
+test('tour: never over the team picker or a banner; starts once a team is set and no banner shows (DS-06)', () => {
+  const res = run([
+    { send: 'snapshot-needteam.json' },
+    { wait: 300 },
+    { eval: `document.getElementById('tour').classList.contains('hid') && localStorage.getItem('fl.tour') !== '1'` },
+    { send: 'snapshot-live.json', set: { errors: ['ESPN did not answer'] } },
+    { text: { sel: '#banner', re: '\\S' } },
+    { eval: `document.getElementById('tour').classList.contains('hid') && localStorage.getItem('fl.tour') !== '1'` },
+    { send: 'snapshot-live.json' },
+    { visible: '#tour' },
+    // a banner that comes up mid-tour hides it
+    { send: 'snapshot-live.json', set: { errors: ['ESPN did not answer'] } },
+    { eval: `document.getElementById('tour').classList.contains('hid')` }
+  ]);
+  expectClean(res);
+});
+
+const STOPS = `[...document.querySelectorAll('a[href],button,input,select,textarea,[tabindex]')].filter(e => e.tabIndex >= 0 && !e.disabled && e.getClientRects().length)`;
+test('keyboard: skip link, one Tab stop per tab list and toggle group, arrow keys, focus clear of the ticker (DS-07, DS2-13)', () => {
+  const key = (k, sel) => `(document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: '${k}', bubbles: true, cancelable: true })), document.activeElement.id || document.activeElement.textContent)`;
+  const res = run([
+    { send: 'snapshot-live.json' },
+    { eval: `localStorage.setItem('fl.tour', '1') || true` },
+    { exists: '#h2h .lnk' },
+    // the skip link is the first stop and lands on the lineups
+    { eval: `${STOPS}[0].matches('a.skip')` },
+    { click: 'a.skip' },
+    { eval: `document.activeElement.id` , want: 'h2h' },
+    // one stop for the five view tabs, one per toggle group, none for a repeated "likely range"
+    { eval: `${STOPS}.filter(e => e.matches('[role=tab]')).map(e => e.id)`, want: ['nMatch'] },
+    { eval: `[...document.querySelectorAll('.segs')].filter(g => g.getClientRects().length).every(g => [...g.querySelectorAll(':scope > button')].filter(b => b.tabIndex >= 0).length === 1)` },
+    { eval: `${STOPS}.length <= 80` },
+    { eval: `getComputedStyle(document.documentElement).scrollPaddingBottom`, want: '56px' },
+    { eval: `document.querySelectorAll('main').length`, want: 1 },
+    { eval: `document.querySelectorAll('[role=tabpanel]').length`, want: 5 },
+    // arrow keys move along the tab list and open the tab
+    { eval: `(document.getElementById('nMatch').focus(), true)` },
+    { eval: key('ArrowRight'), want: 'nPlayers' },
+    { eval: `document.getElementById('nPlayers').getAttribute('aria-selected') === 'true' && document.getElementById('nPlayers').tabIndex === 0 && document.getElementById('nMatch').tabIndex === -1 && !document.getElementById('vPlayers').classList.contains('hid')` },
+    { eval: key('End'), want: 'nSeason' },
+    { eval: key('ArrowRight'), want: 'nMatch' },
+    { eval: key('ArrowLeft'), want: 'nSeason' },
+    { eval: key('Home'), want: 'nMatch' },
+    // arrow keys inside a toggle group move focus between its buttons
+    { eval: `(document.querySelector('#feed .segs button.on').focus(), true)` },
+    { eval: key('ArrowRight'), want: 'League' }
+  ]);
+  expectClean(res);
+});
+
+test('BR-08: a Projections tab that keeps failing logs its error once, not on every snapshot', () => {
+  const bad = { send: 'snapshot-live.json', mut: `s.me.S[0].mkt = { mean: 9, floor: 1, ceil: 20, cov: ['x'], det: { stats: 5, sims: 1 } };` };
+  const res = run([bad, { click: '#nMarket' }, { text: { sel: '#vMarket', includes: ['hit an error'] } }, bad, bad, bad, { wait: 400 }]);
+  assert.deepStrictEqual(res.failures, []);
+  assert.strictEqual(res.consoleErrors.length, 1, JSON.stringify(res.consoleErrors));
+});
+
+// ---------- review fixes: lineup row clock, BYE once, week label, one clock format, market change chip, player page without Retry ----------
+const ROW_CLOCKS = `[...document.querySelectorAll('#h2h .lr1')].filter(r => r.querySelector('.lr-k')).map(r => { const k = r.querySelector('.lr-k').getBoundingClientRect(), b = r.getBoundingClientRect();
+  return k.width > 0 && k.left >= b.left - 1 && k.right <= b.right + 1 && r.querySelector('.lr-k').scrollWidth <= r.querySelector('.lr-k').clientWidth + 1; })`;
+// an opponent shown is shown whole: either its text fits or it sits on the hidden second line
+const ROW_OPPS = `[...document.querySelectorAll('#h2h .lr-o')].every(o => { const c = o.querySelector('.lr-c'); return c.offsetTop - o.offsetTop >= o.clientHeight || c.getBoundingClientRect().right <= o.getBoundingClientRect().right + 0.5 && c.getBoundingClientRect().left >= o.getBoundingClientRect().left - 0.5; })`;
+test('lineup rows at 1280 px: the game clock or kickoff is always whole; a bye says BYE once; the clock reads "Q3 8:12"', () => {
+  const res = run([
+    { eval: `(localStorage.setItem('fl.tour', '1'), true)` },
+    { size: '1280x720' },
+    { send: 'snapshot-full.json' },
+    { eval: `${ROW_CLOCKS}.length >= 10` },
+    { eval: `${ROW_CLOCKS}.every(Boolean)` },
+    { eval: ROW_OPPS },
+    { eval: `[...document.querySelectorAll('#h2h .lr-k')].map(k => k.textContent).filter(t => /\\d:\\d\\d/.test(t) && !/AM|PM/.test(t)).every(t => /^Q3 8:12$/.test(t))` },
+    { eval: `[...document.querySelectorAll('#h2h tbody tr')].filter(r => /BYE/.test(r.innerText)).map(r => r.innerText.match(/BYE/gi).length)`, want: [1] },
+    { size: '1920x1080' },
+    { eval: `${ROW_CLOCKS}.every(Boolean)` },
+    { eval: ROW_OPPS }
+  ]);
+  expectClean(res);
+});
+
+test('a two-week matchup: the scorebug names both weeks like the header', () => {
+  const res = run([
+    { send: 'snapshot-full.json', mut: `s.mpWeeks = [14, 15]; s.matchupPeriod = 14;` },
+    { text: { sel: '#hero .sb-wk', includes: ['Weeks 14-15 · week 1 of 2'] } },
+    { text: { sel: '#hero .sb-r1', notRe: '^Week 14' } }
+  ]);
+  expectClean(res);
+});
+
+test('one clock format ("Q3 8:12") on the matchup, the game cards, the Players and Free agents tabs', () => {
+  const ESPN_CLOCK = '\\d:\\d\\d - (1st|2nd|3rd|4th)';
+  const res = run([
+    { send: 'snapshot-full.json' },
+    { text: { sel: '#games', includes: ['Q3 8:12'], notRe: ESPN_CLOCK } },
+    { text: { sel: '#h2h', includes: ['Q3 8:12'], notRe: ESPN_CLOCK } },
+    { click: '#nPlayers' }, { text: { sel: '#vPlayers', includes: ['Q3 8:12'], notRe: ESPN_CLOCK } },
+    { click: '#nFA' }, { text: { sel: '#vFA', re: '\\S', notRe: ESPN_CLOCK } },
+    { click: '#nMatch' }, { text: { sel: 'body', re: '\\S', notRe: ESPN_CLOCK } }
+  ]);
+  expectClean(res);
+});
+
+test('game card market rows: the Kalshi change chip names its baseline and stays inside its column at 1280 and 1920', () => {
+  const FITS = `(() => { const c = [...document.querySelectorAll('#games .mk .px .chg')]; return c.length >= 2 && c.every(x => { const p = x.closest('.px').getBoundingClientRect(), r = x.getBoundingClientRect(); return r.right <= p.right + 0.5 && r.left >= p.left - 0.5; }); })()`;
+  const res = run([
+    { eval: `(localStorage.setItem('fl.tour', '1'), true)` },
+    { size: '1280x720' },
+    { send: 'snapshot-full.json' },
+    { eval: FITS },
+    { eval: `[...document.querySelectorAll('#games .mk .px .chg.up, #games .mk .px .chg.dn')].every(x => /24h$/.test(x.textContent) && /vs 24 hours ago/.test(x.title) && !!x.querySelector('.cb[data-pop]'))` },
+    { size: '1920x1080' },
+    { eval: FITS }
+  ]);
+  expectClean(res);
+});
+
+test('player page: a failed bio or game log shows a plain line, no Retry button, and loads by itself later (at most every 30 s)', () => {
+  const res = run([
+    { fail: ['gamelog', 'player'] },
+    { send: 'snapshot-live.json' },
+    { click: '#nPlayers' }, { click: '.pcard' },
+    { exists: '#glog [data-fail="log"]' }, { exists: '[data-fail="bio"]' },
+    { text: { sel: '#vPlayers', includes: ['The game log is not available right now', 'The bio is not available right now'], notRe: 'Retry|Refresh|HTTP 503' } },
+    { absent: '#vPlayers button.retry' },
+    { send: 'snapshot-live.json' }, { send: 'snapshot-live.json' },
+    { calls: { ch: 'gamelog', n: 1 } }, { calls: { ch: 'player', n: 1 } },   // no hammering on every snapshot
+    { fail: [] },
+    { wait: 30500 },
+    { send: 'snapshot-live.json' },
+    { exists: '#glog table.glog' },
+    { absent: '[data-fail]' },
+    { calls: { ch: 'gamelog', n: 2 } }
   ]);
   expectClean(res);
 });

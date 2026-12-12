@@ -1,7 +1,7 @@
 /* Players page: list, player page, bios and game log. */
 
-import { setH, $, C, esc, f1, RB, PR, liveTip, pct } from './core.js';
-import { S, view, selPlayer, setSelPlayer, faSel, closeFa, setView } from './state.js';
+import { setH, $, C, esc, f1, RB, PR, SEG, liveTip, pct, logOnce } from './core.js';
+import { S, view, selPlayer, setSelPlayer, faSel, closeFa, setView, viewingOther } from './state.js';
 import { dstModelH, upWords, faSeen } from './freeagents.js';
 import { mktTip, pts, stat } from './matchup.js';
 import { gamecast } from './gamecast.js';
@@ -65,7 +65,8 @@ export function renderPlayers() {
   if (selPlayer != null && (S.me || faSel === selPlayer)) {
     const p = allPlayers().find(x => x.id === selPlayer);
     if (faSel === selPlayer) faSeen();
-    if (p) return renderPlayer(el, p);
+    // async: a failure must not escape as an unhandled rejection on every snapshot; it is logged once per message (BR-08)
+    if (p) return renderPlayer(el, p).catch(e => logOnce('player page', e));
     if (faSel === selPlayer) {
       const fp = S.faPlayer, gone = fp && fp.id === faSel && fp.gone;   // gone: he left the list before any data arrived; else his data comes with the next snapshot
       setH(el, `<div style="margin:2px 0 12px"><button id="pBack">← Free agents</button></div><div class="card empty${gone ? ' gone' : ''}">${gone ? 'This player is no longer available: he was added to a roster or dropped off ESPN\'s list.' : 'Loading player…'}</div>`);
@@ -92,9 +93,9 @@ export function renderPlayers() {
   const q = pf.q.trim().toLowerCase(), keep = x => (pf.who === 'all' || (pf.who === 'live' ? x.g.state === 'LIVE' : x.who === pf.who)) && (!q || `${x.full || x.n} ${x.pos} ${x.g.ab}`.toLowerCase().includes(q));
   const grid = xs => xs.length ? `<div class="pgrid">${order(xs).map(card).join('')}</div>` : '';
   const sec = (title, who) => { const st = P.filter(x => x.who === who && !x.bench && keep(x)), bn = P.filter(x => x.who === who && x.bench && keep(x)); return st.length || bn.length ? `<h2 class="side-h pv-sec">${esc(title)}</h2>${grid(st)}${bn.length ? `<div class="mut sm pv-bn">Bench</div>${grid(bn)}` : ''}` : ''; };
-  const body = sec(S.me.name, 'me') + sec(S.op.name, 'op'), seg = (k, lbl) => `<button class="seg${pf.who === k ? ' on' : ''}" data-pf="${k}"${PR(pf.who === k)}>${lbl}</button>`;
+  const body = sec(S.me.name, 'me') + sec(S.op.name, 'op'), seg = (k, lbl) => `<button class="seg${pf.who === k ? ' on' : ''}" data-pf="${k}"${SEG(pf.who === k)}>${lbl}</button>`;
   setH(el, `<div class="pv-h"><h1>Players</h1><span class="mut">Everyone in this matchup. Live players come first.</span></div>
-    <div class="pfbar"><span class="segs">${seg('all', 'All')}${seg('me', 'Mine')}${seg('op', 'Opponent')}${seg('live', 'Live now')}</span><label class="vh" for="pfQ">Search players</label><input id="pfQ" type="search" placeholder="Search by name, position or team" value="${esc(pf.q)}" autocomplete="off"></div>
+    <div class="pfbar"><span class="segs">${seg('all', 'All')}${seg('me', viewingOther(S) && S.me ? esc(S.me.name) : 'Mine')}${seg('op', viewingOther(S) && S.op ? esc(S.op.name) : 'Opponent')}${seg('live', 'Live now')}</span><label class="vh" for="pfQ">Search players</label><input id="pfQ" type="search" placeholder="Search by name, position or team" value="${esc(pf.q)}" autocomplete="off"></div>
     ${body || '<div class="card empty">No players match.</div>'}`);
   el.onclick = e => { const b = e.target.closest('[data-pf]'); if (b) { pf.who = b.dataset.pf; renderPlayers(); } };
   el.oninput = e => { if (e.target.id === 'pfQ') { pf.q = e.target.value; renderPlayers(); } };
@@ -122,8 +123,9 @@ async function renderPlayer(el, p) {
   const id = p.id;
   const bad = x => !x || x.error, stale = x => x && x.fail && Date.now() - x.t >= RETRY_MS;
   if (id > 0 && (!bios[id] || stale(bios[id]))) {
-    bios[id] = { loading: true };
+    bios[id] = bios[id] && bios[id].fail ? { ...bios[id], t: Date.now() } : { loading: true };   // a retry keeps the plain state line up
     window.fl.player(id).then(b => { bios[id] = bad(b) ? { fail: true, t: Date.now(), error: (b && b.error) || 'no answer' } : b; }, e => { bios[id] = { fail: true, t: Date.now(), error: String(e && e.message || e) }; })
+      .then(() => { if (bios[id].fail) retryLater(id); })
       .then(() => { if (view === 'players' && selPlayer === id) renderPlayers(); });
   }
   const b = bios[id] || {};
@@ -132,15 +134,17 @@ async function renderPlayer(el, p) {
   const col = b.color || C('ini-bg');
   const bx = p.box || {};
   const info = [['HT/WT', b.height && `${b.height}, ${b.weight}`], ['Age', b.age], ['Born', b.dob], ['Exp', b.exp], ['College', b.college], ['Draft', b.draft], ['Birthplace', b.birth], ['Status', b.status]].filter(x => x[1]);
+  // SH-11: every rung says how much it has traded; a quote nobody has traded against yet is tagged, so it does not read like a liquid one
+  const volCell = (m, off) => (off ? '' : Number(m.vol) === 0 ? '<span class="mtag" title="Market makers quote this line, but no contract has traded yet">no trades yet</span>' : `<span class="mut sm">${volH(m)}</span>`);
   const ladder = it => {
     const sl = isSleeper(it);
     // the box-score stat is compared with the line only for league-neutral stats, never for Sleeper-scored points
     const cur = !sl && p.box && STATKEY[it.label] ? STATKEY[it.label](p.box) : null;
     return `<div class="card lad${sl ? ' sleeper' : ''}"><div class="h"><span${sl ? ` title="${esc(itemTitle(it))}"` : ''}>${esc(itemLabel(it))}${sl ? ' <i class="mtag" title="' + esc(itemTitle(it)) + '">not your scoring</i>' : ''}</span><span>${ageH(it.asOf, S.t, 'props', p.g && p.g.state === 'LIVE')}${cur != null ? ` Now <b style="color:var(--tx)">${cur}</b>` : ''}</span></div>
-      <table><thead><tr><th>Line</th><th class="r" title="Fair price: midpoint of bid and ask, or the last trade where nobody quotes both sides">Chance</th><th class="r" title="Kalshi: vs 24 hours ago. Polymarket: vs 1 hour ago.">Change <span class="dim sm">vs close</span></th><th class="r" title="The price to buy Yes now">Yes ask</th><th class="r" title="The price to buy No now">No ask</th><th class="r" style="width:26%">${sl ? 'Volume' : 'Progress'}</th></tr></thead><tbody>
+      <table><thead><tr><th>Line</th><th class="r" title="Fair price: midpoint of bid and ask, or the last trade where nobody quotes both sides">Chance</th><th class="r" title="Kalshi: vs 24 hours ago. Polymarket: vs 1 hour ago.">Change <span class="dim sm">vs close</span></th><th class="r" title="The price to buy Yes now">Yes ask</th><th class="r" title="The price to buy No now">No ask</th><th class="r" style="width:26%" title="Contracts traded on this line (Polymarket: dollars). A tight quote that has never traded is tagged.">${sl || cur == null ? 'Volume' : 'Progress'}</th></tr></thead><tbody>
       ${it.ladder.map(m => { const off = settledRung(m), pm = m.venue === 'Polymarket' || !m.ticker; const need = m.strike != null ? m.strike + 0.5 : null; const prog = cur != null && need && !m.hit ? Math.min(1, cur / need) : null;
         const tk = m.ticker ? `role="button" tabindex="0" data-tk="${esc(m.ticker)}" data-lbl="${esc((b.name || p.n) + ' · ' + itemLabel(it) + ' ' + m.line)}"` : '';
-        return `<tr class="${m.hit && !sl ? 'hitrow' : m.miss ? 'missrow' : ''} ${tk ? 'clk2' : ''}" ${tk}><td><b>${esc(m.line)}</b>${pm ? ' <span class="chip venue" title="A Polymarket price: there is no Kalshi chart for it">Polymarket</span>' : ''}</td><td class="r ct"><span class="pct">${m.hit && !sl ? '✓' : chanceH(m)}</span></td><td class="r">${chgH(m, { off })}</td><td class="r">${yesH(m, off)}</td><td class="r">${noH(m, off)}</td><td class="r">${sl ? `<span class="mut sm">${volH(m)}</span>` : prog != null ? `<span class="pbar"><i style="width:${Math.round(prog * 100)}%"></i></span> <span class="sm mut">${cur}/${need}</span>` : m.hit ? '<span class="hit">Hit</span>' : ''}</td></tr>`; }).join('')}
+        return `<tr class="${m.hit && !sl ? 'hitrow' : m.miss ? 'missrow' : ''} ${tk ? 'clk2' : ''}" ${tk}><td><b>${esc(m.line)}</b>${pm ? ' <span class="chip venue" title="A Polymarket price: there is no Kalshi chart for it">Polymarket</span>' : ''}</td><td class="r ct"><span class="pct">${m.hit && !sl ? '✓' : chanceH(m)}</span></td><td class="r">${chgH(m, { off })}</td><td class="r">${yesH(m, off)}</td><td class="r">${noH(m, off)}</td><td class="r">${sl ? `<span class="mut sm">${volH(m)}</span>` : prog != null ? `<span class="pbar"><i style="width:${Math.round(prog * 100)}%"></i></span> <span class="sm mut">${cur}/${need}</span>` : m.hit ? '<span class="hit">Hit</span>' : volCell(m, off)}</td></tr>`; }).join('')}
       </tbody></table></div>`;
   };
   const isFa = p.who === 'fa' || (p.fromFa && faSel === p.id), isDst = p.pos === 'D/ST';
@@ -151,7 +155,7 @@ async function renderPlayer(el, p) {
         <div style="min-width:0"><div class="mut">${esc([b.jersey, b.pos || p.pos, b.team || p.g.ab].filter(Boolean).join(' · '))}</div><h1 style="margin:2px 0 6px;font-size:30px">${esc(b.name || p.full || p.n)}</h1>
           <div class="sm"><span class="${p.who === 'me' ? 'cme' : p.who === 'op' ? 'copp' : 'mut'}">${p.who === 'me' && S.me ? esc(S.me.name) : p.who === 'op' && S.op ? esc(S.op.name) : esc(p.team || '')}</span> · ${p.bench ? 'Bench' : esc(p.slotName)}${p.inj && p.inj !== 'ACTIVE' ? ` · <span class="inj">${esc(p.inj)}</span>` : ''}</div></div>
         ${b.teamLogo ? `<img src="${esc(b.teamLogo)}" alt="" class="bio-logo">` : ''}</div>
-      <div class="bio-grid">${info.map(([k, v]) => `<div><span class="mut sm">${esc(k)}</span><div>${esc(v)}</div></div>`).join('')}${b.loading ? '<div class="mut">Loading bio…</div>' : b.fail ? '<div class="mut">Could not load the bio. <button class="retry" data-retry="bio">Retry</button></div>' : ''}</div>
+      <div class="bio-grid">${info.map(([k, v]) => `<div><span class="mut sm">${esc(k)}</span><div>${esc(v)}</div></div>`).join('')}${b.loading ? '<div class="mut">Loading bio…</div>' : b.fail ? '<div class="mut" data-fail="bio">The bio is not available right now. It loads by itself once ESPN answers.</div>' : ''}</div>
     </div>
     <div class="card tw" style="margin-top:14px">
       <div class="twl">
@@ -172,22 +176,24 @@ async function renderPlayer(el, p) {
     <h2 class="side-h pv-sec">Game log <span class="mut sm">· fantasy points in your league's scoring</span></h2>
     <div class="card" id="glog">${glogHtml(id, p)}</div>`);
   if (!logs[id] || stale(logs[id])) loadLog(id, p);
-  el.onclick = e => { const r = e.target.closest && e.target.closest('[data-retry]'); if (!r) return; if (r.dataset.retry === 'bio') delete bios[id]; else delete logs[id]; renderPlayers(); };
   $('pBack').onclick = () => { if (isFa) { setSelPlayer(null); setView('fa'); return; } setSelPlayer(null); renderPlayers(); window.scrollTo(0, 0); };
 }
 
 /* ---------- game log ---------- */
-const logs = {}, RETRY_MS = 15000;
-// A failed lookup is kept only as a marker with its time: it is tried again on a later open, at most once every 15 s.
+const logs = {}, RETRY_MS = 30000;
+// a quiet snapshot stream does not re-render the page, so a failure schedules one re-render of it (which then retries) 30 s later
+const retryLater = id => setTimeout(() => { if (view === 'players' && selPlayer === id) renderPlayers(); }, RETRY_MS + 100);
+// A failed lookup is kept only as a marker with its time: it is tried again by itself when the page renders, at most once every 30 s
+// (no Retry button: the app updates silently), and the plain state line stays up while it is tried again.
 function loadLog(id, p) {
-  logs[id] = { loading: true };
-  const done = v => { logs[id] = !v || v.error ? { fail: true, t: Date.now(), error: (v && v.error) || 'no answer', rows: [] } : v; const el2 = $('glog'); if (el2 && selPlayer === id) setH(el2, glogHtml(id, p)); };
+  logs[id] = logs[id] && logs[id].fail ? { ...logs[id], t: Date.now() } : { loading: true };
+  const done = v => { logs[id] = !v || v.error ? { fail: true, t: Date.now(), error: (v && v.error) || 'no answer', rows: [] } : v; const el2 = $('glog'); if (el2 && selPlayer === id) setH(el2, glogHtml(id, p)); if (logs[id].fail) retryLater(id); };
   window.fl.gamelog(id).then(done, e => done({ error: String(e && e.message || e) }));
 }
 function glogHtml(id, p) {
   const L = logs[id];
   if (!L || L.loading) return '<div class="mut">Loading game log…</div>';
-  if (L.fail || L.error) return `<div class="mut">Couldn't load the game log (${esc(L.error)}). <button class="retry" data-retry="log">Retry</button></div>`;
+  if (L.fail || L.error) return `<div class="mut" data-fail="log" title="${esc(L.error)}">The game log is not available right now. It loads by itself once ESPN answers.</div>`;
   const qb = (L.pos || p.pos) === 'QB', kd = ['K', 'D/ST'].includes(L.pos || p.pos);
   const v = x => x == null ? '<span class="dim">–</span>' : (Math.round(x * 10) / 10);
   const head = qb ? ['CMP/ATT', 'YDS', 'TD', 'INT', 'CAR', 'YDS', 'TD'] : kd ? [] : ['REC', 'YDS', 'TD', 'TAR', 'CAR', 'YDS', 'TD'];

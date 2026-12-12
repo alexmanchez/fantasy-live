@@ -1,9 +1,10 @@
 # Fantasy Live — project guide for Claude Code
 
 Standalone Electron desktop app: a live game-day viewer for an ESPN fantasy football league, styled like Kalshi.
-The default league is 1330096 ("Year 13 PDT"); the league ID is editable on first run and in Settings, and each user's team is
-detected from their ESPN login or picked from a list (there is no default team). No AI runs at runtime; the app talks to ESPN,
-Kalshi and Polymarket directly.
+There is no default league: the welcome panel asks for it (the league ID, or the league's ESPN web address pasted whole, from which
+`leagueId` and `seasonId` are taken; `src/renderer/leagueid.js`), and Settings changes it. Users of versions before 1.1, which defaulted to
+league 1330096, keep that league (`loadCfg`, `LEGACY_LEAGUE`). Each user's team is detected from their ESPN login or picked from a list
+(there is no default team). No AI runs at runtime; the app talks to ESPN, Kalshi and Polymarket directly, and checks GitHub for a newer release.
 
 ## Run, test, release
 - Electron 45 (`npm start` or the first `npm test` downloads the binary: since Electron 42 `npm ci` alone does not; `node node_modules/electron/install.js` fetches it explicitly). Node 22.12+.
@@ -11,6 +12,10 @@ Kalshi and Polymarket directly.
 - `npm test` = unit tests (`node --test test/*.test.js`) + Electron smoke tests (`test/smoke`, real renderer in a hidden window fed
   sanitised snapshots from `test/fixtures`; fails on any console error). `npm run test:unit` runs only the unit tests.
   The smoke tests need a display: on Linux without one, `ELECTRON_DISABLE_SANDBOX=1 xvfb-run -a npm test`.
+  `test/fixtures/snapshot-full.json` is the snapshot main.js itself builds from the synthetic world in `test/fixtures/world.js` (invented
+  players, "Team A".."Team L", live / upcoming / final games, a bye, drives, Kalshi live data, props, market projections, D/ST model, season,
+  free agents). `test/fixture-shape.test.js` rebuilds it and fails when `buildSnapshot` emits a key the fixture lacks or drops one it has:
+  after a snapshot change run `node test/fixtures/make-full.js` and review the diff.
 - CI: `.github/workflows/ci.yml` runs on pull requests and pushes to main (syntax check, `npm audit --omit=dev`, unit tests, then the full suite under xvfb).
 - `npm run dist` builds the Windows installer (`dist/Fantasy-Live-Setup-<version>.exe`, electron-builder NSIS, unsigned);
   `npm run pack` builds the unpacked app. Pushing a tag `v<version>` (must match package.json) runs `.github/workflows/release.yml`:
@@ -40,6 +45,11 @@ Main process (repo root):
   show (this app's own `index.html`), the hosts a link may be opened on in the system browser (`open` IPC and `window.open`: https, espn.com,
   kalshi.com, polymarket.com, github.com), and the shape of ids from the renderer (Kalshi ticker, ESPN ids). Pure, `test/guards.test.js`.
   main.js also refuses every browser permission request on both sessions and reloads a crashed renderer (at most 3 times a minute).
+- `update.js` — "new version available": GitHub's latest release of alexmanchez/fantasy-live (`api.github.com/repos/…/releases/latest`)
+  against `package.json`'s version (semver, drafts and pre-releases ignored), through `net.getJSON` on its own timer in main.js (30 s after
+  start, then every 6 h, never in the tick). A newer one is `snap.update` / `cfg:get` `update` = `{ v, url }`: a small "New version" link in the
+  top bar and a line in Settings (which also shows the app version) open the release page via the `open` IPC. Nothing is downloaded or
+  installed; a failed check is silent (logged once). `test/update.test.js`.
 - `logfile.js` — the log writer for `main.log` / `renderer.log` (repeat counting, rotation by size). Pure Node, `test/logfile.test.js`.
 - `mktprice.js` — the one pricing rule (`fair()`: mid of a two-sided book, else last trade clamped into the quote, else no price) and the
   pure market helpers (Kalshi event/prop matching, spread/total ladders, Polymarket parsing, candles). Its "MARKET CONTRACT" comment
@@ -52,33 +62,42 @@ Main process (repo root):
   "vs your starter" always compares with MY lineup (valued inside `FA.view` by the same engine and ladders, whatever matchup is focused) and
   like with like (`up.espn`: both sides on ESPN's projection). The simulations are memoised on their inputs (`dstproj.project`,
   `mktproj.projectFull`), so a rebuild only recomputes what changed. List rows carry a short D/ST model; the parts, tiers and ladder (each
-  price with `src`/`wide`) travel only in `faPlayer`. `FA.ELIG` is the one slot-eligibility table (also used by the lineup alerts);
+  price with `src`/`wide`) travel only in `faPlayer`. `FA.SLOTS` / `FA.slotName` is the one slot-label table and `FA.ELIG` the one slot-eligibility table (offensive slots; IDP, P and HC slots
+  match through the player's ESPN `eligibleSlots`, `FA.canPlay`), used by main.js, the lineup alerts and seasonsim.js;
   `FA.positions` / `FA.requests` limit the tab and the ESPN requests to the positions the league's lineup holds.
   The free-agent view is "warm" (rebuilt every 4 s, Kalshi polled for the games only free agents play in) only for 5 minutes after the
   renderer last said the tab or a free agent's page is on screen (IPC `faview`, `faopen`); otherwise it is rebuilt once a minute from cached
   prices and makes no request. Lineup alerts (`snap.alerts`) are data (`{ lvl, kind, n, … }`); `matchup.js` `alertH` writes and escapes the sentence.
+- `mathutil.js` — the shared numeric helpers (`erf`, `Phi`, seeded `rng`, `hash`, `cholesky`) used by `mktproj.js`, `dstproj.js` and main.js. Pure, `test/mathutil.test.js`.
 - `liveproj.js` — the one rule for "projected" points (player and team): points so far + ESPN's projection for the time left, a live D/ST from
   the live D/ST model in `dstproj.js`. ESPN's own team projection is a separate number, always labelled ESPN's. Tested by `test/freeagents.test.js`.
-- `seasonsim.js` — season Monte Carlo (any playoff size, ties, real playoff results once played), week-in-progress standings,
+- `seasonsim.js` — season Monte Carlo (any playoff size or none, ties, divisions: winners seeded first, multi-week matchups and rounds from
+  `scheduleSettings.matchupPeriods`, real playoff results and scores once played, a complete season after the final), week-in-progress standings,
   game-log rows, K and D/ST breakdowns. Pure, tested by `test/season.test.js`.
 - `preload.js` — exposes `window.fl` (onData, refresh, focus, login, logout, getCfg, setCfg, player, gamelog, faopen, faview, mhist, history, drive, fullscreen, open).
   `faopen(id | null)` opens / closes a free agent's page (`snap.faPlayer`); `faview()` says the Free agents tab or such a page is on screen
   (sent when it comes up and once a minute while it stays up).
   `getCfg` never returns cookies; `setCfg` takes a partial patch and validates it. Every id or URL argument is validated in the main process (`guards.js`).
   The preload is sandboxed: it may `require` only `electron` (no Node modules, no `Buffer`).
+  It also scales the page for large windows (`webFrame` zoom 1.15 from 1900 px window width, 1.4 from 2400 px), so CSS widths are CSS px after that zoom.
 
 Renderer (`index.html` loads `theme.js`, `morphdom.js` and one ES-module entry, `src/renderer/main.js`):
 - `core.js` (`setH`, `$`, `esc`, formatters), `state.js` (shared state: `S`, `view`, selections; other modules read the live bindings
   and change them through setters), `main.js` (entry: snapshot wiring, document-level listeners, init order).
-- Features: `matchup.js` (render loop, hero, win chart, strip, insights, lineups, league widgets), `games.js` (sidebar game cards, SVG field),
+- Features: `matchup.js` (render loop, scorebug hero of about 132 px with a one-line copy that stays under the header once it scrolls away,
+  win chart, strip, insights, 44 px lineup rows, league widgets), `games.js` (sidebar game cards, SVG field),
   `gamecast.js` + `gcengine.js` (animated canvas field: Sky Cam / Cartridge mode, choreographed from play-by-play, not tracking data;
   it animates only the newest play or a clicked one and its frame loop rests when nothing moves) + `gcplay.js` (pure play reading:
   `kind()`, yard-line and direction helpers, `test/gcplay.test.js`),
   `markets.js` (game market chart/table, chart modal), `props.js`, `players.js`, `mktview.js` (Projections tab), `freeagents.js` (Free agents tab), `season.js`,
   `feed.js` (point updates + bottom ticker), `celebrations.js`, `layout.js` (drag-and-drop), `settings.js`, `onboarding.js`
-  (welcome panel, team picker, banner, tour), `status.js` (per-source status dots), `dialog.js` (shared modal behaviour),
-  `pop.js` (click/focus popovers for term explanations), `a11y.js` (one delegated keyboard handler), `motion.js` (reduced motion).
-- Styles: `styles.css` (theme variables for Primetime dark / Daylight light, base and widgets), `onboarding.css`, `markets.css`.
+  (welcome panel with the league box, team picker, banner, tour), `leagueid.js` (what the league box accepts, pure, `test/leagueid.test.js`), `status.js` (per-source status dots), `dialog.js` (shared modal behaviour),
+  `pop.js` (click/focus popovers for term explanations), `a11y.js` (keyboard: Enter/Space on role=button, arrow keys on the view tablist
+  (roving tabindex) and inside `.segs` toggle groups (one Tab stop each, `core.js` `SEG`), the skip link), `motion.js` (reduced motion).
+  `index.html` has one `<main id="content">` holding the five view panels (`role="tabpanel"`).
+- Styles: `styles.css` (theme variables for Primetime dark / Daylight light, size tokens: five-step type scale `--fs-*`, numbers `--num-*`,
+  spacing `--sp-*`, radii `--r-*`; base and widgets; its PALETTE ROLES comment gives each
+  colour token one meaning, and every text token passes WCAG AA in both themes, pinned by a smoke test), `onboarding.css`, `markets.css`.
 - `morphdom.js` is vendored (2.7.4); `theme.js` applies the saved theme before first paint.
 
 ## Data sources (all fetched in the main process; renderer has CSP script-src 'self')
@@ -108,7 +127,7 @@ Renderer (`index.html` loads `theme.js`, `morphdom.js` and one ES-module entry, 
 - A failing source must not blank the UI: serve last good data and report it through `snap.sources` / `snap.stale`.
   A source is "failing" only after a sustained period without a success (several runs in a row and 45 to 60 s); one failed request is silent.
 - The app updates and reconnects silently: the UI states what is happening ("Reconnecting to ESPN"), never how old the data is, and has no
-  Retry or Refresh buttons.
+  Retry or Refresh buttons. Feed and ticker rows show the game clock of the change (feed item `clk`), never a counting age.
 - The feed never guesses: no play text unless it names the player and fits the change, no celebration or desktop notification for
   catch-up items, negative changes or a touchdown that was taken back. One celebration per play.
 - A game card shows one source at a time (`mg()` in `games.js`: Kalshi when fresh, else ESPN) for score, clock, down, possession, red zone.

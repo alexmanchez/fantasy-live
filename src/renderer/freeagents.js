@@ -1,7 +1,7 @@
 /* Free agents tab (view #vFA, tab button #nFA): the players available in the league this week, each with one projection and what it
    is based on, plus every D/ST with the D/ST model's breakdown. The rows come from snap.fa (freeagents.js / dstproj.js in the main process). */
 
-import { setH, $, esc, f1, RB, PR, pct } from './core.js';
+import { setH, $, esc, f1, RB, PR, SEG, pct, clockQ } from './core.js';
 import { S, view, faSel, setFaSel, setSelPlayer, setView } from './state.js';
 import { termH } from './pop.js';
 import { chanceH, ageH } from './markets.js';
@@ -41,7 +41,7 @@ export function faSeen(force) {
 function when(x) {
   if (x.state === 'BYE') return 'bye week';
   if (x.state === 'FINAL') return `${esc(x.vs)} · final`;
-  if (x.state === 'LIVE') return `${esc(x.vs)} · <span class="tlive">live</span>${x.clock ? ' ' + esc(x.clock) : ''}`;
+  if (x.state === 'LIVE') return `${esc(x.vs)} · <span class="tlive">live</span>${x.clock ? ' ' + esc(clockQ(x.clock)) : ''}`;
   return `${esc(x.vs)} · ${esc(x.kick)}`;
 }
 function tags(x) {
@@ -162,7 +162,7 @@ export function renderFA() {
   if (hidden > 0) body.push(`<tr class="fa-more"><td colspan="${cols}">Showing ${startV.length + restV.length} of ${total}. <button data-faall="1">Show all ${total}</button></td></tr>`);
   if (over.length) body.push(grp('', 'Already played or on bye', over.length, ` <button class="fa-tg" data-faplayed="1"${PR(st.played)}>${st.played ? 'Hide' : 'Show'}</button>`), ...(st.played ? over.map(row) : []));
 
-  const seg = p => `<button class="seg${st.pos === p ? ' on' : ''}" data-fapos="${p}"${PR(st.pos === p)}>${p === 'ALL' ? 'Best adds' : p}</button>`;
+  const seg = p => `<button class="seg${st.pos === p ? ' on' : ''}" data-fapos="${p}"${SEG(st.pos === p)}>${p === 'ALL' ? 'Best adds' : p}</button>`;
   const nMk = rows.filter(x => x.src === 'market').length, nMd = dsts.filter(x => x.src === 'model').length;
   const note = `${nMk ? `${nMk} priced by Kalshi` : 'No Kalshi props for available players yet'}${hasDst ? ` · ${nMd ? `${nMd} defense${nMd === 1 ? '' : 's'} modelled` : 'D/ST model waiting for Kalshi prices'}` : ''}${fa.err ? ` · <span class="dn">ESPN list not refreshing: ${esc(fa.err)}</span>` : ''}`;
   const legend = `<div class="sm mut fa-leg">${LEGEND.filter(k => hasDst || k !== 'model').map(k => `<span><span class="fa-src ${SRC[k][1]}">${SRC[k][0]}</span> ${SRC[k][2]}</span>`).join('')}${termH('What these mean', LEGEND.filter(k => hasDst || k !== 'model').map(k => `${SRC[k][0]} = ${SRC[k][2]}. ${SRC[k][3]}`).join(' ') + ' None is a guarantee: the bar shows the likely range (10th to 90th percentile). Select a player for the full math.')}</div>`;

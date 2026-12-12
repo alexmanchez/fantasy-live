@@ -24,7 +24,7 @@ const orig = Module.prototype.require;
 Module.prototype.require = function (n) { return n === 'electron' ? electron : orig.apply(this, arguments); };
 const file = path.join(__dirname, '..', 'main.js');
 const src = fs.readFileSync(file, 'utf8') + `
-module.exports = { ckDirty, espnBad, espnSettle, sweepCaches, sendSnap, FAIL, buildSnapshot, kickAll, loadCfg, saveCfg, resetLeagueData, SRC, WD, mkLoop, tick, LOOPS, loadKalshi, propsForGame, propsCached, propCache, pmFor, pmCache, pmPropsCached, pmPropCache,
+module.exports = { cfgIdle: () => cfgIO, ckDirty, espnBad, espnSettle, sweepCaches, sendSnap, FAIL, buildSnapshot, kickAll, loadCfg, saveCfg, resetLeagueData, SRC, WD, mkLoop, tick, LOOPS, loadKalshi, propsForGame, propsCached, propCache, pmFor, pmCache, pmPropsCached, pmPropCache,
   tickReal: () => realTick(), feed, feedChange, ringAdd, ringUpdate, matchPlay, tdRole, playRing, ud, pickTeam,
   getCfg: () => ({ ...cfg }), mhSize: () => Object.keys(mhCache).length, state: () => ({ busy }), setWin: w => { win = w; }, hook: fn => { buildSnapshot = fn; }, unhook: () => { buildSnapshot = realBuild; },
   focus: v => { focusTid = v; }, nflHostSet: i => { nflHost = i; }, kal: () => ({ kalUse, kalFails }), T_KAL, T_KAL_ALT,
@@ -142,18 +142,18 @@ test('identity: cfg:set {leagueId, teamId} together picks in the new league', as
 test('identity: a legacy bare teamId in config.json migrates once, only when this account owns no different team', async () => {
   const cfgPath = path.join(userData, 'config.json');
   // owns a different team: dropped
-  fs.writeFileSync(cfgPath, JSON.stringify({ leagueId: 100, season: 0, teamId: 3 })); M.loadCfg(); fresh(F, A);
+  await M.cfgIdle(); fs.writeFileSync(cfgPath, JSON.stringify({ leagueId: 100, season: 0, teamId: 3 })); M.loadCfg(); fresh(F, A);
   assert.strictEqual(M.getCfg().teamId, 3);
   let s = await load(); assert.strictEqual(s.myId, 1);
   assert.ok(!('teamId' in M.getCfg()) && !M.getCfg().pick, 'removed without becoming a pick');
   // owns nothing: the legacy id is dropped and the picker asks (a non-member must never inherit someone else's team)
-  fs.writeFileSync(cfgPath, JSON.stringify({ leagueId: 100, season: 0, teamId: 3 })); M.loadCfg(); fresh(F, '{NOBODY}');
+  await M.cfgIdle(); fs.writeFileSync(cfgPath, JSON.stringify({ leagueId: 100, season: 0, teamId: 3 })); M.loadCfg(); fresh(F, '{NOBODY}');
   s = await load(); assert.strictEqual(s.myId, null); assert.strictEqual(s.needTeam, true);
   const k = M.getCfg(); assert.ok(!('teamId' in k) && !k.pick);
-  await sleep(100);
+  await M.cfgIdle();   // the save is queued on cfgIO: wait for it, not for a fixed time
   const saved = JSON.parse(fs.readFileSync(cfgPath, 'utf8')); assert.ok(!saved.pick && !('teamId' in saved));
   // owns the same team: migrated
-  fs.writeFileSync(cfgPath, JSON.stringify({ leagueId: 100, season: 0, teamId: 1 })); M.loadCfg(); fresh(F, A);
+  await M.cfgIdle(); fs.writeFileSync(cfgPath, JSON.stringify({ leagueId: 100, season: 0, teamId: 1 })); M.loadCfg(); fresh(F, A);
   s = await load(); assert.strictEqual(s.myId, 1); assert.strictEqual(M.getCfg().pick.teamId, 1);
   // a migrated pick follows the same rules afterwards
   set({ leagueId: 200 }); assert.strictEqual(get().teamId, 0);
@@ -325,6 +325,21 @@ test('loadKalshi: the second host is only tried after a network error or timeout
   restoreFetch();
 });
 
+test('SH-17: more than 100 open game events: the game list follows Kalshi\'s cursor; a failed later page keeps the first', async () => {
+  const urls = [];
+  const page = (n, cursor) => ({ events: Array.from({ length: n }, (_, i) => ({ event_ticker: 'E' + urls.length + '-' + i })), cursor });
+  const run = fn => { net.reset(); urls.length = 0; globalThis.fetch = async url => { urls.push(url); return fn(url); }; return M.loadKalshi(); };
+  let ev = await run(url => ok(/cursor=c2/.test(url) ? page(5, '') : /cursor=c1/.test(url) ? page(100, 'c2') : page(100, 'c1')));
+  assert.strictEqual(ev.length, 205); assert.strictEqual(urls.length, 3); assert.ok(/limit=100&cursor=c1$/.test(urls[1]));
+  ev = await run(url => (/cursor=/.test(url) ? bad(500) : ok(page(100, 'c1'))));
+  assert.strictEqual(ev.length, 100, 'the first page stays');
+  ev = await run(() => ok(page(3, '')));
+  assert.strictEqual(ev.length, 3); assert.strictEqual(urls.length, 1, 'one page: one request');
+  ev = await run(() => ok(page(100, 'again')));   // a cursor that never ends stops after KAL_PAGES pages
+  assert.strictEqual(urls.length, 4);
+  restoreFetch();
+});
+
 test('RL-05: the second Kalshi host is tried only after 3 failed runs in a row, with one short attempt, and is remembered while it works', async () => {
   const P = 'api.elections.kalshi.com', X = 'external-api.kalshi.com', hosts = [], ro = { ...net.opts };
   Object.assign(net.opts, { retryMinMs: 1, retryMaxMs: 2 });
@@ -460,6 +475,26 @@ test('config: when both files are unreadable the defaults load and one banner me
   fs.rmSync(f, { force: true }); fs.rmSync(f + '.bak', { force: true });
   M.loadCfg(); s = await M.buildSnapshot(); assert.ok(!s.errors.some(e => /Settings file/.test(e)), 'a missing file is a first run, not a failure');
   set({ leagueId: 100, teamId: 0 });
+});
+
+// ---------- CO-04: no default league for a new user; a user of an earlier version keeps the league it defaulted to ----------
+test('CO-04: a first run has no league and asks for it; an earlier version\'s user keeps league 1330096', async () => {
+  const f = path.join(userData, 'config.json'), ran = ['last.json', 'feed.json', 'main.log', 'history'];
+  const wipe = () => { for (const n of ['config.json', 'config.json.bak', 'config.json.tmp', ...ran]) fs.rmSync(path.join(userData, n), { force: true, recursive: true }); };
+  await M.saveCfg(); wipe();
+  M.loadCfg(); assert.strictEqual(M.getCfg().leagueId, 0, 'a brand-new install has no league');
+  await M.saveCfg(); assert.strictEqual(JSON.parse(fs.readFileSync(f, 'utf8')).leagueId, 0, 'and says so on disk');
+  fresh(F, A); let s = await load();
+  assert.strictEqual(s.auth, 'noLeague'); assert.strictEqual(s.leagueId, null); assert.ok(!s.league && !s.me); assert.strictEqual(s.errors.length, 0);
+  fresh(F, null); s = await load(); assert.strictEqual(s.auth, 'signedOut'); assert.strictEqual(s.leagueId, null);
+  // a later start of the same install: still no league (it is not taken for a pre-1.1 user although last.json now exists)
+  fs.writeFileSync(path.join(userData, 'last.json'), '{}'); M.loadCfg(); assert.strictEqual(M.getCfg().leagueId, 0);
+  // pre-1.1 users: a config.json without leagueId, or none at all but files of an earlier run
+  wipe(); fs.writeFileSync(f, JSON.stringify({ season: 0, notify: false })); M.loadCfg();
+  assert.strictEqual(M.getCfg().leagueId, 1330096); assert.strictEqual(M.getCfg().notify, false, 'the other settings are kept');
+  await M.saveCfg(); assert.strictEqual(JSON.parse(fs.readFileSync(f, 'utf8')).leagueId, 1330096, 'written out, so it stays');
+  wipe(); fs.writeFileSync(path.join(userData, 'last.json'), '{}'); M.loadCfg(); assert.strictEqual(M.getCfg().leagueId, 1330096);
+  wipe(); set({ leagueId: 100, teamId: 0 });
 });
 
 // ---------- BR-05: Sign out leaves no cookie in config.json or config.json.bak, and the backup never signs anyone in ----------

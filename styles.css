@@ -1,63 +1,84 @@
 :root{
   /* PALETTE ROLES (Primetime = dark, default; Daylight = light). One meaning per colour, the same hue in both themes.
-     Identity:  --me (cyan-teal) is me, --opp (amber) is the opponent. They are only ever team identity.
-     State:     --live / --up (green) is live and positive change, --dn (red) is negative change and problems,
-                --mkt (violet) is anything that comes from a betting market, --gold is a highlight such as a hit or a score,
-                --pre (grey-blue) is upcoming or neutral.
-     Chart:     --chart-a / --chart-b are the two sides of a game (away / home), --s1 to --s6 are series in the Projections tab.
+     Identity:  --me (cyan-teal) is me, --opp (amber) is this week's opponent. Only ever team identity, and only in a matchup I am in:
+                a matchup between two other teams uses --neutral-a / --neutral-b.
+     State:     --live (green) is game state only (LIVE pill, live dot, live card edge, Kalshi live tag, a source that is up).
+                --up is positive change: body text on an --up-bg chip, never the live green; --up-mark is its fill in a chart.
+                --dn (red) is negative change, --alert a problem. --mkt (violet) is anything from a betting market.
+                --warn (yellow) is caution: thin or wide market, delayed price, on-field / possession, a warning. --pre is upcoming.
+                --gold is the GameCast "score" key only (it matches the canvas). --focus is the focus ring and nothing else.
+     Chart:     --chart-a (blue) / --chart-b (neutral grey) are the two sides of a game (away / home), never red or pink;
+                --s1 to --s6 are series in the Projections tab (none of them yellow).
      Surfaces:  --bg page, --card / --card2 panels, --hov hover. --line is a divider, --ctl is the border of a control (3:1 or better).
-     Text:      --tx body, --tx2 secondary, --mut muted, --dim faint (all 4.5:1 or better on every surface).
+     Text:      --tx body, --tx2 secondary, --mut muted, --dim faint (all 4.5:1 or better on every surface). Never dim text with opacity:
+                a stale value takes --dim. Every text colour passes WCAG AA (4.5:1) on --card and --bg in both themes (pinned by the smoke tests).
      Every UI colour in the stylesheets and the charts comes from these tokens; the GameCast turf and the touchdown celebration keep fixed colours. */
-  --bg:#060c18; --card:#0e1729; --card2:#152038; --line:#1f2d48; --line2:#2a3b5c; --ctl:#5b7199; --hov:#1b2842; --hov-line:#4a5f88;
+  --bg:#060c18; --card:#0e1729; --card2:#152038; --line:#2a3b5c; --line2:#34476b; --ctl:#5b7199; --hov:#1b2842; --hov-line:#4a5f88;
   --tx:#eef2fa; --tx-strong:#ffffff; --tx2:#c9d3e6; --mut:#9aa9c4; --dim:#8493b3; --trail:#a9b6cf;
   --me:#22d3ee; --me2:#5ee4f6; --on-me:#04161b; --me-bg:rgba(34,211,238,.16);
   --opp:#ffb020; --opp-bg:rgba(255,176,32,.16);
-  --live:#3ddc84; --live-bg:rgba(61,220,132,.16); --up:var(--live); --up-bg:var(--live-bg);
+  --live:#3ddc84; --live-bg:rgba(61,220,132,.16);
+  --up:#eef2fa; --up-bg:#16402b; --up-mark:#5fd3a0;
   --dn:#ff8f9a; --dn-bg:rgba(255,82,99,.16);
   --mkt:#a78bfa; --mkt-bg:rgba(167,139,250,.18);
   --pre:#9db4dc; --pre-bg:rgba(157,180,220,.14);
   --alert:#ff5263; --alert-tx:#ff8f9a; --alert-bg:rgba(255,82,99,.16); --alert-box:#2a1220; --alert-box-line:#5a2235; --alert-box-tx:#ffc2cb;
-  --gold:#ffd23f; --gold-bg:rgba(255,210,63,.16); --warn-box:#231d0d; --warn-box-line:#4d3e12; --warn-box-tx:#ffe08a;
+  --warn:#ffd23f; --warn-bg:rgba(255,210,63,.16); --gold:#ffd84a; --warn-box:#231d0d; --warn-box-line:#4d3e12; --warn-box-tx:#ffe08a;
   --good-box:#0c2219; --good-box-line:#1a4a33; --good-box-tx:#bdf5d9;
   --rz:#ff5263; --rz-bg:rgba(255,82,99,.16);
   --bar:#33425f; --ini-bg:#22314d; --ini-tx:#c9d3e6;
-  --chart-a:#7aa7ff; --chart-b:#ff8fb8; --grid:#22314d; --axis:#8493b3; --axis2:#4a5f88; --ring:#060c18;
-  --s1:#7aa7ff; --s2:#c4a1ff; --s3:#ffd23f; --s4:#2dd4bf; --s5:#fb923c; --s6:#f472b6;
+  --chart-a:#7aa7ff; --chart-b:#c9d3e6; --neutral-a:#7aa7ff; --neutral-b:#4a5f88; --grid:#22314d; --axis:#8493b3; --axis2:#4a5f88; --ring:#060c18;
+  --s1:#7aa7ff; --s2:#c4a1ff; --s3:#b8c4d9; --s4:#2dd4bf; --s5:#fb923c; --s6:#f472b6;
   --veil:rgba(6,12,24,.92); --veil2:rgba(6,12,24,.96); --tip:rgba(14,23,41,.97); --scrim:rgba(0,0,0,.6); --shadow:rgba(0,0,0,.5); --row-hov:rgba(255,255,255,.03);
   --tkh-a:#16223a; --tkh-b:#0a1222;
-  --focus:#ffd23f;
+  --focus:#ffffff;
   --num:"Barlow Condensed","Bahnschrift","Segoe UI",sans-serif;
   color-scheme:dark;
 }
 :root[data-theme="light"]{
-  --bg:#eef0ec; --card:#ffffff; --card2:#f2f4f0; --line:#dde2da; --line2:#cdd3c9; --ctl:#7b867a; --hov:#eaede7; --hov-line:#8f998c;
+  --bg:#eef0ec; --card:#ffffff; --card2:#f2f4f0; --line:#cdd3c9; --line2:#b9c0b4; --ctl:#7b867a; --hov:#eaede7; --hov-line:#8f998c;
   --tx:#14191b; --tx-strong:#000000; --tx2:#2c3437; --mut:#56606a; --dim:#5f6972; --trail:#4a535b;
   --me:#0c6781; --me2:#0a5a72; --on-me:#ffffff; --me-bg:rgba(12,103,129,.16);
   --opp:#9b4408; --opp-bg:rgba(155,68,8,.15);
   --live:#066d3d; --live-bg:rgba(6,109,61,.15);
+  --up:#14191b; --up-bg:#cdebd9; --up-mark:#13804f;
   --dn:#b3202a; --dn-bg:rgba(179,32,42,.14);
   --mkt:#6d28d9; --mkt-bg:rgba(109,40,217,.14);
   --pre:#56606a; --pre-bg:rgba(86,96,106,.14);
   --alert:#c0262d; --alert-tx:#b3202a; --alert-bg:rgba(192,38,45,.13); --alert-box:#fdeceb; --alert-box-line:#f1b9b6; --alert-box-tx:#7a1a1f;
-  --gold:#8f5606; --gold-bg:rgba(143,86,6,.16); --warn-box:#fdf6e3; --warn-box-line:#ecd9a0; --warn-box-tx:#6b4705;
+  --warn:#8f5606; --warn-bg:rgba(143,86,6,.16); --gold:#8f5606; --warn-box:#fdf6e3; --warn-box-line:#ecd9a0; --warn-box-tx:#6b4705;
   --good-box:#e8f5ee; --good-box-line:#b5dcc6; --good-box-tx:#0b5a3a;
   --rz:#c0262d; --rz-bg:rgba(192,38,45,.12);
   --bar:#c3cabf; --ini-bg:#e3e7e0; --ini-tx:#2c3437;
-  --chart-a:#1d4ed8; --chart-b:#be185d; --grid:#e1e5de; --axis:#5f6972; --axis2:#8f998c; --ring:#ffffff;
-  --s1:#1d4ed8; --s2:#7c3aed; --s3:#8f5606; --s4:#0d6b63; --s5:#b03a0a; --s6:#be185d;
+  --chart-a:#1d4ed8; --chart-b:#56606a; --neutral-a:#1d4ed8; --neutral-b:#a3ab9f; --grid:#e1e5de; --axis:#5f6972; --axis2:#8f998c; --ring:#ffffff;
+  --s1:#1d4ed8; --s2:#7c3aed; --s3:#475569; --s4:#0d6b63; --s5:#b03a0a; --s6:#be185d;
   --veil:rgba(238,240,236,.92); --veil2:rgba(255,255,255,.97); --tip:rgba(255,255,255,.98); --scrim:rgba(20,25,27,.45); --shadow:rgba(20,25,27,.18); --row-hov:rgba(0,0,0,.03);
   --tkh-a:#ffffff; --tkh-b:#eef0ec;
   --focus:#0b57d0;
   color-scheme:light;
 }
+/* SIZES (five-step type scale, numbers, spacing, radii). Text: 11 px only for all-caps overlines, 12 secondary, 13 body, 14 card titles,
+   21 page titles. Numbers (Barlow Condensed): 16 / 20 / 30 / 50. */
+:root{
+  --fs-over:11px; --fs-2:12px; --fs-1:13px; --fs-h:14px; --fs-title:21px;
+  --num-s:16px; --num-m:20px; --num-l:30px; --num-xl:50px;
+  --sp-1:4px; --sp-2:8px; --sp-3:12px; --sp-4:16px; --sp-5:20px;
+  --r-s:4px; --r-m:8px; --r-l:14px; --r-pill:99px;
+}
 *{box-sizing:border-box}
 html,body{margin:0;background:var(--bg);color:var(--tx);font:13px/1.45 Inter,"Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
 body{min-height:100vh;padding-bottom:44px}
+/* keyboard: a focused row is never left under the fixed Big Plays bar; the skip link is the first Tab stop and shows only when focused */
+html{scroll-padding-bottom:56px} html[data-ticker="off"]{scroll-padding-bottom:8px}
+.skip{position:fixed;left:12px;top:-60px;z-index:100;padding:8px 14px;border-radius:8px;background:var(--card);color:var(--tx);border:1px solid var(--ctl);font-weight:600;text-decoration:none}
+.skip:focus{top:10px}
+#content:focus{outline:none}
 html[data-ticker="off"] body{padding-bottom:0}
 html[data-ticker="off"] .tbar{display:none}
 b{font-weight:600}
-.mut{color:var(--mut)} .dim{color:var(--dim)} .sm{font-size:12px}
-.cme{color:var(--me)} .copp{color:var(--opp)} .cmk{color:var(--mkt)} .up{color:var(--up)} .dn{color:var(--dn)} .tlive{color:var(--live)} .gold{color:var(--gold)}
+.mut{color:var(--mut)} .dim{color:var(--dim)} .tx2{color:var(--tx2)} .sm{font-size:12px}
+.cme{color:var(--me)} .copp{color:var(--opp)} .cmk{color:var(--mkt)} .up{color:var(--up);background:var(--up-bg);border-radius:4px;box-shadow:0 0 0 2px var(--up-bg)} .upm{color:var(--up-mark)}
+td.up,th.up{background:none;box-shadow:none;color:var(--up-mark)}   /* a whole cell is not a chip: the up mark colour, still not the live green */ .dn{color:var(--dn)} .tlive{color:var(--live)} .gold,.warn{color:var(--warn)}
 .vh{font-size:12px;position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 .ell{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .nw{white-space:nowrap}
@@ -75,9 +96,11 @@ button.seg.on{background:var(--card2);border-color:var(--ctl);color:var(--tx)}
 /* header */
 .top{position:sticky;top:0;z-index:5;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 20px;background:var(--veil);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
 .brand{display:flex;align-items:center;gap:9px;white-space:nowrap;min-width:0}
-#crumb{min-width:40px;overflow:hidden;text-overflow:ellipsis}
 #bFs,#bSet{white-space:nowrap}
-@media (max-width:1450px){.sdl,.thname,.you-chip{display:none}.srcs{gap:8px}.nav{margin-left:6px}}
+/* the header names the week only and has no "You:" chip (the strip marks my matchup YOU): nothing in it is cut off */
+.top .you-chip{display:none}
+#crumb{flex:none}
+@media (max-width:1450px){.sdl,.thname{display:none}.srcs{gap:8px}.nav{margin-left:6px}}
 @media (max-width:1100px){.top{flex-wrap:wrap;row-gap:6px}.brand{flex:1 1 auto}.actions{flex-wrap:wrap;margin-left:auto}}
 .brand b{letter-spacing:.14em;font-size:13px}
 .sep{color:var(--dim)}
@@ -96,7 +119,7 @@ button.seg.on{background:var(--card2);border-color:var(--ctl);color:var(--tx)}
 @media (max-width:1180px){.grid{grid-template-columns:1fr}}
 .col-main{display:flex;flex-direction:column;gap:14px;min-width:0}
 .col-side{display:flex;flex-direction:column;gap:10px;min-width:0}
-.two{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px;align-items:start}
 .two:last-child{margin-bottom:0}
 @media (max-width:860px){.two{grid-template-columns:1fr}}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;min-width:0}
@@ -121,44 +144,53 @@ h2.side-h.pv-sec{margin:16px 2px 8px;padding:0}
 .pill i{width:7px;height:7px;border-radius:50%;background:var(--live);animation:pulse 1.4s infinite}
 .pill.off{background:var(--card2);color:var(--mut)} .pill.off i{background:var(--dim);animation:none;border-radius:1px}
 @keyframes pulse{50%{opacity:.25}}
-.score{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:18px;margin:8px 0 2px}
-.tm{display:flex;align-items:center;gap:12px;min-width:0}
-.tm.r{flex-direction:row-reverse;text-align:right}
-.tm img,.tm .ph{width:44px;height:44px;border-radius:10px;object-fit:cover;background:var(--card2);flex:none}
-.tmb{min-width:0}
-.tm .nm{font-weight:700;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.tm .rc{font-size:12px;color:var(--mut)}
-.mid{text-align:center}
-.big{font:800 50px/1 var(--num);letter-spacing:.01em;font-variant-numeric:tabular-nums;display:flex;gap:16px;align-items:baseline;justify-content:center}
-.big .dash{color:var(--dim);font-size:38px}
-.big .lead{color:var(--tx)} .big .trail{color:var(--trail)}
-.status{margin-top:4px;font-size:12px;color:var(--mut)}
-/* a player's game: filled circle = playing now, hollow circle = yet to play, filled square = done */
-.dots{display:flex;gap:4px;margin-top:6px}
-.tm.r .dots{justify-content:flex-end}
-.dots i{width:9px;height:9px;border-radius:50%;border:2px solid var(--pre)}
-.dots i.done{border-radius:2px;background:var(--dim);border-color:var(--dim)}
-.dots i.live{border-color:var(--live);background:var(--live);box-shadow:0 0 0 2px var(--live-bg)}
-.subrow{display:flex;justify-content:space-between;gap:12px;margin-top:10px;padding-top:10px;border-top:1px solid var(--line);font-size:13px;color:var(--mut);font-variant-numeric:tabular-nums}
-.subrow b{color:var(--tx)}
-.subrow.fin{justify-content:center}
-.subrow .res{font-size:14px;font-weight:700;color:var(--tx)}
-.pjc{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
-.pjc.r{text-align:right}
-.pjm{flex:none;align-self:center;text-align:center}
-.pjl,.pjs{font-size:12px}
-.pjs{color:var(--dim)}
-.pj2{font-size:12px}
-/* win chance block */
-.wcb{margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
-.wc-h{display:flex;align-items:center;gap:8px;margin-bottom:6px}
-.wc-t{font-weight:700;font-size:14px}
-.wc-h .seg{margin-left:auto;border-color:var(--ctl)}
-.wpbar{display:grid;grid-template-columns:auto minmax(80px,1fr) auto;align-items:center;gap:10px;font-size:13px}
-.wpl.r{text-align:right}
+/* scorebug (Matchup hero), about 132 px: state + week + win chance / scores and margin / what is left + projected / newest point change */
+#hero.sb{padding:6px 16px 4px;display:flex;flex-direction:column}
+.sb-r1{display:flex;align-items:center;gap:10px;height:26px}
+.sb-wk{font-size:var(--fs-1);font-weight:600;color:var(--tx2)}
+.sb-wc{margin-left:auto;display:flex;align-items:center;gap:6px;min-width:0;font-size:var(--fs-1);color:var(--mut);white-space:nowrap}
+.sb-wc b{font:700 var(--num-s)/1 var(--num)}
+.sb-wn{max-width:160px}
+.sb-src{font-size:var(--fs-over);font-weight:700;letter-spacing:.06em;color:var(--mut)}
+.sb-spkb{display:inline-grid;place-items:center;min-height:24px;height:26px;padding:2px 6px;border-radius:var(--r-m);background:transparent;border-color:var(--ctl)}
+.spk{display:block}
+.spk-ln{fill:none;stroke:var(--me);stroke-width:1.6;stroke-linejoin:round}
+.spk-mid{stroke:var(--grid);stroke-dasharray:2 3}
+.sb-r2{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:16px;height:56px}
+.sb-tm{display:flex;align-items:center;gap:10px;min-width:0}
+.sb-tm.r{flex-direction:row-reverse;text-align:right}
+.sb-tm img,.sb-tm .ph{width:40px;height:40px;border-radius:10px;object-fit:cover;background:var(--card2);flex:none}
+.sb-tm .ph.ini{font-size:16px}
+.sb-tm .tmb{min-width:0;flex:1}
+.sb-tm .nm{font-weight:700;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sb-tm .rc{font-size:var(--fs-2);color:var(--mut);white-space:nowrap}
+.sb-sc{flex:none;font:800 var(--num-xl)/1 var(--num);letter-spacing:.01em;font-variant-numeric:tabular-nums;padding-bottom:2px;border-bottom:3px solid var(--me)}
+.sb-sc.copp-u{border-bottom-color:var(--opp)}
+.sb-sc.lead{color:var(--tx-strong)} .sb-sc.trail{color:var(--trail)}
+.sb-mid{display:flex;justify-content:center}
+.sb-mg{display:inline-block;max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:6px 12px;border-radius:var(--r-m);font:700 var(--num-m)/1 var(--num);letter-spacing:.03em;background:var(--card2);border:1px solid var(--line2);color:var(--tx)}
+.sb-mg.lead{background:var(--good-box);border-color:var(--good-box-line);color:var(--good-box-tx)}
+.sb-mg.trail{background:var(--alert-box);border-color:var(--alert-box-line);color:var(--alert-box-tx)}
+.sb-r3{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:12px;height:20px;font-size:var(--fs-2);color:var(--mut);font-variant-numeric:tabular-nums;white-space:nowrap}
+.sb-lf{overflow:hidden;text-overflow:ellipsis} .sb-lf.r{text-align:right}
+.sb-pj{text-align:center}
+.sb-pj b{color:var(--tx)}
+.sb-r4{display:flex;align-items:baseline;gap:8px;height:22px;margin-top:2px;padding-top:3px;border-top:1px solid var(--line);font-size:var(--fs-2);min-width:0;white-space:nowrap}
+.sb-play{min-width:0;flex:1;color:var(--tx2)}
+#hero.sb #wpcv{margin-top:6px;padding-top:6px;border-top:1px solid var(--line)}
+/* the one-line copy that stays under the header once the scorebug has scrolled away */
+.sbmini{display:none}
+body.sbstuck #hero .sbmini{position:fixed;z-index:4;top:var(--hh,51px);left:var(--sb-l,20px);width:var(--sb-w,800px);height:48px;display:flex;align-items:center;gap:10px;padding:0 16px;background:var(--card);border:1px solid var(--line);border-top:0;border-radius:0 0 var(--r-l) var(--r-l);box-shadow:0 8px 24px var(--shadow);font-size:var(--fs-1);white-space:nowrap}
+.sbmini .sb-ms{font:800 var(--num-l)/1 var(--num);font-variant-numeric:tabular-nums}
+.sbmini .sb-mg{font-size:var(--num-s);padding:4px 8px}
+.sbmini .ell{max-width:22%}
+.sb-mw{margin-left:auto}
+body.sbstuck .secnav{top:calc(var(--hh,51px) + 48px)}   /* flush under the 48 px .sbmini */
+/* win chance bars (Season) and the win chance chart */
 .wpt{height:8px;border-radius:99px;background:var(--opp);overflow:hidden;box-shadow:inset 0 0 0 1px var(--ctl)}
 .wpt i{display:block;height:100%;background:var(--me)}
-.wpt.neu{background:var(--bar)} .wpt.neu i{background:var(--chart-a)}
+.wpt.neu{background:var(--neutral-b)} .wpt.neu i{background:var(--neutral-a)}
+.wpt.rev{background:var(--me)} .wpt.rev i{background:var(--opp)}
 #wpcv{max-width:1100px;margin:0 auto}
 .wpr-segs{display:flex;justify-content:flex-end;gap:2px;margin-top:6px}
 .wpsvg{position:relative}
@@ -186,8 +218,8 @@ td.r,th.r{text-align:right}
 .tscroll{overflow-x:auto}
 .ct .pct{font:700 22px/1 var(--num)}
 .chg{font-size:12px;font-weight:600}
-.yes,.no{display:inline-block;min-width:92px;text-align:center;padding:7px 10px;border-radius:8px;font-weight:600;font-size:13px;background:var(--card2);border:1px solid var(--ctl);color:var(--tx)}
-.yes{border-left:4px solid var(--up)} .no{border-left:4px solid var(--dn)}
+/* Yes / No asks are plain prices under their "Yes ask" / "No ask" headers, not buttons: nothing to click (DS-14) */
+.yes,.no{font-weight:600;font-size:13px;font-variant-numeric:tabular-nums;color:var(--tx)}
 .tav{width:26px;height:26px;border-radius:7px;object-fit:cover;vertical-align:middle;margin-right:8px;background:var(--card2)}
 .tav.ini{display:inline-grid}
 .tnm .tav{margin-right:0;flex:none}
@@ -207,7 +239,7 @@ td.r,th.r{text-align:right}
 .slot{display:inline-block;width:38px;font-size:11px;font-weight:700;color:var(--mut)}
 .chip{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.05em;padding:2px 6px;border-radius:5px;margin-right:7px;vertical-align:1px}
 .LIVE{background:var(--live-bg);color:var(--live)} .PRE{background:var(--pre-bg);color:var(--pre)} .FINAL{background:var(--card2);color:var(--mut)} .BYE,.OUT{background:var(--alert-bg);color:var(--alert-tx)}
-.chip.FIELD{background:var(--gold-bg);color:var(--gold)}
+.chip.FIELD{background:var(--warn-bg);color:var(--warn)}
 .chip.RZ{background:var(--rz-bg);color:var(--rz)}
 .pts{font:700 16px/1 var(--num)}
 .hs{width:26px;height:26px;border-radius:50%;object-fit:cover;background:var(--card2);vertical-align:middle;margin-right:7px}
@@ -216,16 +248,43 @@ td.r,th.r{text-align:right}
 .lnk{cursor:pointer}.lnk:hover{text-decoration:underline}
 /* a hit area of at least 28 px high without changing the text size or the row height: padding that the negative margin takes back */
 .lnk{display:inline-block;padding:6px 0;margin:-6px 0;position:relative}
-.h2h td{padding:8px 6px;vertical-align:middle}
+/* lineup rows are 44 px: two lines of 12-13 px text beside 18 px points */
+.h2h{table-layout:fixed}
+.h2h th.pp{width:76px}
+.h2h th.sl{width:52px}
+.h2h td{padding:4px 6px;height:44px;vertical-align:middle;overflow:hidden}
+.h2h .hs2,.h2h .ph2{width:28px;height:28px}
+.h2h .cell{gap:8px}
+.lrb{min-width:0;flex:1}
+.lr1{display:flex;align-items:center;gap:6px;min-width:0;line-height:17px;white-space:nowrap}
+.cell.r .lr1{flex-direction:row-reverse}
+.lr1 .lnk{flex:0 1 auto;min-width:48px;font-size:var(--fs-1)}
+.lr1 .lnk b{font-weight:600}
+.lr-t{flex:none;font-size:var(--fs-2);color:var(--mut)}
+/* the opponent: shown whole or not at all (too narrow, it wraps onto a hidden second line), never as "@…" */
+.lr-o{flex:0 10000 auto;min-width:0;height:17px;overflow:hidden;white-space:normal;margin-right:-6px}   /* hidden, it takes no gap */
+.lr-c{display:inline-block;white-space:nowrap;padding-right:6px;font-size:var(--fs-2);color:var(--mut)}
+.lr-k{flex:none;font-size:var(--fs-2);color:var(--mut)}
+.cell.r .lr-o{order:1}
+.lr1 .chip{margin-right:0}
+.lr2{font-size:var(--fs-2);line-height:16px;color:var(--tx2);font-variant-numeric:tabular-nums}
+.sdot{flex:none;width:6px;height:6px;border-radius:50%;background:var(--live)}
+.sdot.FIELD{background:var(--gold)} .sdot.RZ{background:var(--rz);box-shadow:0 0 0 2px var(--rz-bg)}
+.sdot.PRE{background:transparent;box-shadow:inset 0 0 0 1.5px var(--dim)} .sdot.BYE,.sdot.OUT{background:var(--alert)}
+.h2h .pp .pts{display:block;font-size:18px;line-height:20px}
+.h2h .pp .pts.big2{font-size:24px;line-height:26px}
+.lr-p{display:block;font-size:var(--fs-2);line-height:14px;color:var(--mut)}
+.lr-pm{display:inline-block;line-height:14px}
+.h2h .pp.lt .lr-p{text-align:left}
 .h2h th.rt,.h2h td.rt{text-align:right}
 .h2h .sl{width:52px;text-align:center;font-size:11px;font-weight:700;color:var(--mut);background:var(--card2)}
 .h2h .pp{width:1%;min-width:96px;text-align:right;white-space:nowrap}
 .h2h .pp.lt{text-align:left}
 .h2h tr.lv td{background:color-mix(in srgb,var(--live) 5%,transparent)}
 .h2h .tot td{border-top:2px solid var(--line2);background:var(--card2)}
-.h2h td.of{box-shadow:inset 4px 0 0 var(--gold);background:color-mix(in srgb,var(--gold) 6%,transparent)}
+.h2h td.of{box-shadow:inset 4px 0 0 var(--warn);background:color-mix(in srgb,var(--warn) 6%,transparent)}
 .h2h td.rz{box-shadow:inset 4px 0 0 var(--rz);background:color-mix(in srgb,var(--rz) 8%,transparent)}
-.h2h td.rt.of{box-shadow:inset -4px 0 0 var(--gold)}
+.h2h td.rt.of{box-shadow:inset -4px 0 0 var(--warn)}
 .h2h td.rt.rz{box-shadow:inset -4px 0 0 var(--rz)}
 .big2{font-size:24px}
 .cell{display:flex;align-items:center;gap:10px}
@@ -281,7 +340,7 @@ td.r,th.r{text-align:right}
 .vbar .seg{margin-left:auto;border-color:var(--ctl)}
 
 /* section nav under the hero */
-.secnav{position:sticky;top:var(--hh,51px);z-index:4;display:flex;gap:4px;padding:3px 6px;border:1px solid var(--line);border-radius:10px;background:var(--veil);backdrop-filter:blur(8px);overflow-x:auto}
+.secnav{position:sticky;top:var(--hh,51px);z-index:4;display:flex;gap:4px;padding:3px 6px;border:1px solid var(--line);border-radius:10px;background:var(--bg);overflow-x:auto}   /* opaque: rows scroll under it */
 .secnav:empty{display:none}
 .secnav .seg.on{background:var(--hov);border-color:var(--ctl);color:var(--tx);font-weight:700}
 #w-h2h,#w-market,#mk-chart,#w-props,#w-lg{scroll-margin-top:calc(var(--hh,51px) + 60px)}
@@ -298,7 +357,7 @@ td.r,th.r{text-align:right}
 .gc .ab{font-weight:700;font-size:14px}
 .gc .rec{font-size:12px;color:var(--mut)}
 .gc .sc{font:800 30px/1 var(--num);font-variant-numeric:tabular-nums}
-.gc .poss{color:var(--gold);font-size:12px;margin:0 2px}
+.gc .poss{color:var(--warn);font-size:12px;margin:0 2px}
 .gc .clk{text-align:center;font-size:12px;font-weight:600}
 .gc .clk .mut{font-weight:400;font-size:12px}
 .gc .dd{display:flex;justify-content:space-between;font-size:12px;margin:8px 0 6px;color:var(--mut)}
@@ -306,10 +365,11 @@ td.r,th.r{text-align:right}
 .gc .rz{color:var(--alert-tx);font-weight:700}
 .gap8{height:8px}
 .field{width:100%;height:auto;display:block;border-radius:8px}
-.mk{display:grid;grid-template-columns:auto 1fr 1fr;gap:4px 10px;margin-top:10px;font-size:12px;align-items:center}
-.mk .src{font-size:11px;font-weight:700;letter-spacing:.06em;color:var(--mut)}
+.mk{display:grid;grid-template-columns:112px minmax(0,1fr) minmax(0,1fr);gap:4px 10px;margin-top:10px;font-size:12px;align-items:center}
+.mk .src{font-size:11px;font-weight:700;letter-spacing:.04em;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mk .px{display:flex;justify-content:space-between;align-items:center;background:var(--card2);border-radius:7px;padding:5px 8px;font-variant-numeric:tabular-nums}
 .mk .px b{font-size:13px}
+#games .mk .src.impl{white-space:nowrap;line-height:inherit}
 .lp{font-size:12px;color:var(--mut);margin-top:8px;line-height:1.45;overflow-wrap:anywhere}
 .chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:9px}
 .pc{font-size:12px;padding:3px 8px;border-radius:99px;background:var(--me-bg);color:var(--tx);border:1px solid color-mix(in srgb,var(--me) 55%,transparent);font-variant-numeric:tabular-nums}
@@ -373,7 +433,7 @@ tr.clk2:hover td{background:var(--row-hov)}
 .tabs .seg{border:1px solid var(--ctl)}
 .tabs-wk{margin-bottom:10px}
 .prop{display:inline-flex;align-items:center;gap:5px;font-size:12px;padding:5px 9px;border-radius:8px;background:var(--card2);border:1px solid var(--ctl);font-variant-numeric:tabular-nums;cursor:default}
-.hit{color:var(--gold);font-weight:700}
+.hit{color:var(--up-mark);font-weight:700}
 
 /* players */
 .pview{padding:16px 20px 30px;max-width:1500px;margin:0 auto}
@@ -393,10 +453,10 @@ tr.clk2:hover td{background:var(--row-hov)}
 .bio-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
 .sgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:12px}
 .pbar{display:inline-block;width:90px;height:6px;border-radius:99px;background:var(--bar);overflow:hidden;vertical-align:middle}
-.pbar i{display:block;height:100%;background:var(--gold)}
-.hitrow td{background:color-mix(in srgb,var(--gold) 7%,transparent)}
-.hitrow .pct{color:var(--gold)}
-.missrow td{opacity:.6}
+.pbar i{display:block;height:100%;background:var(--chart-a)}
+.hitrow td{background:color-mix(in srgb,var(--up-mark) 7%,transparent)}
+.hitrow .pct{color:var(--up-mark)}
+.missrow td{color:var(--dim)}
 .lad table td{padding:7px 6px}
 .glog td{padding:6px 6px}
 .glog tr.dim td{color:var(--dim)}
@@ -444,12 +504,12 @@ tr.clk2:hover td{background:var(--row-hov)}
 .bt.win{color:var(--tx);font-weight:600}
 .bt.mine{box-shadow:inset 3px 0 0 var(--me)}
 .seed{display:inline-block;width:18px;color:var(--dim);font-weight:700}
-.bg.champ{border-color:var(--gold)}
+.bg.champ{border-color:var(--tx2)}
 .tnm{display:inline-flex;align-items:center;gap:8px;min-width:0}
 .tlg{flex:none;width:20px;height:20px;border-radius:5px;object-fit:cover;font-size:11px}
 .nlg{width:15px;height:15px;object-fit:contain;vertical-align:-3px;margin-right:3px}
 
-.tos{font-size:12px;letter-spacing:1px;color:var(--gold)}
+.tos{font-size:12px;letter-spacing:1px;color:var(--tx2)}
 .tos .to1{margin-left:8px;white-space:nowrap} .tos .to1 b{color:var(--mut);font-weight:700;letter-spacing:.04em}
 .tos .tol{color:var(--mut);font-weight:700;letter-spacing:.06em;font-size:11px}
 .bft .tos{margin-top:2px}
@@ -477,8 +537,8 @@ tr.clk2:hover td{background:var(--row-hov)}
 #ticker2 .tci.mine{background:var(--tk-mine-bg);box-shadow:inset 3px 0 0 var(--tk-mine)}
 #ticker2 .tci.opp{background:var(--tk-opp-bg);box-shadow:inset 3px 0 0 var(--tk-opp)}
 #ticker2 .tci:hover{filter:brightness(1.2)}
-.tbar .tkh{flex:none;display:flex;flex-direction:column;justify-content:center;padding:0 14px;background:linear-gradient(180deg,var(--tkh-a),var(--tkh-b));border-right:2px solid var(--gold);font:800 15px/1 'Barlow Condensed',sans-serif;letter-spacing:.06em;color:var(--tx);z-index:2}
-.tbar .tkh span{font-size:11px;letter-spacing:.18em;color:var(--gold);margin-bottom:1px}
+.tbar .tkh{flex:none;display:flex;flex-direction:column;justify-content:center;padding:0 14px;background:linear-gradient(180deg,var(--tkh-a),var(--tkh-b));border-right:2px solid var(--ctl);font:800 15px/1 'Barlow Condensed',sans-serif;letter-spacing:.06em;color:var(--tx);z-index:2}
+.tbar .tkh span{font-size:11px;letter-spacing:.18em;color:var(--mut);margin-bottom:1px}
 .tview{flex:1;overflow:hidden;position:relative;-webkit-mask-image:linear-gradient(90deg,transparent 0,#000 30px,#000 calc(100% - 30px),transparent)}
 .tview-static{overflow-x:auto;-webkit-mask-image:none;scrollbar-width:thin}
 .ttrack{display:flex;height:100%;will-change:transform}
@@ -501,7 +561,7 @@ tr.clk2:hover td{background:var(--row-hov)}
 .tpts{font:800 20px/1 var(--num);display:flex;align-items:baseline;gap:3px;margin-left:4px}
 .tpts span{font:700 12px/1 Inter,sans-serif;color:var(--mut)}
 .tci.new{animation:tnew 1.2s ease-in-out 3}
-@keyframes tnew{50%{background:var(--gold-bg)}}
+@keyframes tnew{50%{background:var(--me-bg)}}
 .tview:focus-visible{outline-offset:-2px}
 
 /* touchdown celebration (its colours are fixed in both themes) */
@@ -533,7 +593,7 @@ tr.clk2:hover td{background:var(--row-hov)}
 .celeb-toast .calso{font-size:12px;margin-top:2px}
 .conf{position:absolute;inset:0;overflow:hidden;pointer-events:none}
 .conf i{position:absolute;top:-20px;width:9px;height:14px;border-radius:2px;animation:fall linear forwards}
-.celeb-toast{position:fixed;right:16px;bottom:74px;z-index:50;max-width:340px;padding:10px 14px;border-radius:10px;background:var(--card);border:1px solid var(--ctl);border-left:5px solid var(--up);box-shadow:0 10px 30px var(--shadow);cursor:pointer;font-size:13px}
+.celeb-toast{position:fixed;right:16px;bottom:74px;z-index:50;max-width:340px;padding:10px 14px;border-radius:10px;background:var(--card);border:1px solid var(--ctl);border-left:5px solid var(--up-mark);box-shadow:0 10px 30px var(--shadow);cursor:pointer;font-size:13px}
 .celeb-toast.bad{border-left-color:var(--opp)}
 @keyframes cIn{from{opacity:0}to{opacity:1}}
 @keyframes cOut{to{opacity:0;transform:scale(1.04)}}
@@ -563,7 +623,7 @@ tr.clk2:hover td{background:var(--row-hov)}
 .bfs{display:flex;align-items:center;gap:14px}
 .bfn{font:800 44px/1 var(--num);font-variant-numeric:tabular-nums}
 .bfc{text-align:center;font-weight:600;font-size:13px;min-width:150px}
-.bigfield .poss{color:var(--gold)}
+.bigfield .poss{color:var(--warn)}
 .gcgrid{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
 @container (min-width:880px){.gcgrid{grid-template-columns:minmax(0,1fr) 340px}}
 .gcstats{display:grid;grid-template-columns:repeat(4,1fr);gap:0;margin-top:10px;border:1px solid var(--ctl);border-radius:10px;overflow:hidden}
@@ -592,7 +652,7 @@ tr.clk2:hover td{background:var(--row-hov)}
 .prow{display:grid;grid-template-columns:22px 1fr;gap:8px;align-items:start;padding:6px 8px;border-radius:8px;cursor:pointer;font-size:12px;border:1px solid transparent}
 .prow .gckey{margin:7px 0 0}
 .prow:hover{background:var(--card);border-color:var(--line2)}
-.prow.on{background:var(--card);border-color:var(--gold)}
+.prow.on{background:var(--card);border-color:var(--tx2)}
 .viewing{display:flex;align-items:center;gap:8px;font-size:13px;margin-bottom:8px;color:var(--mut)}
 .viewing .seg{margin-left:auto;border:1px solid var(--ctl)}
 .viewing.bad{color:var(--alert-tx)}
@@ -616,17 +676,19 @@ tr.clk2:hover td{background:var(--row-hov)}
 .mk .px.odds{background:linear-gradient(90deg,var(--odds-fill) var(--p),var(--card2) var(--p))}
 .mk .px.odds.fav{--odds-fill:color-mix(in srgb,var(--mkt) 26%,var(--card2))}
 .mk .px.odds.dog{--odds-fill:color-mix(in srgb,var(--mut) 13%,var(--card2))}
-.mk .px.fav:not(.odds){background:color-mix(in srgb,var(--mkt) 16%,var(--card2))}
+/* implied spread / points are not percentages: no fill, the favourite is bold */
+.mk .px.fav:not(.odds) b{font-weight:800;color:var(--tx-strong)}
 
-/* Matchup layout: one column in a sensible order; from 1700 px two columns, lineups on the left, the game and the markets on the right */
+/* Matchup layout: one column in a sensible order; from 1960 px (CSS px, after the page zoom of large windows) two columns, lineups on
+   the left, the game and the markets on the right: the lineups column is then at least 900 px wide, so stat lines stay on one line */
 .mcols{display:flex;flex-direction:column;gap:14px}
 .mleft,.mright{display:contents}
 #w-h2h{order:1}#w-market{order:2}#w-props{order:3}#w-ins{order:4}#w-lg{order:5}
-@media (min-width:1700px){
-  .mcols{display:grid;grid-template-columns:minmax(680px,1.4fr) minmax(0,1fr);gap:14px;align-items:start}
+@media (min-width:1700px){.grid{grid-template-columns:minmax(0,1fr) 440px}}
+@media (min-width:1960px){
+  .mcols{display:grid;grid-template-columns:minmax(900px,1.4fr) minmax(0,1fr);gap:14px;align-items:start}
   .mleft,.mright{display:flex;flex-direction:column;gap:14px;min-width:0}
   .mleft .two{grid-template-columns:1fr}
-  .grid{grid-template-columns:minmax(0,1fr) 440px}
 }
 /* compact live cards sit in two columns from 1400 px: four live games fit on the first screen */
 @media (min-width:1400px){
@@ -643,6 +705,13 @@ tr.clk2:hover td{background:var(--row-hov)}
 }
 @media (min-width:1700px){body.multi .grid{grid-template-columns:minmax(0,1fr) 650px}}
 body.multi #w-games{order:-1}
+/* a short window (up to 800 px high) with compact cards: no field drawing in them, so four live games fit on the first screen;
+   score, clock, down and distance, possession and red zone stay on the card and the full field is one click away */
+@media (max-height:800px){body.multi .gc.dense .gcbox{display:none}}
+
+/* header, strip, banners and content share one left and right edge: the content is at most 1840 px wide and centred */
+.top,.strip{padding-left:max(20px,calc((100% - 1840px) / 2 + 20px));padding-right:max(20px,calc((100% - 1840px) / 2 + 20px))}
+#banner,.vbar{margin-left:max(20px,calc((100% - 1840px) / 2 + 20px));margin-right:max(20px,calc((100% - 1840px) / 2 + 20px))}
 
 /* draggable widgets */
 .wdg{position:relative;min-width:0;display:flex;flex-direction:column;gap:10px}
@@ -688,7 +757,7 @@ body.is-dragging,body.is-dragging *{user-select:none !important;-webkit-user-sel
 .srcs:hover{background:var(--hov)}
 .sd{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
 .sd i{width:8px;height:8px;border-radius:50%;background:var(--dim);flex:none}
-.sd.ok i{background:var(--live)} .sd.warn i{background:var(--gold);border-radius:1px;transform:rotate(45deg)} .sd.bad i{background:var(--alert);border-radius:1px}
+.sd.ok i{background:var(--live)} .sd.warn i{background:var(--warn);border-radius:1px;transform:rotate(45deg)} .sd.bad i{background:var(--alert);border-radius:1px}
 .sd.bad{color:var(--alert-tx)}
 .srcpop{position:absolute;top:calc(100% + 8px);right:0;z-index:20;width:340px;max-width:calc(100vw - 24px);background:var(--card);border:1px solid var(--ctl);border-radius:12px;padding:12px 14px;box-shadow:0 12px 32px var(--shadow);text-align:left}
 .srcpop-h{font-weight:700;font-size:13px;margin-bottom:8px}
@@ -699,10 +768,14 @@ body.is-dragging,body.is-dragging *{user-select:none !important;-webkit-user-sel
 
 /* reduced motion: the system setting or the switch in Settings (motion.js sets data-motion on the page) */
 :root[data-motion="reduce"] *,:root[data-motion="reduce"] *::before,:root[data-motion="reduce"] *::after{animation:none !important;transition:none !important;scroll-behavior:auto !important}
-:root[data-motion="reduce"] .tci.new{background:var(--gold-bg)}
+:root[data-motion="reduce"] .tci.new{background:var(--me-bg)}
 
 /* market terms: a dotted underline marks a word that opens a short explanation (pop.js) */
 .term{cursor:help;border-bottom:1px dotted var(--dim)}
+/* a 24 px tall hit area without changing the line: a pseudo-element the size of the term plus 6 px above and below */
+.term{position:relative}
+.term::after{content:"";position:absolute;left:0;right:0;top:-6px;bottom:-6px}
+#hero .term{z-index:1}   /* the 24 px hit area stays on top of the score block above it, whatever the font metrics */
 .mtag.term,.cb.term{border-bottom-style:solid}
 .flpop{position:fixed;z-index:60;max-width:280px;padding:8px 10px;border-radius:9px;background:var(--tip);border:1px solid var(--ctl);box-shadow:0 8px 24px var(--shadow);font-size:12px;line-height:1.4;color:var(--tx)}
 .mdet{display:inline-block;margin-left:6px}

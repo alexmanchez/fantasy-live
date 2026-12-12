@@ -1,6 +1,6 @@
 /* Sidebar game cards, the small SVG field, field position (spot), Kalshi live-data helpers and the Around the NFL list. */
 
-import { setH, $, esc, f1, BALL, half, sgn, ORD, RB, pct, isDelayed, delayedH } from './core.js';
+import { setH, $, esc, f1, BALL, half, sgn, ORD, RB, pct, isDelayed, delayedH, clockQ } from './core.js';
 import { S, viewingOther } from './state.js';
 import { gcField } from './gamecast.js';
 import { DRAG, gameOrder } from './layout.js';
@@ -88,7 +88,7 @@ export function field(g) {
       s += `<line x1="${X(sp.pos)}" x2="${X(sp.pos)}" y1="0" y2="${H}" stroke="#4c8dff" stroke-width="2"/>`;
       if (sp.dir) { const ax = X(sp.pos) + sp.dir * 14; s += `<path d="M${ax},${H / 2 - 5} L${ax + sp.dir * 7},${H / 2} L${ax},${H / 2 + 5}Z" fill="rgba(255,255,255,.8)"/>`; }
       s += BALL(X(sp.pos), H / 2 - 2, 1.25);
-    } else s += `<text x="${W / 2}" y="${H / 2 + 4}" text-anchor="middle" font-size="12" fill="#fff" font-weight="600">${esc(g.detail)}</text>`;
+    } else s += `<text x="${W / 2}" y="${H / 2 + 4}" text-anchor="middle" font-size="12" fill="#fff" font-weight="600">${esc(clockQ(g.detail))}</text>`;
   } else {
     s += `<rect x="${W / 2 - 70}" y="${H / 2 - 13}" width="140" height="24" rx="6" fill="rgba(0,0,0,.45)"/><text x="${W / 2}" y="${H / 2 + 3}" text-anchor="middle" font-size="12" fill="#fff" font-weight="600">${esc(g.state === 'post' ? g.detail : 'Kickoff ' + new Date(g.date).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }))}</text>`;
   }
@@ -217,10 +217,10 @@ function gameCard(g0, dense) {
   const net = bg ? bg.net : 0, sumRem = a => a.reduce((t, p) => t + Math.max(0, p.rem || 0), 0);
   const myRem = bg ? sumRem(bg.me) : 0, opRem = bg ? sumRem(bg.op) : 0;
   const other = viewingOther(d), A = other ? esc(d.me.name) : 'you', B = other ? esc(d.op.name) : 'opp';
-  return `<div class="gc ${live ? 'live' : ''}${dense ? ' dense' : ''} clk2" ${RB} data-gid="${esc(g.id)}" aria-label="${esc(`${g.away.ab} ${g.away.score}, ${g.home.ab} ${g.home.score}, ${g.detail}. Open this game`)}">
+  return `<div class="gc ${live ? 'live' : ''}${dense ? ' dense' : ''} clk2" ${RB} data-gid="${esc(g.id)}" aria-label="${esc(`${g.away.ab} ${g.away.score}, ${g.home.ab} ${g.home.score}, ${clockQ(g.detail)}. Open this game`)}">
     <div class="row">
       <div class="t"><img src="${esc(g.away.logo)}" alt=""><div><div class="ab">${esc(g.away.ab)}${ballA}</div><div class="rec">${esc(g.away.rec)}</div></div><div class="sc" style="margin-left:auto">${g.state === 'pre' ? '' : g.away.score}</div></div>
-      <div class="clk" data-clk="${K ? 'kalshi' : 'espn'}">${live ? `<span class="tlive">${esc(g.detail)}</span>${K ? '<i class="ktag" title="Score and clock from Kalshi\'s live feed, updated within the last 20 seconds">KALSHI LIVE</i>' : ''}` : g.state === 'post' ? 'Final' : esc(new Date(g.date).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))}<div class="mut">${esc(g.tv || '')}</div></div>
+      <div class="clk" data-clk="${K ? 'kalshi' : 'espn'}">${live ? `<span class="tlive">${esc(clockQ(g.detail))}</span>${K ? '<i class="ktag" title="Score and clock from Kalshi\'s live feed, updated within the last 20 seconds">KALSHI LIVE</i>' : ''}` : g.state === 'post' ? 'Final' : esc(new Date(g.date).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))}<div class="mut">${esc(g.tv || '')}</div></div>
       <div class="t r"><img src="${esc(g.home.logo)}" alt=""><div><div class="ab">${ballH}${esc(g.home.ab)}</div><div class="rec">${esc(g.home.rec)}</div></div><div class="sc" style="margin-right:auto">${g.state === 'pre' ? '' : g.home.score}</div></div>
     </div>
     ${live && (g.sit.dd || g.sit.red || K) ? `<div class="dd"><span><b>${esc(g.sit.dd)}</b>${K && K.review ? ' <span class="rz">UNDER REVIEW</span>' : ''}</span><span>${g.sit.red ? '<span class="rz">RED ZONE</span> ' : ''}${K && !dense ? `<span class="tos" title="Timeouts left: ${esc(g.away.ab)} ${K.toA ?? '?'}, ${esc(g.home.ab)} ${K.toH ?? '?'}">${toDots(g.away.ab, K.toA)} ${toDots(g.home.ab, K.toH)}</span>` : ''}</span></div>` : '<div class="gap8"></div>'}
@@ -246,8 +246,10 @@ function finalRow(g) {
   const pl = bg ? [...bg.me.map(p => [p, false]), ...bg.op.map(p => [p, true])].map(([p, o]) => `<span class="pc${o ? ' op' : ''}" title="${o ? 'Opponent: ' : ''}${esc(p.n)}">${esc(p.n)} <b>${f1(p.act)}</b></span>`).join('') : '';
   return `<div class="gfr clk2" ${RB} data-gid="${esc(g.id)}" aria-label="${esc(`Final: ${g.away.ab} ${g.away.score}, ${g.home.ab} ${g.home.score}. Open this game`)}"><span class="gfr-s${aw ? ' w' : ''}"><img src="${esc(g.away.logo)}" alt="">${esc(g.away.ab)} <b>${g.away.score}</b></span><span class="gfr-s${hw ? ' w' : ''}"><img src="${esc(g.home.logo)}" alt="">${esc(g.home.ab)} <b>${g.home.score}</b></span><span class="gfr-p">${pl}</span></div>`;
 }
-let finUser = null, multiPref = false;
-try { multiPref = localStorage.getItem('fl.multi') === '1'; } catch {}
+// Compact live cards: on by itself once 3 or more of my games are live (full cards would not fit on the first screen); the Compact
+// switch overrides that and is remembered ('1' on, '0' off, unset = automatic).
+let finUser = null, multiPref = null;
+try { const v = localStorage.getItem('fl.multi'); multiPref = v === '1' ? true : v === '0' ? false : null; } catch {}
 export function renderGames() {
   const d = S, all = d.games || [];
   const so = g => ({ in: 0, pre: 1, post: 2 }[g.state] ?? 3) * 1e13 + new Date(g.date).getTime();
@@ -257,7 +259,7 @@ export function renderGames() {
   const grp = g => ({ in: 0, pre: 1, post: 2 }[g.state] ?? 3);
   const go = gameOrder(); mine.sort((a, b) => { if (grp(a) !== grp(b)) return grp(a) - grp(b); const ia = go.indexOf(String(a.id)), ib = go.indexOf(String(b.id)); if (ia >= 0 || ib >= 0) return (ia < 0 ? 1e9 : ia) - (ib < 0 ? 1e9 : ib); return so(a) - so(b); });
   const live = mine.filter(g => g.state === 'in'), up = mine.filter(g => g.state === 'pre'), fin = mine.filter(g => g.state === 'post'), rest0 = mine.filter(g => grp(g) > 2);
-  const multi = multiPref && live.length >= 3;
+  const multi = live.length >= 3 && multiPref !== false;
   document.body.classList.toggle('multi', multi);
   setH($('gcount'), mine.length ? `${live.length} live · ${up.length} upcoming · ${fin.length} final${live.length >= 3 ? ` <button class="seg" id="gMulti" aria-pressed="${multi}" title="Smaller live cards so all of them fit on the screen">Compact</button>` : ''}` : '');
   const finOpen = finUser ?? (live.length + up.length + rest0.length === 0);
@@ -270,13 +272,13 @@ export function renderGames() {
     return `<div class="tk clk2" ${RB} data-gid="${esc(g.id)}"><div class="tt"><span><img src="${esc(g.away.logo)}" alt="">${esc(g.away.ab)}</span><span><img src="${esc(g.home.logo)}" alt="">${esc(g.home.ab)}</span></div>
       <div class="kp"><b>${g.state === 'pre' ? '' : g.away.score}</b><b>${g.state === 'pre' ? '' : g.home.score}</b></div>
       <div class="kp${kOld ? ' stl' : ''}" title="Kalshi fair price: chance to win${kOld ? '. These prices have stopped updating for now' : ''}"><span>${kp(k && k.away)}</span><span>${kp(k && k.home)}</span></div>
-      <div class="mut sm tk-d">${esc(g.state === 'in' ? (g.detail + (g.sit.dd ? ' · ' + g.sit.dd : '')) : g.state === 'post' ? g.detail : new Date(g.date).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }))}</div></div>`;
+      <div class="mut sm tk-d">${esc(g.state === 'in' ? (clockQ(g.detail) + (g.sit.dd ? ' · ' + g.sit.dd : '')) : g.state === 'post' ? g.detail : new Date(g.date).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }))}</div></div>`;
   }).join('') || '<div class="mut sm pad8">—</div>');
 }
 export function initGames() {
   document.addEventListener('click', e => {
     if (e.target.closest('#gFin')) { const o = $('gFin').getAttribute('aria-expanded') === 'true'; finUser = !o; renderGames(); return; }
-    if (e.target.closest('#gMulti')) { multiPref = !multiPref; try { localStorage.setItem('fl.multi', multiPref ? '1' : '0'); } catch {} renderGames(); }
+    if (e.target.closest('#gMulti')) { multiPref = !document.body.classList.contains('multi'); try { localStorage.setItem('fl.multi', multiPref ? '1' : '0'); } catch {} renderGames(); }
   });
 }
 

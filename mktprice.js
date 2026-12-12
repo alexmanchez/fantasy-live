@@ -20,7 +20,7 @@
 //     December 2026, the one change rule (change()): Kalshi chg is quote vs quote (midpoint now minus the midpoint of Kalshi's book 24 hours ago,
 //     prevBid/prevAsk) or trade vs trade (last trade, clamped into today's quote, minus the last trade 24 hours ago, prev); chgKind says which
 //     ('quote' | 'trade' | null). A midpoint is never compared with a last trade. chgBase 'prevClose' means Kalshi's previous_* fields, i.e. 24 hours
-//     ago (the key is kept; the label is "24h ago"). Settled and box-decided rungs have chg null. item.main is a copy of its ladder rung.
+//     ago (the key is kept; the chip label is "24h", "vs 24 hours ago" in its title). Settled and box-decided rungs have chg null. item.main is a copy of its ladder rung.
 //   game.kalshi.away/home: + volContracts (= vol), volUnit 'contracts'.
 //   game.kalshi.asOf / game.pm.asOf (December 2026): ms timestamp of the last successful read behind these numbers (the Kalshi game-events read; the
 //     Polymarket event read, kept with the old value when a refresh fails). The renderer dims a value older than its threshold and tags it "delayed"

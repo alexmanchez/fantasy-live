@@ -2,9 +2,10 @@
 
 import { setH, $, esc, TILE } from './core.js';
 import { S } from './state.js';
-import { openSettings } from './settings.js';
+import { openSettings, renderUpdate } from './settings.js';
+import { parseLeague, nflSeason } from './leagueid.js';
 
-const BAD_AUTH = ['notMember', 'leagueNotFound', 'error'];
+const BAD_AUTH = ['notMember', 'expired', 'leagueNotFound', 'error'];
 const LOADING_SLOW_MS = 15000;
 const bootAt = Date.now();
 
@@ -25,13 +26,21 @@ const plainErrs = E => [...new Set(E.map(plainErr))].map(esc).join(' ');
 function bannerOf(d, a) {
   const E = d.errors || [], wrap = (txt, btns = '') => `<span class="bn"><span class="bn-t">${txt}</span>${btns ? `<span class="bn-b">${btns}</span>` : ''}</span>`;
   if (a === 'signedOut') return { cls: '', html: '' };
+  if (a === 'noLeague') return { cls: '', html: '' };   // the hero asks for the league
+  if (a === 'expired') return { cls: 'err', html: wrap(`Your ESPN sign-in has expired. Sign in again to keep following league ${esc(d.leagueId)}.`, btn('switch', 'Sign in again')) };
   if (a === 'notMember') return { cls: 'err', html: wrap(`You're signed in to ESPN, but this account isn't in league ${esc(d.leagueId)}. Sign in with a different account or change the league.`, btn('switch', 'Switch account') + btn('league', 'Change league')) };
-  if (a === 'leagueNotFound') return { cls: 'err', html: wrap(`League ${esc(d.leagueId)} wasn't found for ${esc(d.seasonYear)}. Check the league ID.`, btn('league', 'Change league')) };
+  // CO-12: a missing season is not blamed on the league id. With the season on auto the previous season was tried as well (seasonBack).
+  if (a === 'leagueNotFound') return { cls: 'err', html: d.seasonBack
+    ? wrap(`League ${esc(d.leagueId)} wasn't found on ESPN for ${esc(d.seasonYear + 1)} or ${esc(d.seasonYear)}. Check the league ID.`, btn('league', 'Change league'))
+    : d.seasonAuto === false
+      ? wrap(`League ${esc(d.leagueId)} has no ${esc(d.seasonYear)} season on ESPN. Pick another season, or check the league ID.`, btn('league', 'Change season or league'))
+      : wrap(`League ${esc(d.leagueId)} wasn't found for ${esc(d.seasonYear)}. Check the league ID.`, btn('league', 'Change league')) };
   // The banner states what is happening, never how old the data is, and offers no retry button: the app reconnects by itself.
   // main only reports a source as failing (stale, errors) after a sustained period without a success, so a short blip never shows here.
   if (a === 'error') return { cls: 'err', html: wrap(`${E.length ? plainErrs(E.slice(0, 1)) : "ESPN couldn't be reached."} Reconnecting.`) };
   if (d.stale) return { cls: 'note', html: wrap(`Reconnecting to ESPN.${E.length ? ' ' + plainErrs(E) : ''}`) };
   if (E.length) return { cls: 'err', html: wrap(`${plainErrs(E)}${Object.values(d.sources || {}).some(x => x && x.ok === false) ? ' Reconnecting.' : ''}`) };
+  if (d.seasonBack) return { cls: 'note', html: wrap(`League ${esc(d.leagueId)} has not been set up for ${esc(d.seasonYear + 1)} on ESPN yet, so this is the ${esc(d.seasonYear)} season.`) };
   if (d.needTeam && d.me) return { cls: 'note', html: wrap(`You haven't picked your team yet, so nothing here is marked as yours.`, btn('teamset', 'Pick your team')) };
   return { cls: '', html: '' };
 }
@@ -43,26 +52,35 @@ export function renderChrome(d) {
   paintBanner(d, a);
   const mine = d.myId != null ? teamName(d, d.myId) : null;
   setH($('youChip'), mine ? `You: ${esc(mine)}` : '');
+  renderUpdate(d);
   if (lg.shown != null && d.leagueId === lg.shown) lg.shown = null;
   maybeTour(d, a);
+  if (tour && tourBlocked() !== tour.blk) paintTour();   // a banner or the picker came up (or went away) mid-tour
 }
 
 /* ---------- hero states when there is no matchup to show ---------- */
 let lg = { open: false, val: '', err: '', shown: null };   // inline league-id editor on the welcome panel
 let pick = null, loadSince = null;
 
+// The league box takes the league number or the league's ESPN web address pasted whole (leagueid.js). With no league chosen yet (there is
+// no default league, CO-04) it is always open and is the first thing the panel asks for.
+const LG_HINT = 'Paste your league\'s web address from ESPN (it has leagueId= in it), or type the league ID.';
+function leagueRow(d) {
+  const none = !(lg.shown ?? d.leagueId);
+  if (!lg.open && !none) return `<div class="onb-lg"><span class="mut">League ID</span> <b>${esc(lg.shown ?? d.leagueId)}</b>${btn('lgEdit', 'Edit', 'link')}</div>`;
+  return `<div class="onb-lg"><label for="onbLg" class="mut">${none ? 'Your ESPN league' : 'League'}</label><input id="onbLg" type="text" spellcheck="false" autocomplete="off" placeholder="https://fantasy.espn.com/football/league?leagueId=…" value="${esc(lg.val)}" aria-describedby="onbLgH">${btn('lgSave', 'Save', 'primary')}${none ? '' : btn('lgCancel', 'Cancel')}</div><div id="onbLgH" class="onb-hint${lg.err ? ' bad' : ''}">${esc(lg.err || LG_HINT)}</div>`;
+}
 function welcome(d) {
-  const id = lg.shown ?? d.leagueId;
-  const row = lg.open
-    ? `<div class="onb-lg"><label for="onbLg" class="mut">League ID</label><input id="onbLg" type="number" min="1" inputmode="numeric" value="${esc(lg.val)}" aria-describedby="onbLgH">${btn('lgSave', 'Save', 'primary')}${btn('lgCancel', 'Cancel')}</div><div id="onbLgH" class="onb-hint${lg.err ? ' bad' : ''}">${esc(lg.err || 'The number after leagueId= in your ESPN league web address.')}</div>`
-    : `<div class="onb-lg"><span class="mut">League ID</span> <b>${esc(id ?? '–')}</b>${btn('lgEdit', 'Edit', 'link')}</div>`;
+  const row = leagueRow(d), none = !(lg.shown ?? d.leagueId);
+  // no league yet: step 1 is the league, step 2 the sign-in; with a league the sign-in leads and the league is a small line below it
   return `<div class="onb"><div class="onb-mark" aria-hidden="true">${TILE}</div>
     <h1>Welcome to Fantasy Live</h1>
     <p class="onb-lead">A live game-day screen for your ESPN fantasy football league.</p>
     <ul class="onb-pts"><li>Your matchup, scored play by play as it happens</li><li>Win odds from ESPN, Kalshi and Polymarket</li><li>Projected standings and playoff odds for the season</li></ul>
+    ${none ? row : ''}
     <div class="onb-cta">${btn('login', 'Sign in to ESPN', 'primary big')}</div>
     <p class="mut sm">Your ESPN login is stored only on this computer.</p>
-    ${row}</div>`;
+    ${none ? '' : row}</div>`;
 }
 
 function picker(d) {
@@ -85,6 +103,7 @@ export function emptyHero(d) {
   const a = authOf(d);
   if (a !== 'ok' || d.needTeam || d.bye) loadSince = null;
   if (a === 'signedOut') return welcome(d);
+  if (a === 'noLeague') return `<div class="onb onb-st"><h2>Which league do you want to follow?</h2><p class="onb-lead">You're signed in to ESPN. Open your league on ESPN, copy the page's web address and paste it here.</p>${leagueRow(d)}</div>`;
   if (BAD_AUTH.includes(a)) return `<div class="onb onb-st"><h2>No matchup to show yet</h2><p class="onb-lead">${a === 'error' ? 'ESPN could not be reached. The app keeps trying.' : 'Your matchup will appear here once the problem at the top of the page is fixed.'}</p></div>`;
   if (d.needTeam) return picker(d);
   if (d.bye) return `<div class="onb onb-st"><h2>${esc((d.myId != null && teamName(d, d.myId)) || 'Your team')} has no matchup this week.</h2><p class="onb-lead">Click a matchup in the strip at the top to watch it live.</p></div>`;
@@ -96,6 +115,7 @@ export function emptyMsg(kind) {
   const d = S, a = authOf(d), what = WHAT[kind];
   if (!d) return 'Starting up…';
   if (a === 'signedOut') return `Sign in to ESPN to see ${what}.`;
+  if (a === 'noLeague') return `Choose your league on the Matchup tab to see ${what}.`;
   if (BAD_AUTH.includes(a)) return `Can't show ${what} yet. Fix the problem shown at the top of the page first.`;
   if (d.needTeam) return `Pick your team on the Matchup tab to see ${what}.`;
   if (kind === 'season') return 'Running the season simulation. This usually takes a few seconds.';
@@ -107,7 +127,7 @@ function paintHero() { if (S && !S.me) setH($('hero'), emptyHero(S)); }
 
 /* called once a second while there is no matchup on screen: keeps the start-up and slow-loading messages current */
 export function refreshLive() {
-  if (!S) { setH($('hero'), `<div class="empty">${Date.now() - bootAt > LOADING_SLOW_MS ? 'No data has arrived yet. Press F5 to reload the app.' : 'Starting up…'}</div>`); return; }
+  if (!S) { setH($('hero'), `<div class="empty">${Date.now() - bootAt > LOADING_SLOW_MS ? 'Connecting. The app keeps trying by itself.' : 'Starting up…'}</div>`); return; }
   paintBanner(S, authOf(S));
   paintHero();
 }
@@ -123,7 +143,11 @@ let tour = null;
 const tourSeen = () => { try { return localStorage.getItem('fl.tour') === '1'; } catch { return true; } };
 
 const dialogShown = () => !$('modal').classList.contains('hid');
-function maybeTour(d, a) { if (!tour && a === 'ok' && !d.needTeam && !dialogShown() && (d.me || d.bye) && !tourSeen()) startTour(); }
+// The tour starts only on a good first screen: signed in, a team set, a matchup on screen, no banner (an error or a prompt) and no
+// dialog. It never covers the team picker or the banner (DS-06); if one comes up mid-tour the tour hides and waits.
+const bannerShown = () => !!$('banner').textContent.trim();
+const tourBlocked = () => dialogShown() || bannerShown() || !!(S && S.needTeam);
+function maybeTour(d, a) { if (!tour && a === 'ok' && !d.needTeam && d.myId != null && d.me && !(d.errors || []).length && !bannerShown() && !dialogShown() && !tourSeen()) startTour(); }
 export function startTour() {
   try { localStorage.setItem('fl.tour', '1'); } catch {}
   tour = { i: 0 }; paintTour();
@@ -135,7 +159,8 @@ function paintTour() {
   const a = tour && $(STEPS[tour.i][0]);
   if (!a) { tour = null; el.classList.add('hid'); setH(el, ''); return; }
   // never over a dialog or the team picker: the tour waits and comes back when they are gone
-  if (dialogShown() || (S && S.needTeam)) { el.classList.add('hid'); return; }
+  tour.blk = tourBlocked();
+  if (tour.blk) { el.classList.add('hid'); return; }
   const [, name, txt] = STEPS[tour.i], last = tour.i === STEPS.length - 1;
   a.classList.add('tour-on');
   setH(el, `<div class="tour-h">${tour.i + 1} of ${STEPS.length} · ${esc(name)}</div><p>${esc(txt)}</p><div class="tour-b">${last ? '<span></span>' : btn('tourSkip', 'Skip', 'link')}${btn('tourNext', last ? 'Done' : 'Next', 'primary')}</div>`);
@@ -161,10 +186,13 @@ async function act(k, b) {
   } catch {}
 }
 async function saveLeague() {
-  const n = Number(lg.val);
-  if (lg.val.trim() === '' || !Number.isInteger(n) || n <= 0) { lg.err = 'Enter the league number, digits only.'; paintHero(); return; }
+  const r = parseLeague(lg.val), n = r.leagueId;
+  if (!n) { lg.err = r.err; paintHero(); return; }
   lg.open = false; lg.err = '';
-  if (S && n !== S.leagueId) { lg.shown = n; await window.fl.setCfg({ leagueId: n }); }
+  // a season in the pasted link is kept (the current NFL season means "auto"); without one the season setting is left alone
+  const patch = {}; if (S && n !== S.leagueId) patch.leagueId = n;
+  if (r.season != null) { const sn = r.season === nflSeason() ? 0 : r.season; if (!S || sn !== (S.seasonAuto === false ? S.seasonYear : 0)) patch.season = sn; }
+  if (Object.keys(patch).length) { if (patch.leagueId) lg.shown = n; await window.fl.setCfg(patch); }
   paintHero();
 }
 
@@ -175,7 +203,7 @@ export function initOnboarding() {
     if (e.target.id === 'onbLg') { if (e.key === 'Enter') { e.preventDefault(); act('lgSave'); } else if (e.key === 'Escape') act('lgCancel'); return; }
     if (!tour || !$('modal').classList.contains('hid')) return;
     if (e.key === 'Escape') endTour();
-    else if (e.key === 'Enter' && !e.target.closest('button, input, select, textarea, a')) act('tourNext');
+    else if (e.key === 'Enter' && !e.target.closest('button, input, select, textarea, a, [role="button"], [role="tab"], [tabindex]')) act('tourNext');
   });
   window.addEventListener('resize', () => { if (tour) paintTour(); });
   document.addEventListener('fldialog', () => { if (tour) paintTour(); });

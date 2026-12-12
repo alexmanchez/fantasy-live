@@ -33,7 +33,7 @@ const BY_SER = Object.fromEntries(KEYS.map(k => [STATS[k].ser, k]));
 const DEF_W = { 3: 0.04, 4: 4, 24: 0.1, 25: 6, 42: 0.1, 43: 6, 53: 1 };
 // Rank correlations between stats in one game. Judgment calls, kept modest:
 // catches drive receiving yards; TDs come with yardage; passing yards with passing TDs.
-const RHO = { 'rec|recYds': 0.7, 'recYds|td': 0.35, 'rushYds|td': 0.35, 'passTd|passYds': 0.6 };
+const RHO = { 'rec|recYds': 0.7, 'recYds|td': 0.35, 'rec|td': 0.3, 'rushYds|td': 0.35, 'passTd|passYds': 0.6 };   // rec|td: a receiver who catches more scores more (AN-13)
 const N_SIMS = 4000;
 // Physical bounds per stat. max: no single game gets past it (hard cap on the simulated value, above the NFL single-game
 // records). maxMean: the most the market can plausibly expect for the rest of the game; a fit above it is a broken ladder,
@@ -81,12 +81,13 @@ function weightsFrom(settings) {
   if (Object.keys(o).length) w._o = o;
   return w;
 }
-// Weights for one player: the override set of the slot he is in (bench/IR/unknown slot: his position's slot).
+// Weights for one player: his position's override set (a TE-premium bonus follows the TE into FLEX), then the override set of the
+// lineup slot he is in, when that slot has its own (bench, IR and slots without one add nothing).
 function weightsFor(w, slot, pos) {
   w = w || DEF_W;
   if (!w._o) return w;
-  const s = slot == null || slot === 20 || slot === 21 ? SLOT_OF[pos] : slot;
-  return w._o[s] ? { ...w, ...w._o[s] } : w;
+  const ps = SLOT_OF[pos], os = slot == null || slot === 20 || slot === 21 || slot === ps ? null : slot;
+  return w._o[ps] || (os != null && w._o[os]) ? { ...w, ...(w._o[ps] || {}), ...(os != null ? w._o[os] || {} : {}) } : w;
 }
 
 // One rung -> { t: "X >= t", p, src }. Null when it has no usable price.
@@ -247,23 +248,7 @@ function countDist(rs, cur, cap = MAXK) {
 }
 
 // ---------- sampling ----------
-function rng(seed) { // mulberry32: same inputs -> same numbers, so the UI doesn't jitter
-  let a = seed >>> 0;
-  return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-}
-function cholesky(A) {
-  const n = A.length, L = A.map(() => new Array(n).fill(0));
-  for (let i = 0; i < n; i++) for (let j = 0; j <= i; j++) {
-    let s = A[i][j];
-    for (let k = 0; k < j; k++) s -= L[i][k] * L[j][k];
-    if (i === j) { if (s <= 1e-9) return null; L[i][i] = Math.sqrt(s); } else L[i][j] = s / L[j][j];
-  }
-  return L;
-}
-const erf = x => { const s = Math.sign(x); x = Math.abs(x); const t = 1 / (1 + 0.3275911 * x); return s * (1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x)); };
-const Phi = z => 0.5 * (1 + erf(z / Math.SQRT2));
-
-function hash(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
+const { rng, cholesky, Phi, hash } = require('./mathutil');   // shared with dstproj.js and main.js (FT-17)
 
 // Sum of a stat object's fantasy points over the given ESPN stat ids.
 function ptsOf(o, ids, w) {
@@ -449,4 +434,4 @@ function pickStats(o) {
   for (const id of STAT_IDS) { if (o.stats && o.stats[id] != null) st[id] = o.stats[id]; if (o.appliedStats && o.appliedStats[id] != null) ap[id] = o.appliedStats[id]; }
   return { st, ap, neg: negPts(o.appliedStats) };
 }
-module.exports = { project, projectCached, projectFull, weightsFrom, weightsFor, negPts, pickStats, STAT_IDS, STATS, BOUNDS, _t: { ladderFor, scan, contDist, countDist, monotone, rung } };
+module.exports = { project, projectCached, projectFull, weightsFrom, weightsFor, negPts, pickStats, STAT_IDS, STATS, BOUNDS, _t: { ladderFor, scan, contDist, countDist, monotone, rung, RHO } };

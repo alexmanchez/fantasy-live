@@ -96,13 +96,24 @@ function pmfFromLadder(ladder) {
   return norm(pm);
 }
 // A typical score distribution centred on an implied team total (from the spread/total medians).
+// AN-12: the Gaussian is multiplied by the score-frequency prior, which narrows it (a width of 9.5 gave a spread of about 7), so its width is
+// solved for as well: the result has mean mu and a standard deviation of SD_SCORE (real team-total ladders imply about 8.5 to 10).
+const sdOf = pm => { const m = meanOf(pm); return Math.sqrt(pm.reduce((a, p, k) => a + p * (k - m) * (k - m), 0)); };
+const meanPmf = new Map();
 function pmfFromMean(mu) {
   if (mu == null || !isFinite(mu)) return null;
-  mu = clamp(mu, 3, 50);
-  const at = c => norm(Array.from({ length: MAXS + 1 }, (_, k) => prior(k) * Math.exp(-Math.pow(k - c, 2) / (2 * SD_SCORE * SD_SCORE))));
-  let a = mu - 15, b = mu + 15;
-  for (let i = 0; i < 40; i++) { const c = (a + b) / 2, pm = at(c); if (!pm || meanOf(pm) < mu) a = c; else b = c; }
-  return at((a + b) / 2);
+  mu = Math.round(clamp(mu, 3, 50) * 100) / 100;
+  if (meanPmf.has(mu)) return meanPmf.get(mu).slice();
+  const at = (c, w) => norm(Array.from({ length: MAXS + 1 }, (_, k) => prior(k) * Math.exp(-Math.pow(k - c, 2) / (2 * w * w))));
+  const centred = w => { let a = mu - 80, b = mu + 40; for (let i = 0; i < 36; i++) { const c = (a + b) / 2, pm = at(c, w); if (!pm || meanOf(pm) < mu) a = c; else b = c; } return at((a + b) / 2, w); };
+  let lo = SD_SCORE * 0.5, hi = SD_SCORE * 8;
+  // near zero a spread of SD_SCORE cannot keep the mean (scores are never negative): there the width stops where the mean still holds
+  for (let i = 0; i < 24; i++) { const w = (lo + hi) / 2, pm = centred(w); if (pm && sdOf(pm) < SD_SCORE && Math.abs(meanOf(pm) - mu) < 0.05) lo = w; else hi = w; }
+  if (Math.abs(meanOf(centred(lo)) - mu) >= 0.05) lo = SD_SCORE * 0.5;
+  const pm = centred(lo);
+  if (meanPmf.size > 500) meanPmf.clear();
+  meanPmf.set(mu, pm);
+  return pm.slice();
 }
 // The ladder as shown on the D/ST page: each raw price with its source, and the cleaned value where it differs.
 function ladderOut(ladder) {
@@ -113,19 +124,7 @@ const tierOf = k => PA_TIERS.find(t => k >= t[1] && k <= t[2]);
 const tierLabel = t => (t[1] === t[2] ? String(t[1]) : t[2] === Infinity ? t[1] + '+' : `${t[1]}-${t[2]}`);
 
 // ---------- sampling ----------
-function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
-function hash(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
-const erf = x => { const s = Math.sign(x); x = Math.abs(x); const t = 1 / (1 + 0.3275911 * x); return s * (1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x)); };
-const Phi = z => 0.5 * (1 + erf(z / Math.SQRT2));
-function cholesky(A) {
-  const n = A.length, L = A.map(() => new Array(n).fill(0));
-  for (let i = 0; i < n; i++) for (let j = 0; j <= i; j++) {
-    let s = A[i][j];
-    for (let k = 0; k < j; k++) s -= L[i][k] * L[j][k];
-    if (i === j) { if (s <= 1e-9) return null; L[i][i] = Math.sqrt(s); } else L[i][j] = s / L[j][j];
-  }
-  return L;
-}
+const { rng, hash, Phi, cholesky } = require('./mathutil');   // shared with mktproj.js and main.js (FT-17)
 const cdfOf = pm => { let c = 0; return pm.map(p => (c += p)); };
 const qOf = cdf => u => { for (let k = 0; k < cdf.length; k++) if (u <= cdf[k]) return k; return cdf.length - 1; };
 function poisCdf(mu) { const pm = [Math.exp(-mu)]; for (let k = 1; k <= 20; k++) pm.push(pm[k - 1] * mu / k); return cdfOf(norm(pm)); }

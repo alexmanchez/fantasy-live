@@ -49,6 +49,10 @@ node_modules/electron/dist/electron.exe qa/harness/run.js --scenario=qa/harness/
   canvas or timing checks add `--show` (a window appears briefly on the owner's screen: keep those runs short), and
   verify state through the DOM rather than trusting a screenshot's file name (for themes read
   `document.documentElement.getAttribute('data-theme')`).
+- Under xvfb (Linux without a display) the hidden window can capture stale frames: a screenshot may show an earlier state than
+  the DOM. Take screenshots with `--show` and a screen large enough for the window size you test, for example
+  `ELECTRON_DISABLE_SANDBOX=1 xvfb-run -a -s "-screen 0 2000x1200x24" node_modules/electron/dist/electron qa/harness/run.js --scenario=… --show`
+  (xvfb-run's default screen is smaller than a 1920x1080 window).
 - Snapshots:
   - `qa/fixtures/new/` holds CURRENT-format real snapshots captured from this build today (about one per minute over
     30 minutes, Monday before the night game: few live markets).

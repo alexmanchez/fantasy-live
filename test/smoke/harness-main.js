@@ -44,7 +44,9 @@ const canned = {
   'cfg:get': () => ({ ...cfg }),
   'cfg:set': c => { Object.assign(cfg, c); return { ...cfg }; }
 };
-for (const [ch, fn] of Object.entries(canned)) ipcMain.handle(ch, (_e, ...args) => fn(...args));
+// a plan step { fail: ['gamelog', 'player'] } makes those channels answer with an error until a later { fail: [] }; calls counts each channel's calls
+const failing = new Set(), calls = {};
+for (const [ch, fn] of Object.entries(canned)) ipcMain.handle(ch, (_e, ...args) => { calls[ch] = (calls[ch] || 0) + 1; return failing.has(ch) ? { error: 'HTTP 503' } : fn(...args); });
 
 const js = (win, code) => win.webContents.executeJavaScript(code, true);
 const exists = s => `!!document.querySelector(${JSON.stringify(s)})`;
@@ -79,6 +81,13 @@ async function step(win, st) {
     return null;
   }
   if (st.wait) { await sleep(st.wait); return null; }
+  if (st.fail) { failing.clear(); for (const ch of st.fail) failing.add(ch); return null; }
+  if (st.calls) { const got = calls[st.calls.ch] || 0; return got === st.calls.n ? null : `${st.calls.ch}: ${got} calls, wanted ${st.calls.n}`; }
+  if (st.size) {   // resize the window's content area to "WxH" (the page zoom of large windows follows, see preload.js)
+    const [w, h] = st.size.split('x').map(Number); win.setContentSize(w, h); await sleep(500);
+    const got = await js(win, `[Math.round(innerWidth * (window.devicePixelRatio || 1)), Math.round(innerHeight * (window.devicePixelRatio || 1))]`);
+    return Math.abs(got[0] - w) <= 20 ? null : `size: wanted ${st.size}, got ${got.join('x')}`;
+  }
   if (st.theme) {
     if ((await js(win, themeNow)) !== st.theme) { await js(win, `document.getElementById('thFlip').click()`); await sleep(150); }
     const got = await js(win, themeNow);

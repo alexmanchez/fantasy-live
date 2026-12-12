@@ -193,7 +193,12 @@ test('scoring: per-slot pointsOverrides are applied to the right players', () =>
   assert.strictEqual(MP.weightsFor(w, 6, 'TE')[53], 1.5);
   assert.strictEqual(MP.weightsFor(w, 4, 'WR')[53], 1);
   assert.strictEqual(MP.weightsFor(w, 20, 'TE')[53], 1.5);   // bench: the player's own position slot
-  assert.strictEqual(MP.weightsFor(w, 23, 'TE')[53], 1);     // FLEX has no override of its own
+  // CO-06: a TE in FLEX keeps the TE premium (FLEX has no override of its own); a WR in FLEX does not get it
+  assert.strictEqual(MP.weightsFor(w, 23, 'TE')[53], 1.5);
+  assert.strictEqual(MP.weightsFor(w, 23, 'WR')[53], 1);
+  // a QB-only passing-TD override follows the QB into a superflex (OP, 7) slot
+  const q = MP.weightsFrom({ scoringSettings: { scoringItems: [{ statId: 4, points: 4, pointsOverrides: { 0: 6 } }] } });
+  assert.strictEqual(MP.weightsFor(q, 7, 'QB')[4], 6); assert.strictEqual(MP.weightsFor(q, 0, 'QB')[4], 6); assert.strictEqual(MP.weightsFor(q, 7, 'RB')[4], 4);
   const lad = [{ ser: 'KXNFLREC', ladder: L([['3+', 0.85], ['5+', 0.55], ['7+', 0.25]]) }];
   const te = MP.project(lad, { w, slot: 6, pos: 'TE', frac: 1 }), wrp = MP.project(lad, { w, slot: 4, pos: 'WR', frac: 1 });
   assert.ok(Math.abs(te.mean - wrp.mean * 1.5) < 0.2, `${te.mean} vs ${wrp.mean}`);
@@ -321,4 +326,13 @@ test('AN-10: yards priced only at the low end stay with ESPN; a 99c rung is not 
   assert.strictEqual(skip.find(x => x.label === 'Rec yds').reason, 'prices only cover the low end');
   assert.strictEqual(r.det.rest.proj, 6, 'ESPN\'s 60 yards are kept');
   assert.strictEqual(MP._t.scan(L([['20+', 0.99], ['30+', 0.99], ['40+', 0.99]]), 'cont', 'KXNFLRECYDS', 0).nInf, 0);
+});
+
+test('AN-13: catches and touchdowns move together, so a receiver\'s range is wider than with them independent', () => {
+  const R = MP._t.RHO, keep = R['rec|td'];
+  assert.strictEqual(keep, 0.3);
+  const width = () => { const r = MP.project(wr, { w: W, act: 0, proj: 0, frac: 1 }); return r.p90 - r.p10; };
+  const withRho = width();
+  try { R['rec|td'] = 0; assert.ok(withRho > width(), `P10-P90 width ${withRho} should exceed ${width()} without the correlation`); }
+  finally { R['rec|td'] = keep; }
 });
