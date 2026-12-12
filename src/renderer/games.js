@@ -246,8 +246,10 @@ function finalRow(g) {
   const pl = bg ? [...bg.me.map(p => [p, false]), ...bg.op.map(p => [p, true])].map(([p, o]) => `<span class="pc${o ? ' op' : ''}" title="${o ? 'Opponent: ' : ''}${esc(p.n)}">${esc(p.n)} <b>${f1(p.act)}</b></span>`).join('') : '';
   return `<div class="gfr clk2" ${RB} data-gid="${esc(g.id)}" aria-label="${esc(`Final: ${g.away.ab} ${g.away.score}, ${g.home.ab} ${g.home.score}. Open this game`)}"><span class="gfr-s${aw ? ' w' : ''}"><img src="${esc(g.away.logo)}" alt="">${esc(g.away.ab)} <b>${g.away.score}</b></span><span class="gfr-s${hw ? ' w' : ''}"><img src="${esc(g.home.logo)}" alt="">${esc(g.home.ab)} <b>${g.home.score}</b></span><span class="gfr-p">${pl}</span></div>`;
 }
-let finUser = null, multiPref = false;
-try { multiPref = localStorage.getItem('fl.multi') === '1'; } catch {}
+// Compact live cards: on by itself once 3 or more of my games are live (full cards would not fit on the first screen); the Compact
+// switch overrides that and is remembered ('1' on, '0' off, unset = automatic).
+let finUser = null, multiPref = null;
+try { const v = localStorage.getItem('fl.multi'); multiPref = v === '1' ? true : v === '0' ? false : null; } catch {}
 export function renderGames() {
   const d = S, all = d.games || [];
   const so = g => ({ in: 0, pre: 1, post: 2 }[g.state] ?? 3) * 1e13 + new Date(g.date).getTime();
@@ -257,7 +259,7 @@ export function renderGames() {
   const grp = g => ({ in: 0, pre: 1, post: 2 }[g.state] ?? 3);
   const go = gameOrder(); mine.sort((a, b) => { if (grp(a) !== grp(b)) return grp(a) - grp(b); const ia = go.indexOf(String(a.id)), ib = go.indexOf(String(b.id)); if (ia >= 0 || ib >= 0) return (ia < 0 ? 1e9 : ia) - (ib < 0 ? 1e9 : ib); return so(a) - so(b); });
   const live = mine.filter(g => g.state === 'in'), up = mine.filter(g => g.state === 'pre'), fin = mine.filter(g => g.state === 'post'), rest0 = mine.filter(g => grp(g) > 2);
-  const multi = multiPref && live.length >= 3;
+  const multi = live.length >= 3 && multiPref !== false;
   document.body.classList.toggle('multi', multi);
   setH($('gcount'), mine.length ? `${live.length} live · ${up.length} upcoming · ${fin.length} final${live.length >= 3 ? ` <button class="seg" id="gMulti" aria-pressed="${multi}" title="Smaller live cards so all of them fit on the screen">Compact</button>` : ''}` : '');
   const finOpen = finUser ?? (live.length + up.length + rest0.length === 0);
@@ -276,7 +278,7 @@ export function renderGames() {
 export function initGames() {
   document.addEventListener('click', e => {
     if (e.target.closest('#gFin')) { const o = $('gFin').getAttribute('aria-expanded') === 'true'; finUser = !o; renderGames(); return; }
-    if (e.target.closest('#gMulti')) { multiPref = !multiPref; try { localStorage.setItem('fl.multi', multiPref ? '1' : '0'); } catch {} renderGames(); }
+    if (e.target.closest('#gMulti')) { multiPref = !document.body.classList.contains('multi'); try { localStorage.setItem('fl.multi', multiPref ? '1' : '0'); } catch {} renderGames(); }
   });
 }
 

@@ -79,6 +79,11 @@ async function step(win, st) {
     return null;
   }
   if (st.wait) { await sleep(st.wait); return null; }
+  if (st.size) {   // resize the window's content area to "WxH" (the page zoom of large windows follows, see preload.js)
+    const [w, h] = st.size.split('x').map(Number); win.setContentSize(w, h); await sleep(500);
+    const got = await js(win, `[Math.round(innerWidth * (window.devicePixelRatio || 1)), Math.round(innerHeight * (window.devicePixelRatio || 1))]`);
+    return Math.abs(got[0] - w) <= 20 ? null : `size: wanted ${st.size}, got ${got.join('x')}`;
+  }
   if (st.theme) {
     if ((await js(win, themeNow)) !== st.theme) { await js(win, `document.getElementById('thFlip').click()`); await sleep(150); }
     const got = await js(win, themeNow);
