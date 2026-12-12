@@ -124,19 +124,7 @@ const tierOf = k => PA_TIERS.find(t => k >= t[1] && k <= t[2]);
 const tierLabel = t => (t[1] === t[2] ? String(t[1]) : t[2] === Infinity ? t[1] + '+' : `${t[1]}-${t[2]}`);
 
 // ---------- sampling ----------
-function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
-function hash(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
-const erf = x => { const s = Math.sign(x); x = Math.abs(x); const t = 1 / (1 + 0.3275911 * x); return s * (1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x)); };
-const Phi = z => 0.5 * (1 + erf(z / Math.SQRT2));
-function cholesky(A) {
-  const n = A.length, L = A.map(() => new Array(n).fill(0));
-  for (let i = 0; i < n; i++) for (let j = 0; j <= i; j++) {
-    let s = A[i][j];
-    for (let k = 0; k < j; k++) s -= L[i][k] * L[j][k];
-    if (i === j) { if (s <= 1e-9) return null; L[i][i] = Math.sqrt(s); } else L[i][j] = s / L[j][j];
-  }
-  return L;
-}
+const { rng, hash, Phi, cholesky } = require('./mathutil');   // shared with mktproj.js and main.js (FT-17)
 const cdfOf = pm => { let c = 0; return pm.map(p => (c += p)); };
 const qOf = cdf => u => { for (let k = 0; k < cdf.length; k++) if (u <= cdf[k]) return k; return cdf.length - 1; };
 function poisCdf(mu) { const pm = [Math.exp(-mu)]; for (let k = 1; k <= 20; k++) pm.push(pm[k - 1] * mu / k); return cdfOf(norm(pm)); }

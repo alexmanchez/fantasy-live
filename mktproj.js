@@ -247,23 +247,7 @@ function countDist(rs, cur, cap = MAXK) {
 }
 
 // ---------- sampling ----------
-function rng(seed) { // mulberry32: same inputs -> same numbers, so the UI doesn't jitter
-  let a = seed >>> 0;
-  return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-}
-function cholesky(A) {
-  const n = A.length, L = A.map(() => new Array(n).fill(0));
-  for (let i = 0; i < n; i++) for (let j = 0; j <= i; j++) {
-    let s = A[i][j];
-    for (let k = 0; k < j; k++) s -= L[i][k] * L[j][k];
-    if (i === j) { if (s <= 1e-9) return null; L[i][i] = Math.sqrt(s); } else L[i][j] = s / L[j][j];
-  }
-  return L;
-}
-const erf = x => { const s = Math.sign(x); x = Math.abs(x); const t = 1 / (1 + 0.3275911 * x); return s * (1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x)); };
-const Phi = z => 0.5 * (1 + erf(z / Math.SQRT2));
-
-function hash(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
+const { rng, cholesky, Phi, hash } = require('./mathutil');   // shared with dstproj.js and main.js (FT-17)
 
 // Sum of a stat object's fantasy points over the given ESPN stat ids.
 function ptsOf(o, ids, w) {

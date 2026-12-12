@@ -181,8 +181,7 @@ function feedSave() {
   feedIO = feedIO.then(() => fsp.writeFile(ud('feed.json'), body)).catch(() => {});
 }
 
-const erf = x => { const s = Math.sign(x); x = Math.abs(x); const t = 1 / (1 + 0.3275911 * x); const y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x); return s * y; };
-const phi = z => 0.5 * (1 + erf(z / Math.SQRT2));
+const phi = require('./mathutil').Phi;   // the shared helper (FT-17)
 const short = n => { const p = String(n).split(' '); return p.length > 1 && !/D\/ST/.test(n) ? p[0][0] + '. ' + p.slice(1).join(' ') : n; };
 const num = v => (v == null || v === '' ? null : Number(v));
 
