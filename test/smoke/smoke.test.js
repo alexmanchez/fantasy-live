@@ -966,7 +966,11 @@ test('DS-16 / DS-13: no lower-case text under 12 px on Matchup, a popover term i
   const res = run([
     { send: 'd-four-live.json', mut: FEED_MINE },
     { eval: `(() => { const w = document.createTreeWalker(document.getElementById('vMatch'), NodeFilter.SHOW_TEXT); let n, bad = 0; while ((n = w.nextNode())) { const t = n.textContent.trim(), e = n.parentElement; if (!t || !e.getClientRects().length) continue; const cs = getComputedStyle(e); if (parseFloat(cs.fontSize) < 12 && cs.textTransform !== 'uppercase' && t !== t.toUpperCase()) bad++; } return bad; })()`, want: 0 },
-    { eval: `(() => { const t = document.querySelector('#hero .sb-pjl'), r = t.getBoundingClientRect(); return r.height + 8 >= 24 && [r.top - 4, r.bottom + 4].every(y => { const e = document.elementFromPoint(r.left + r.width / 2, y); return !!e && e.closest('.term') === t; }); })()` },
+    // says what was hit instead of false, so a failure names the element covering the term
+    { eval: `(() => { const t = document.querySelector('#hero .sb-pjl'), r = t.getBoundingClientRect(); if (r.height + 8 < 24) return 'term ' + r.height + ' px tall';
+      const d = e => e ? e.tagName.toLowerCase() + (e.id ? '#' + e.id : '') + (e.className && typeof e.className === 'string' ? '.' + e.className.trim().split(/ +/).join('.') : '') : 'nothing';
+      const bad = [r.top - 4, r.bottom + 4].map(y => { const e = document.elementFromPoint(r.left + r.width / 2, y); return !!e && e.closest('.term') === t ? '' : 'y=' + Math.round(y) + ' hits ' + d(e) + ' (term ' + Math.round(r.top) + '-' + Math.round(r.bottom) + ', window ' + innerWidth + 'x' + innerHeight + ')'; }).filter(Boolean);
+      return bad.join('; ') || 'ok'; })()`, want: 'ok' },
     { eval: `getComputedStyle(document.getElementById('rowIns')).alignItems`, want: 'start' }
   ]);
   expectClean(res);
