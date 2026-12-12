@@ -5,6 +5,7 @@ import { S, view, setView, setSelGame, viewingOther } from './state.js';
 import { renderGames, mg } from './games.js';
 import { renderMarket, refreshModal } from './markets.js';
 import { termH } from './pop.js';
+import { swapMktNote, mktSwapText } from './dis.js';
 import { renderProps } from './props.js';
 import { renderPlayers } from './players.js';
 import { renderSeason } from './season.js';
@@ -155,7 +156,8 @@ export function alertH(a) {
   if (!a || typeof a !== 'object') return '';
   const n = `<b>${esc(a.n)}</b>`;
   const t = a.kind === 'bye' || a.kind === 'out' ? `${n}${a.slot ? ` (${esc(a.slot)})` : ''} is ${a.kind === 'bye' ? 'on bye' : 'OUT'} and in your lineup. Swap him before kickoff.`
-    : a.kind === 'swap' ? `Start ${n} (${alNum(a.pts)}) over <b>${esc(a.over)}</b> (${alNum(a.overPts)})${a.slot ? ` at ${esc(a.slot)}` : ''}: +${alNum(a.d)}. Neither has kicked off.`
+    : a.kind === 'swap' ? `Start ${n} (${alNum(a.pts)}) over <b>${esc(a.over)}</b> (${alNum(a.overPts)})${a.slot ? ` at ${esc(a.slot)}` : ''}: +${alNum(a.d)}. Neither has kicked off.${swapMktNote(a)}`
+    : a.kind === 'mktswap' ? mktSwapText(a)
     : a.kind === 'inj' ? `${n} is listed ${esc(String(a.inj || '').replace(/_/g, ' ').toLowerCase())}. Check the inactives about 90 minutes before kickoff.` : '';
   return t ? `<div class="al ${a.lvl === 'red' ? 'red' : 'warn'}">${t}</div>` : '';
 }

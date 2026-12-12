@@ -8,6 +8,7 @@ import { allPlayers } from './players.js';
 import { emptyMsg } from './onboarding.js';
 import { fairOf, chanceTxt, isSleeper, itemLabel, SLEEPER_LBL, SLEEPER_TIP, skipLine } from './markets.js';
 import { termH } from './pop.js';
+import { disChip, disLine, disOrder, accH, DIS_TIP } from './dis.js';
 
 const PVH = `<div class="pv-h"><h1>Projections</h1><span class="mut">Betting-market point forecasts for the players in this matchup.</span></div>`;
 const BAND = 'likely range', BAND_TIP = 'P10–P90: the 10th to 90th percentile. 80% of simulated outcomes fall in this range';
@@ -291,9 +292,9 @@ function renderMkt() {
 
   const row = x => { const e = x.g.state === 'LIVE' ? x.live : x.proj, dl = x.mkt.mean - e;
     return `<div data-mkp="${esc(x.id)}" ${RB} class="mrw${x.id === selMkt ? ' on' : ''}"${x.id === selMkt ? ' aria-current="true"' : ''}>
-      <div style="flex:1;min-width:0"><b>${esc(x.n)}</b> <span class="mut sm">${esc(x.bench ? 'BN' : x.slotName)} · ${esc(x.g.ab)}${x.g.state === 'LIVE' ? ' · <span class="tlive">live</span>' : ''}</span></div>
+      <div style="flex:1;min-width:0"><b>${esc(x.n)}</b> <span class="mut sm">${esc(x.bench ? 'BN' : x.slotName)} · ${esc(x.g.ab)}${x.g.state === 'LIVE' ? ' · <span class="tlive">live</span>' : ''}</span>${x.dis && x.dis.flag ? `<div>${disChip(x.dis)}</div>` : x.dis && x.dis.thin && Math.abs(x.dis.d) >= 2 ? '<div class="sm dim" title="Too few or too wide prices behind the market number to flag this difference">thin market</div>' : ''}</div>
       <span class="mut sm">${f1(e)}</span><b class="cmk" style="min-width:34px;text-align:right">${f1(x.mkt.mean)}</b><span class="sm ${dl >= 0 ? 'up' : 'dn'}" style="min-width:36px;text-align:right">${sgn(dl)}</span></div>`; };
-  const list = who => { const xs = P.filter(x => x.who === who); return xs.length ? `<div class="side-h" style="margin:10px 10px 4px">${esc(who === 'me' ? S.me.name : who === 'fa' ? 'Free agent' : S.op.name)}</div>${xs.map(row).join('')}` : ''; };
+  const list = who => { const xs = disOrder(P.filter(x => x.who === who)); return xs.length ? `<div class="side-h" style="margin:10px 10px 4px">${esc(who === 'me' ? S.me.name : who === 'fa' ? 'Free agent' : S.op.name)}</div>${xs.map(row).join('')}` : ''; };
 
   const total = d.stats.reduce((a, s) => a + s.pts, 0) + d.rest.pts;
   const restTxt = d.rest.noDetail ? 'ESPN sent no per-stat projection, so nothing else is added'
@@ -301,8 +302,8 @@ function renderMkt() {
 
   setH(el, `${PVH}<div class="mkgrid">
     <div class="card mk-side">
-      <div class="h pad-h"><span>Players</span><span class="sm hsub">ESPN · market · difference</span></div>
-      ${list('me')}${list('op')}${list('fa')}${notProjected()}
+      <div class="h pad-h"><span>Players</span><span class="sm hsub" title="${esc(DIS_TIP)}">ESPN · market · difference</span></div>
+      ${list('me')}${list('op')}${list('fa')}${notProjected()}${accH(S.acc)}
     </div>
     <div style="display:grid;gap:14px">
       <div class="card">
@@ -316,6 +317,7 @@ function renderMkt() {
         </div>
         <div class="sm mut how"><button class="seg" data-mhow="1" aria-expanded="${mktHow}">How is this computed?</button>
           <span class="dim">${agePart(p, m)}</span></div>
+        ${disLine(p.dis)}
         ${mktHow ? `<ol class="sm mut howl"><li>Read the Kalshi prices for this player's stats.</li><li>Clean them into fair odds: lines that contradict each other are fixed.</li><li>Fit a distribution to each stat.</li><li>Simulate ${d.sims.toLocaleString()} games.</li><li>Score each game with your league's rules.</li></ol>` : ''}
       </div>
 

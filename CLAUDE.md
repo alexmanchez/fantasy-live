@@ -22,7 +22,8 @@ league 1330096, keep that league (`loadCfg`, `LEGACY_LEAGUE`). Each user's team 
   full suite on ubuntu, then the installer on windows, then a separate job (the only one with `contents: write`) publishes the GitHub Release with `gh`.
   Run by hand it stops at the installer artifact (dry run).
 - Logs and data: `%APPDATA%\fantasy-live\` holds `main.log`, `renderer.log` (console errors), `last.json` (last snapshot, every 30 s),
-  `config.json` (+ `config.json.bak`, the previous good settings, never with cookie fields), `feed.json`, `history\*.jsonl`. The folder name is pinned in main.js so packaged and dev builds share it.
+  `config.json` (+ `config.json.bak`, the previous good settings, never with cookie fields), `feed.json`, `history\*.jsonl`,
+  `accuracy.json` (the market vs ESPN vs actual log, `acclog.js`). The folder name is pinned in main.js so packaged and dev builds share it.
   Both logs go through `logfile.js`: a repeated line is counted ("(+41 more since …)") instead of written again, and each file is
   capped at 1 MB with one `.1`. A failed request is logged with its cause code (`ENOTFOUND`, `ECONNRESET`, `UND_ERR_CONNECT_TIMEOUT`,
   `HTTP 403` …), tries and elapsed ms; a minute with failures or retries adds one `net 60s:` line per host (ok / failed / retried, p50, max).
@@ -68,6 +69,12 @@ Main process (repo root):
   The free-agent view is "warm" (rebuilt every 4 s, Kalshi polled for the games only free agents play in) only for 5 minutes after the
   renderer last said the tab or a free agent's page is on screen (IPC `faview`, `faopen`); otherwise it is rebuilt once a minute from cached
   prices and makes no request. Lineup alerts (`snap.alerts`) are data (`{ lvl, kind, n, … }`); `matchup.js` `alertH` writes and escapes the sentence.
+- `disagree.js` — market vs ESPN: `gap()` gives each player `dis` (market-implied projection minus ESPN's, league scoring, only before
+  kickoff) and flags it at 2 points and 15% of ESPN's number when the market projection can carry it (quality good, not touchdown-only,
+  at least half of the points priced; `big` at 4 points and 25%); `swaps()` / `swapView()` add the market's side to the lineup alerts
+  (`mktswap`, `swap.mktD`). Kalshi's Sleeper-scored fantasy-points line is never part of it. `acclog.js` — "who was closer": the last
+  reading before kickoff per player (roster and free agents), settled against the points scored once the game is final, kept in
+  `accuracy.json` (written at most every 30 s, off the tick); `snap.acc` is the season scorecard. Both pure, `test/disagree.test.js`.
 - `mathutil.js` — the shared numeric helpers (`erf`, `Phi`, seeded `rng`, `hash`, `cholesky`) used by `mktproj.js`, `dstproj.js` and main.js. Pure, `test/mathutil.test.js`.
 - `liveproj.js` — the one rule for "projected" points (player and team): points so far + ESPN's projection for the time left, a live D/ST from
   the live D/ST model in `dstproj.js`. ESPN's own team projection is a separate number, always labelled ESPN's. Tested by `test/freeagents.test.js`.
@@ -92,6 +99,7 @@ Renderer (`index.html` loads `theme.js`, `morphdom.js` and one ES-module entry, 
   `markets.js` (game market chart/table, chart modal), `props.js`, `players.js`, `mktview.js` (Projections tab), `freeagents.js` (Free agents tab), `season.js`,
   `feed.js` (point updates + bottom ticker), `celebrations.js`, `layout.js` (drag-and-drop), `settings.js`, `onboarding.js`
   (welcome panel with the league box, team picker, banner, tour), `leagueid.js` (what the league box accepts, pure, `test/leagueid.test.js`), `status.js` (per-source status dots), `dialog.js` (shared modal behaviour),
+  `dis.js` (the words and chips for `player.dis`, the lineup advice from the market and the `snap.acc` scorecard; used by the Projections tab, Free agents and Matchup),
   `pop.js` (click/focus popovers for term explanations), `a11y.js` (keyboard: Enter/Space on role=button, arrow keys on the view tablist
   (roving tabindex) and inside `.segs` toggle groups (one Tab stop each, `core.js` `SEG`), the skip link), `motion.js` (reduced motion).
   `index.html` has one `<main id="content">` holding the five view panels (`role="tabpanel"`).
