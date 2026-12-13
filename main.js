@@ -1739,6 +1739,8 @@ let goneAt = [];
 function createWindow() {
   win = new BrowserWindow({
     width: 1500, height: 940, minWidth: 980, minHeight: 640, backgroundColor: '#0a0b0d', title: 'Fantasy Live',
+    // run from the source folder the window would show Electron's own icon (the installed app carries its icon in the .exe; build/ is not packaged)
+    ...(app.isPackaged ? {} : { icon: path.join(__dirname, 'build', process.platform === 'win32' ? 'icon.ico' : 'icon.png') }),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, partition: PART }
   });
   win.setMenuBarVisibility(false);
