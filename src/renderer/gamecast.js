@@ -6,6 +6,7 @@ import { spot, field, toPips, kl, mg, renderGames } from './games.js';
 import { renderMarket } from './markets.js';
 import { renderPlayers } from './players.js';
 import { GC } from './gcengine.js';
+import { gsTab, setGsTab, setBoxSide, tabsH, statsPanel } from './gstats.js';
 
 /* ---------- GameCast (big field + drive panel) ---------- */
 let gcDrive = {}; const driveFetch = {};
@@ -63,7 +64,8 @@ export function gamecast(g, pre = 'g') {
   const qs = [...new Set(drives.map(d => d.q).filter(Boolean))].sort();
   return `<div class="bigfield gcast${window.GC && GC.opt.skin === 'retro' ? ' arc' : ''}" data-gcg="${esc(g.id)}" data-gck="${pre}"${pre === 'p' ? ' style="margin:0"' : ''}>
     <div class="bfh">${sc(G0.away)}<div class="bfs"><span class="bfn">${G0.state === 'pre' ? '' : G0.away.score}</span>${sp && sp.possAway && !viewing ? '<span class="poss">●</span>' : ''}<div class="bfc">${G0.state === 'in' ? `<span class="tlive">${esc(clockQ(G0.detail))}</span>` : G0.state === 'post' ? 'Final' : esc(new Date(G0.date).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }))}<div class="mut sm">${esc(G0.tv || '')}</div></div>${sp && sp.possHome && !viewing ? '<span class="poss">●</span>' : ''}<span class="bfn">${G0.state === 'pre' ? '' : G0.home.score}</span></div>${sc(G0.home).replace('class="bft"', 'class="bft r"')}</div>
-    <div class="gcgrid">
+    ${tabsH()}
+    ${gsTab() !== 'cast' ? statsPanel(G0, gcRedraw) : `<div class="gcgrid">
       <div>
         ${failed ? `<div class="viewing bad" role="alert">Couldn't load that drive. <button class="seg" data-gcd="">Back to live</button></div>` : ''}
         ${viewing ? `<div class="viewing">Viewing drive: <b>${esc(viewing.ab)}</b> · ${esc(viewing.desc)} · ${esc(viewing.result || 'in progress')} <button class="seg" data-gcd="">Back to live</button></div>` : ''}
@@ -82,7 +84,7 @@ export function gamecast(g, pre = 'g') {
         <div class="segs dtabs"><button class="seg ${dfilter === 'all' ? 'on' : ''}" data-gcf="all"${SEG(dfilter === 'all')}>All drives</button><button class="seg ${dfilter === 'score' ? 'on' : ''}" data-gcf="score"${SEG(dfilter === 'score')}>Scoring</button>${qs.map(q => `<button class="seg ${dfilter === 'q' + q ? 'on' : ''}" data-gcf="q${q}"${SEG(dfilter === 'q' + q)}>${q > 4 ? 'OT' : ORD(q)}</button>`).join('')}</div>
         <div class="dlist">${dl.map((d, i) => `<div class="drow ${d.id === selId ? 'on' : ''} ${d.isScore ? 'score' : ''}" ${RB} aria-expanded="${d.id === selId}" data-gcd="${esc(d.id)}">${d.logo ? `<img src="${esc(d.logo)}" alt="">` : ''}<div><b>${esc(d.ab)}</b> <span class="mut">${esc(d.desc)}</span><div class="sm"><span class="${d.isScore ? 'gold' : 'mut'}">${esc(d.result || (i === 0 && G0.state === 'in' ? 'In progress' : ''))}</span> <span class="dim">· ${d.q > 4 ? 'OT' : ORD(d.q || 1)} Qtr · ${esc(d.startText)}${d.endText ? ' → ' + esc(d.endText) : ''}</span></div></div><span class="dchev">${d.id === selId ? '▾' : '▸'}</span></div>${d.id === selId ? drivePlays(g.id, viewing, failed) : ''}`).join('') || `<div class="mut sm">${G0.state === 'post' ? 'No drive list for this game.' : G0.state === 'in' ? 'The first drive shows up as soon as it starts.' : 'Drives show up once the game starts.'}</div>`}</div>
       </div>
-    </div>
+    </div>`}
   </div>`;
 }
 // Every play of the selected drive; clicking one animates it on the field.
@@ -103,6 +105,8 @@ export function initGamecast() {
   document.addEventListener('click', e => {
     const box = e.target.closest('.gcast'); if (!box) return;
     const gid = box.dataset.gcg, key = (box.dataset.gck || 'g') + gid;
+    const st = e.target.closest('[data-gst]'); if (st) { setGsTab(st.dataset.gst); gcRedraw(); return; }
+    const sb = e.target.closest('[data-gsb]'); if (sb) { setBoxSide(gid, sb.dataset.gsb); gcRedraw(); return; }
     const pp = e.target.closest('[data-gcp]'); if (pp && window.GC) { gcPlay[gid] = Number(pp.dataset.gcp); GC.play(key, gcPlay[gid]); gcRedraw(); return; }
     const rp = e.target.closest('[data-gcr]'); if (rp && window.GC) { gcPlay[gid] = null; GC.replay(key); gcRedraw(); return; }
     const d = e.target.closest('[data-gcd]'); if (d) { gcDrive[gid] = d.dataset.gcd && d.dataset.gcd !== gcDrive[gid] ? d.dataset.gcd : null; gcPlay[gid] = null; for (const k in driveFetch) if (k.startsWith(gid + ':') && driveFetch[k].failed) delete driveFetch[k]; gcRedraw(); return; }

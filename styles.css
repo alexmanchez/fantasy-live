@@ -800,3 +800,58 @@ body.is-dragging,body.is-dragging *{user-select:none !important;-webkit-user-sel
 .mskip{margin:6px 0}
 .np{padding:7px 10px}
 .mk-np{padding:8px 4px}
+
+/* ---------- game stats tabs in the GameCast (gstats.js): Leaders, Team stats, Box score, Scoring ---------- */
+.gstabs{flex-wrap:wrap;gap:4px;margin:0 0 10px}
+.gstabs .seg,.gsbx-t .seg{border:1px solid var(--ctl)}
+.gspanel{max-width:760px;margin:0 auto;padding:2px 4px 4px}
+.gspanel.gs-box{max-width:none}
+.gsnone{padding:28px 8px;text-align:center}
+.gs-src{margin-top:10px;text-align:right}
+.gs-sub{margin:14px 0 4px;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--mut)}
+.gsh{display:flex;justify-content:space-between;align-items:center;padding:6px 0 10px;border-bottom:1px solid var(--line2)}
+.gsh-t{display:flex;align-items:center;gap:8px;font-size:15px}
+.gsh-t img{width:30px;height:30px}
+.gsk{display:inline-block;width:12px;height:12px;border-radius:3px}
+.gsk.a,.gst-b .a{background:var(--chart-a)}
+.gsk.h,.gst-b .h{background:var(--chart-b)}
+/* leaders: away player | category | home player */
+.gsl{display:grid;grid-template-columns:minmax(0,1fr) 120px minmax(0,1fr);align-items:center;gap:8px;padding:12px 0;border-bottom:1px solid var(--line)}
+.gsl-c{text-align:center;font-weight:700;font-size:13px}
+.gsl-p{display:grid;grid-template-columns:52px auto minmax(0,1fr);align-items:center;column-gap:12px;min-width:0}
+.gsl-p.r{grid-template-columns:minmax(0,1fr) auto 52px;text-align:right}
+.gsl-p.r .gsl-i{grid-column:3;grid-row:1}
+.gsl-p.r .gsl-v{grid-column:2;grid-row:1}
+.gsl-p.r .gsl-n{grid-column:1;grid-row:1}
+.gsl-i{width:52px;height:52px;border-radius:50%;object-fit:cover;background:var(--card)}
+.gsl-i.ini{font-size:14px}
+.gsl-v{font:800 30px/1 var(--num);font-variant-numeric:tabular-nums;min-width:44px;text-align:center}
+.gsl-v.dim{color:var(--dim)}
+.gsl-n{min-width:0;font-size:13px;overflow:hidden;text-overflow:ellipsis}
+/* team stats: value | label | value over one comparison bar (away = --chart-a, home = --chart-b, as in the game chart) */
+.gst{display:grid;grid-template-columns:1fr auto 1fr;align-items:baseline;gap:2px 10px;padding:9px 0 10px}
+.gst-v{font:800 22px/1.1 var(--num);font-variant-numeric:tabular-nums}
+.gst-v.r{text-align:right}
+.gst-l{font-weight:600;font-size:13px;color:var(--tx2)}
+.gst-b{grid-column:1/-1;display:flex;gap:3px;height:8px;margin-top:3px}
+.gst-b i{display:block;height:100%;border-radius:4px;min-width:0}
+.gst-b .z{flex:1;background:var(--bar)}
+@container (min-width:880px){.gstg{display:grid;grid-template-columns:1fr 1fr;column-gap:36px}.gspanel.gs-team{max-width:980px}}
+/* box score: one table per stat group, two columns when there is room */
+.gsbx-t{gap:4px;margin-bottom:10px}
+.gsbx{display:grid;grid-template-columns:minmax(0,1fr);gap:12px 24px}
+@container (min-width:880px){.gsbx{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.gsbx-c{min-width:0;overflow-x:auto}
+.gsbt{width:100%;font-variant-numeric:tabular-nums}
+.gsbt th{font-size:11px;letter-spacing:.06em;color:var(--mut);text-transform:uppercase;white-space:nowrap}
+.gsbt th:first-child{color:var(--tx);font-size:12px}
+.gsbt td,.gsbt th{padding:5px 7px;border-bottom:1px solid var(--line);white-space:nowrap}
+.gsbt .tot td{color:var(--mut);font-weight:700;border-bottom:0}
+/* scoring summary */
+.gss{display:grid;grid-template-columns:30px minmax(0,1fr) auto;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid var(--line)}
+.gss-l{width:30px;height:28px}
+.gss img{width:28px;height:28px}
+.gss-k{background:var(--card);border:1px solid var(--line2);color:var(--tx2);margin:0 2px}
+.gss-s{display:flex;gap:10px;font:600 15px/1 var(--num);font-variant-numeric:tabular-nums;color:var(--mut)}
+.gss-s .on{color:var(--tx)}
+.gss-s b{font-size:19px}

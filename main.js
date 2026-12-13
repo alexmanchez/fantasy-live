@@ -13,6 +13,7 @@ const DST = require('./dstproj');
 const LP = require('./liveproj');
 const { logFile } = require('./logfile');
 const G = require('./guards');
+const GST = require('./gamestats');
 const UPD = require('./update');
 const fs = require('fs'), fsp = fs.promises;
 
@@ -463,6 +464,7 @@ function propsCached(suffix, live, slow) {
 
 // ---------- live box scores ----------
 const boxCache = {}, boxBusy = {}, driveCache = {}, drivesCache = {}, drivesAt = {};   // drivesAt: when each game's drive list was last read
+const statsCache = {};   // game stats tabs (gamestats.js), from the same summary; the last good reading is kept when a later one fails or is empty
 async function boxFor(g) {
   const c = boxCache[g.id];
   const ttl = g.state === 'post' ? 600000 : 9000;
@@ -487,6 +489,7 @@ async function boxFor(g) {
       if (cur) driveCache[g.id] = { ...cur, plays: cur.plays.slice(-18), live: !!dv.current && !cur.result };
       drivesCache[g.id] = list; drivesAt[g.id] = Date.now();
     } catch {}
+    { const gs = GST.parse(d, g); if (gs && (!GST.empty(gs) || !statsCache[g.id])) statsCache[g.id] = gs; }
     for (const t of (d.boxscore && d.boxscore.players) || []) for (const cat of t.statistics || []) {
       const L = cat.labels || [];
       for (const a of cat.athletes || []) {
@@ -1304,7 +1307,7 @@ const watchOnline = () => { const on = online(); if (on && !wasOnline) wake('bac
 
 // ---------- cache bounds ----------
 // Nothing here is persisted. Every cache is bounded by one of three rules, applied every 10 minutes:
-//   per NFL game (keyed by ESPN event id): boxCache, driveCache, drivesCache, kliveCache, histCache, pmCache, playRing
+//   per NFL game (keyed by ESPN event id): boxCache, statsCache, driveCache, drivesCache, kliveCache, histCache, pmCache, playRing
 //       -> dropped once the game is no longer on the scoreboard (at most one week of games, about 16);
 //   per Kalshi event / Polymarket slug: lineCache, propCache, dstMkt, pmPropCache, msCache
 //       -> dropped when not asked for in CACHE_IDLE_MS (anything still shown is asked for at least every 5 minutes);
@@ -1321,7 +1324,7 @@ function sweepCaches() {
   const cap = (o, n) => { const ks = Object.keys(o); if (ks.length > n) ks.sort((a, b) => at(o[a]) - at(o[b])).slice(0, ks.length - n).forEach(k => delete o[k]); };
   if (nflC && nflC.v.length) {
     const on = new Set(nflC.v.map(g => String(g.id)));
-    for (const o of [boxCache, driveCache, drivesCache, kliveCache, histCache, pmCache, playRing]) for (const k in o) if (!on.has(k)) delete o[k];
+    for (const o of [boxCache, statsCache, driveCache, drivesCache, kliveCache, histCache, pmCache, playRing]) for (const k in o) if (!on.has(k)) delete o[k];
   }
   for (const o of [lineCache, propCache, dstMkt, pmPropCache, msCache]) idle(o, CACHE_IDLE_MS);
   idle(bioCache, CACHE_IDLE_MS); idle(logCache, 600000); idle(mhCache, 600000);
@@ -1848,6 +1851,14 @@ else {
     ipcMain.handle('refresh', () => { LOOPS.fa.go(); return tick(true); });
     // Ids from the renderer are checked before they are used as a cache key or in a request (guards.js); a bad one gets the empty answer.
     ipcMain.handle('drive', (_e, gid, id) => { const k = G.okKey(gid), L = k && Object.hasOwn(drivesCache, k) && Array.isArray(drivesCache[k]) ? drivesCache[k] : []; return L.find(x => x.id === id) || null; });
+    // Game stats tabs: the summary boxFor already reads (its own 9 s / 10 min cache, never in the tick). Before kickoff there is nothing to show.
+    ipcMain.handle('gstats', async (_e, gid) => {
+      const k = G.okKey(gid), g = k && nflC ? nflC.v.find(x => String(x.id) === k) : null;
+      if (!g) return null;
+      if (g.state === 'pre') return { pre: true };
+      try { await boxFor(g); } catch {}
+      return Object.hasOwn(statsCache, k) ? statsCache[k] : null;
+    });
     ipcMain.handle('focus', (_e, tid) => { focusTid = Number(tid) || null; tick(true); });
     ipcMain.handle('gamelog', async (_e, id) => { try { const n = G.intId(id); if (!n) return { error: 'bad id', rows: [] }; return await gameLog(n); } catch (e) { return { error: e.message, rows: [] }; } });
     ipcMain.handle('faopen', (_e, id) => { faOpenId = id == null ? null : G.intId(id); if (faOpenId != null) faSeen = Date.now(); if (!busy) tick(); });
