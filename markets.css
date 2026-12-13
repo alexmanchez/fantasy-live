@@ -16,7 +16,10 @@
 
 .prop .mkp{font-size:12px}
 .mk .px .mkp{font-size:13px}
-.mk .px .chg{margin-left:6px}
+/* a game card's cell is narrow: the change chip drops under the chance when the two do not fit on one line, never out of the cell */
+.mk .px{flex-wrap:wrap;gap:1px 6px;min-width:0;align-self:stretch}
+.mk .px .chg{margin-left:auto;font-size:11px}
+.mk .px .chg .cb{font-size:11px}
 
 /* implied lines on the game card */
 .mk .src.impl{line-height:1.15;white-space:normal}

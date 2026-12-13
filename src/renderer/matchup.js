@@ -100,24 +100,23 @@ function renderHero() {
   const rec = t => `${esc(t.rec)}${t.streak ? ` · <span class="${String(t.streak)[0] === 'W' ? 'up' : 'dn'}">${esc(t.streak)}</span>` : ''}`;
   const diff = me.act - op.act, lead = diff >= 0, a = esc(me.name), b = esc(op.name);
   const pm = proj(me) - proj(op), started = anyLive || begun || Math.abs(me.act) + Math.abs(op.act) > 0;
-  // the margin, the number a fantasy player tracks, as a signed number from the left team's side: "+4.2" / "−17.9", "WON +4.2" / "LOST −17.9"
-  // once it is over; before kickoff the projected margin. The words ("Trailing by 17.9") stay for screen readers and the tooltip.
-  const m = Math.abs(diff), tie = m < 0.05, ldr = diff > 0 ? me.name : op.name, sg = v => `${v >= 0 ? '+' : '−'}${f1(Math.abs(v))}`;
-  const [mgTxt, mgCls, mgSay] = !started ? [`PROJECTED ${sg(pm)}`, pm >= 0 ? 'lead' : 'trail', `Projected margin ${sg(pm)}`]
-    : tie ? [allDone ? 'FINAL · TIED' : 'TIED', '', allDone ? 'Final, tied' : 'Tied']
-    : mine ? [`${allDone ? (diff > 0 ? 'WON ' : 'LOST ') : ''}${sg(diff)}`, diff > 0 ? 'lead' : 'trail', `${allDone ? (diff > 0 ? 'Won' : 'Lost') : (diff > 0 ? 'Leading' : 'Trailing')} by ${f1(m)}`]
-    : [`${allDone ? 'FINAL ' : ''}${sg(diff)}`, '', `${ldr} ${allDone ? 'won' : 'leads'} by ${f1(m)}`];
+  // No margin pill between the scores: the two scores and the projected margin in row 3 say it. The words stay for screen readers.
+  const m = Math.abs(diff), tie = m < 0.05, ldr = diff > 0 ? me.name : op.name;
+  const mgSay = !started ? `Projected margin ${pm >= 0 ? '+' : '−'}${f1(Math.abs(pm))}`
+    : tie ? (allDone ? 'Final, tied' : 'Tied')
+    : mine ? `${allDone ? (diff > 0 ? 'Won' : 'Lost') : (diff > 0 ? 'Leading' : 'Trailing')} by ${f1(m)}`
+    : `${ldr} ${allDone ? 'won' : 'leads'} by ${f1(m)}`;
   const w = me.winProb != null ? pc(me.winProb) : null;
   const wc = w == null ? '' : `<span class="sb-wc">${termH('Win chance', `ESPN's chance to win for ${mine ? 'you' : me.name}: ${w}%, ${mine ? 'your opponent' : op.name} ${100 - w}%. Select the line for the chart.`, 'sb-wl')}${mine ? '' : ` <span class="ell sb-wn">${a}</span>`} <b class="cme">${w}%</b> <span class="sb-src">ESPN</span><button class="sb-spkb" id="tWP" aria-expanded="${showWP}" aria-controls="wpcv" aria-label="${showWP ? 'Hide' : 'Show'} the win chance chart" title="${showWP ? 'Hide' : 'Show'} the win chance chart">${spark(d)}</button></span>`;
   const pjLbl = tableH('Projected', projSpec(me, op, mine ? 'You' : me.name, mine ? 'Opponent' : op.name), 'sb-pjl');
   const pj = allDone ? `<span class="sb-pj"></span>` : `<span class="sb-pj">${pjLbl} <b>${f1(proj(me))}</b> – <b>${f1(proj(op))}</b> <span class="${pm >= 0 ? 'up' : 'dn'}">(${pm >= 0 ? '+' : '−'}${f1(Math.abs(pm))})</span></span>`;
-  const mini = `<div class="sbmini" aria-hidden="true">${pill}<b class="ell">${a}</b><b class="sb-ms">${f1(me.act)}</b><span class="sb-mg ${mgCls}">${mgTxt}</span><b class="sb-ms">${f1(op.act)}</b><b class="ell">${b}</b>${w != null ? `<span class="sb-mw"><span class="mut">Win</span> <b class="cme">${w}%</b></span>` : ''}</div>`;
+  const mini = `<div class="sbmini" aria-hidden="true">${pill}<b class="ell">${a}</b><b class="sb-ms">${f1(me.act)}</b><span class="sb-mdash mut">–</span><b class="sb-ms">${f1(op.act)}</b><b class="ell">${b}</b>${w != null ? `<span class="sb-mw"><span class="mut">Win</span> <b class="cme">${w}%</b></span>` : ''}</div>`;
   setH(el, `
     <h1 class="vh">${a} vs ${b}, week ${esc(d.week)}</h1>
     <div class="sb-r1">${pill}<span class="sb-wk">${esc(wkLabel(d))}</span>${wc}</div>
     <div class="sb-r2">
       <div class="sb-tm">${logo(me)}<div class="tmb"><div class="nm">${a}</div><div class="rc">${rec(me)}</div></div><span class="sb-sc ${lead ? 'lead' : 'trail'} cme-u">${f1(me.act)}</span></div>
-      <div class="sb-mid"><span class="sb-mg ${mgCls}" role="status" aria-label="${esc(mgSay)}" title="${esc(mgSay)}">${mgTxt}</span></div>
+      <div class="sb-mid"><span class="vh" role="status">${esc(mgSay)}</span></div>
       <div class="sb-tm r">${logo(op)}<div class="tmb"><div class="nm">${b}</div><div class="rc">${rec(op)}</div></div><span class="sb-sc ${lead ? 'trail' : 'lead'} copp-u">${f1(op.act)}</span></div>
     </div>
     <div class="sb-r3"><span class="sb-lf">${left(me)}</span>${pj}<span class="sb-lf r">${left(op)}</span></div>

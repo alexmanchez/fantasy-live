@@ -907,8 +907,9 @@ test('DS-01 / DS-02 / DS-11: at 1280x720 the scorebug is about 132 px, lineup ro
     { size: '1280x720' },
     { send: 'd-four-live.json', mut: FEED_MINE },
     { eval: `(() => { const h = document.getElementById('hero').offsetHeight; return h >= 110 && h <= 140; })()` },
-    { text: { sel: '#hero', includes: ['−17.9', '4 playing', '2 playing', 'Projected 107.2', 'Win chance', '31%', 'ESPN', 'Scorer A', 'Q2 4:12', 'Week 12'], notRe: 'TRAIL|LEAD BY' } },
-    { eval: `document.querySelector('#hero .sb-mid .sb-mg').getAttribute('aria-label') === 'Trailing by 17.9'` },   // the words stay for screen readers
+    { text: { sel: '#hero', includes: ['4 playing', '2 playing', 'Projected 107.2', 'Win chance', '31%', 'ESPN', 'Scorer A', 'Q2 4:12', 'Week 12'], notRe: 'TRAIL BY|LEAD BY' } },
+    { absent: '#hero .sb-mg' },   // no margin pill between the scores
+    { eval: `document.querySelector('#hero .sb-mid [role=status].vh').textContent === 'Trailing by 17.9'` },   // the words stay for screen readers
     { absent: '#hero .dots' },
     { eval: `${ROWS}.length >= 10 && ${ROWS}.every(r => Math.abs(r.offsetHeight - 44) <= 1)` },
     { eval: `${ROWS}.filter(r => r.getBoundingClientRect().bottom <= innerHeight - 44).length >= 5` },
@@ -916,7 +917,7 @@ test('DS-01 / DS-02 / DS-11: at 1280x720 the scorebug is about 132 px, lineup ro
     { eval: HEADER_WHOLE },
     { eval: `(window.scrollTo(0, 900), true)` },
     { eval: `document.body.classList.contains('sbstuck') && Math.abs(document.querySelector('#hero .sbmini').getBoundingClientRect().top - document.querySelector('.top').offsetHeight) <= 1` },
-    { text: { sel: '#hero .sbmini', includes: ['107.2', '−17.9', '125.1', '31%'] } },
+    { text: { sel: '#hero .sbmini', includes: ['107.2', '125.1', '31%'] } },
     // the section bar sits flush under the stuck scorebug (no gap) and is opaque in both themes, so rows never show through it
     { eval: SECNAV_FLUSH }, { theme: 'light' }, { eval: SECNAV_FLUSH }, { theme: 'dark' },
     { eval: `(window.scrollTo(0, 0), true)` },
@@ -932,7 +933,7 @@ test('DS-02: the scorebug row of the last change is absent until something happe
     { send: 'd-four-live.json', mut: `Object.assign(s.feed[0], { mine: true, tid: s.me.id, catchup: true, play: '' });` },
     { absent: '#hero .sb-r4' },
     { send: 'snapshot-final.json' },
-    { text: { sel: '#hero', includes: ['LOST −17.9', 'FINAL'], notRe: 'Projected' } }
+    { text: { sel: '#hero', includes: ['FINAL'], notRe: 'Projected|LOST −' } }
   ]);
   expectClean(res);
 });
@@ -1149,6 +1150,9 @@ test('game card market rows: the Kalshi change chip names its baseline and stays
     { eval: FITS },
     { eval: `[...document.querySelectorAll('#games .mk .px .chg.up, #games .mk .px .chg.dn')].every(x => /24h$/.test(x.textContent) && /vs 24 hours ago/.test(x.title) && !!x.querySelector('.cb[data-pop]'))` },
     { size: '1920x1080' },
+    { eval: FITS },
+    // a narrow card (two compact cards side by side on the owner's screen): the chip wraps under the chance, still inside its cell
+    { eval: `(document.querySelectorAll('#games .mk').forEach(m => { m.style.width = '250px'; }), true)` },
     { eval: FITS }
   ]);
   expectClean(res);
