@@ -567,13 +567,38 @@ function kliveCached(g, ttl = 2500) {
 
 // ---------- season projection + Monte Carlo ----------
 let seasonCache = null, seasonBusy = false;
+// ESPN's projection for every week still to come, per rostered player, in the league's scoring ({ playerId: { week: points } }): the
+// season simulation scores each remaining week from that week's own projection. One kona_player_info request for the rostered ids,
+// kept 10 minutes per league, season and week; a failure keeps the last reading (or none: the simulation then falls back to the
+// rest-of-season figure per game) and never stops the simulation.
+let weeklyC = null;
+async function weeklyProj(B, d) {
+  const sp = d && d.scoringPeriodId, ids = [...new Set(((d && d.teams) || []).flatMap(t => ((t.roster && t.roster.entries) || []).map(e => e.playerPoolEntry && e.playerPoolEntry.player && e.playerPoolEntry.player.id)).filter(Number.isInteger))].sort((a, b) => a - b);
+  const key = `${cfg.leagueId}|${cfg.season}|${sp}|${ids.join(',')}`;
+  if (!ids.length || !lastH) return null;
+  if (weeklyC && weeklyC.key === key && Date.now() - weeklyC.t < 600000) return weeklyC.v;
+  try {
+    const r = await getJSON(`${B}?scoringPeriodId=${sp}&view=kona_player_info`, { ...lastH, 'x-fantasy-filter': JSON.stringify({ players: { filterIds: { value: ids } } }) }, 20000);
+    const v = {};
+    for (const p of (r && r.players) || []) {
+      const pl = p.player || {}, m = {};
+      for (const x of pl.stats || []) if (x.seasonId === Number(cfg.season) && x.statSourceId === 1 && x.statSplitTypeId === 1 && x.scoringPeriodId >= sp && typeof x.appliedTotal === 'number') m[x.scoringPeriodId] = x.appliedTotal;
+      if (Object.keys(m).length) v[pl.id != null ? pl.id : p.id] = m;
+    }
+    weeklyC = { key, t: Date.now(), v };
+    return v;
+  } catch (e) {
+    if (Date.now() - (failLogged.weekly || 0) >= 600000) { failLogged.weekly = Date.now(); LOG('weekly projections err', e && e.message); }
+    return weeklyC && weeklyC.key === key ? weeklyC.v : null;
+  }
+}
 async function seasonSim(liveMs) {
   if (!lastH) return null;
   // no NFL schedule (the pro-schedule fetch failed): every week would look like a bye, so keep the previous result and flag it (with none yet, simulate() returns a flagged stub)
   if (!SIM.hasSchedule(proMap) && seasonCache) return { ...seasonCache, degraded: 'no NFL schedule' };
   const B = `https://lm-api-reads.fantasy.espn.com/apis/v3/games/ffl/seasons/${cfg.season}/segments/0/leagues/${cfg.leagueId}`;
   const d = await getJSON(`${B}?view=mMatchup&view=mSettings&view=mRoster&view=mTeam&view=mStatus`, lastH, 20000);
-  return SIM.simulate({ d, liveMs, proMap, log: LOG });
+  return SIM.simulate({ d, liveMs, proMap, log: LOG, weekly: await weeklyProj(B, d) });
 }
 
 // ---------- player game log (league scoring) ----------
@@ -1313,6 +1338,7 @@ const watchOnline = () => { const on = online(); if (on && !wasOnline) wake('bac
 //       -> dropped when not asked for in CACHE_IDLE_MS (anything still shown is asked for at least every 5 minutes);
 //   per player or ticker the user opened: bioCache, logCache, mhCache
 //       -> dropped when older than CACHE_IDLE_MS / 10 minutes, and never more than CACHE_MAX_N entries.
+// weeklyC (each rostered player's weekly projections for the season simulation) is one entry, replaced every 10 minutes and cleared with the league.
 // histMem (win-probability series) drops series with no point in CACHE_IDLE_MS (re-read from disk if wanted again); sxById (per-player
 // stat lines) and eligById (per-player ESPN eligibleSlots) are rebuilt when the fantasy week changes. Bounded elsewhere: feed (FEED_MAX), lastAct (cleared each week), net.js hosts
 // (a fixed handful), the *Busy / *Queued maps (deleted when their request ends), the log files (logfile.js).
@@ -1337,7 +1363,7 @@ function sweepCaches() {
 // Forget everything that belongs to the previous league, season or account (league/season change, logout, account switch).
 function resetLeagueData(why) {
   epoch++;
-  stCache = null; proMap = null; proSp = null; seasonCache = null; scoreC = null; lastH = null; fantasyErr = null; faC = null; faView = null; faErr = null; faCtx = null; faOpenId = null;
+  stCache = null; proMap = null; proSp = null; seasonCache = null; weeklyC = null; scoreC = null; lastH = null; fantasyErr = null; faC = null; faView = null; faErr = null; faCtx = null; faOpenId = null;
   for (const k in espnBad) delete espnBad[k];
   feed.length = 0; feedPend.length = 0; feedWeek = null; feedPrimed = false; focusTid = null; prevSnap = null;
   for (const o of [lastAct, histMem, logCache, sxById, eligById]) for (const k in o) delete o[k];

@@ -91,7 +91,10 @@ Main process (repo root):
   the live D/ST model in `dstproj.js`. ESPN's own team projection is a separate number, always labelled ESPN's. Tested by `test/freeagents.test.js`.
 - `seasonsim.js` — season Monte Carlo (any playoff size or none, ties, divisions: winners seeded first, multi-week matchups and rounds from
   `scheduleSettings.matchupPeriods`, real playoff results and scores once played, a complete season after the final), week-in-progress standings,
-  game-log rows, K and D/ST breakdowns. Pure, tested by `test/season.test.js`.
+  game-log rows, K and D/ST breakdowns. Each week still to come is scored from ESPN's projection for that week (`weekly`, fetched by
+  `weeklyProj` in main.js: kona_player_info with `filterIds` of the rostered players, every 10 min), else the rest-of-season figure per game.
+  A standings row carries the average record (`projW`, shown to one decimal, never rounded to a whole record) and `now` (chance to win this
+  week's matchup, playoff odds with a win / with a loss). Pure, tested by `test/season.test.js`.
 - `preload.js` — exposes `window.fl` (onData, refresh, focus, login, logout, getCfg, setCfg, player, gamelog, faopen, faview, mhist, history, drive, gstats, fullscreen, open).
   `faopen(id | null)` opens / closes a free agent's page (`snap.faPlayer`); `faview()` says the Free agents tab or such a page is on screen
   (sent when it comes up and once a minute while it stays up).

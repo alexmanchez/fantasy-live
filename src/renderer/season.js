@@ -13,7 +13,8 @@ export function renderSeason() {
   if (!Z) { setH(el, `<div class="card empty">${emptyMsg('season')}</div>`); return; }
   const myId = S.myId, N = Z.names, playoffs = Z.phase === 'playoffs', mine = id => myId != null && id === myId;
   // one hue, four strengths: playoffs, bye, final and title odds read as steps of the same bar
-const bar = (p, o) => `<span class="sbar"><i style="width:${Math.round(p * 100)}%;opacity:${o}"></i></span><b>${p >= 0.995 ? '>99' : p < 0.005 && p > 0 ? '<1' : Math.round(p * 100)}%</b>`;
+const pcT = p => `${p >= 0.995 ? '>99' : p < 0.005 && p > 0 ? '<1' : Math.round(p * 100)}%`;
+const bar = (p, o) => `<span class="sbar"><i style="width:${Math.round(p * 100)}%;opacity:${o}"></i></span><b>${pcT(p)}</b>`;
   const st = Z.standings;
   // one sentence per reason the odds are degraded (seasonsim.js sets degraded)
   const DEGRADED = { 'no NFL schedule': 'Playoff odds are paused until the NFL schedule loads: the numbers below are from the last good run.',
@@ -25,12 +26,16 @@ const bar = (p, o) => `<span class="sbar"><i style="width:${Math.round(p * 100)}
     <table class="stbl"><thead><tr><th>#</th><th>Team</th><th class="r">W-L-T</th><th class="r">GB</th><th class="r">PF</th><th class="r">PA</th><th class="r">Strk</th></tr></thead><tbody>
     ${cur.map((r, i) => `<tr class="${mine(r.id) ? 'me-row' : ''} ${i === Z.nPO - 1 ? 'cut' : ''}"><td>${i + 1}</td><td><span class="tnm">${tlogo(Z, r.id)}<span class="ell">${esc(r.name)}</span></span></td><td class="r nw"><b>${rec(r.w, r.l, r.t)}</b></td><td class="r mut">${r.gb ? r.gb : '–'}</td><td class="r">${fmt1(r.pf)}</td><td class="r mut">${fmt1(r.pa)}</td><td class="r ${r.streak && r.streak[0] === 'W' ? 'up' : 'dn'}">${esc(r.streak || '')}</td></tr>`).join('')}</tbody></table></div>`;
   if (!Z.sims) { setH(el, `<div class="pv-h"><h1>Season</h1><span class="mut">Simulated standings, playoff odds and the bracket.</span></div>${notes}<div class="two">${curTbl}</div>`); return; }
-  // projected records are expected values; shown as whole games, with the exact numbers in the tooltip
-  const projRec = r => { if (playoffs) return rec(r.w, r.l, r.t); const w = Math.round(r.projW), t = Math.round(r.projT || 0), l = Math.max(0, Math.round(r.projW + r.projL + (r.projT || 0)) - w - t); return rec(w, l, t); };
-  const projTip = r => playoffs ? '' : `Expected ${f1(r.projW)} wins, ${f1(r.projL)} losses${r.projT >= 0.05 ? `, ${f1(r.projT)} ties` : ''} over ${Z.sims.toLocaleString()} simulated seasons`;
+  // The record column is the average over the simulated seasons, to one decimal. Rounded to whole games it turned a coin flip into a
+  // promise: 7.51 wins read "8-6" below the cut line while 7.41 read "7-7" above it. The playoff odds split by this week's result
+  // (r.now, "with a win / a loss") say why two such teams sit where they do.
+  const projRec = r => playoffs ? rec(r.w, r.l, r.t) : `${f1(r.projW)}-${f1(r.projL)}${r.projT >= 0.05 ? '-' + f1(r.projT) : ''}`;
+  const projTip = r => playoffs ? '' : `Average record over ${Z.sims.toLocaleString()} simulated seasons, not a prediction of one result`;
+  const split = !playoffs && Z.nPO && st.some(r => r.now);
+  const ifH = r => { const w = r.now; if (!w) return '<span class="mut">–</span>'; const v = x => x == null ? '<span class="mut">–</span>' : `<b>${pcT(x)}</b>`; return `<span title="${esc(`${pcT(w.p)} to win this week's matchup`)}">${v(w.poW)} <span class="mut">/</span> ${v(w.poL)}</span>`; };
   const table = `<div class="card"><div class="h"><span>${playoffs ? 'Playoff odds' : 'Projected final standings'}</span><span class="sm hsub">${Z.sims.toLocaleString()} simulated seasons · ${Z.nPO ? `top ${Z.nPO} make playoffs` : 'no playoffs: the best record takes the title'} · ${playoffs ? 'seeded' : 'ordered by average simulated seed: each season is seeded'} ${seedRule}</span></div>
-    <div class="tscroll"><table class="stbl"><thead><tr><th>#</th><th>Team</th><th class="r">Now</th><th class="r">${playoffs ? 'Final' : 'Projected'}</th><th class="r">Projected PF</th>${Z.nPO ? '<th>Playoffs</th><th>Bye</th><th>Final</th>' : ''}<th>Title</th></tr></thead><tbody>
-    ${st.map((r, i) => `<tr class="${mine(r.id) ? 'me-row' : ''} ${i === Z.nPO - 1 ? 'cut' : ''}"><td>${i + 1}</td><td><span class="tnm">${tlogo(Z, r.id)}<span class="ell">${esc(r.name)}</span></span></td><td class="r nw">${rec(r.w, r.l, r.t)}</td><td class="r nw" title="${esc(projTip(r))}"><b>${projRec(r)}</b></td><td class="r mut">${fmt0(r.projPF)}</td>${Z.nPO ? `<td class="nw">${bar(r.po, 1)}</td><td class="nw">${bar(r.bye, .75)}</td><td class="nw">${bar(r.fin, .55)}</td>` : ''}<td class="nw">${bar(r.champ, .4)}</td></tr>`).join('')}
+    <div class="tscroll"><table class="stbl"><thead><tr><th>#</th><th>Team</th><th class="r">Now</th><th class="r nw">${playoffs ? 'Final' : 'Avg record'}</th><th class="r">Projected PF</th>${Z.nPO ? `<th>Playoffs</th>${split ? '<th class="nw" title="Chance to make the playoffs if the team wins this week\'s matchup / if it loses">If win / lose</th>' : ''}<th>Bye</th><th>Final</th>` : ''}<th>Title</th></tr></thead><tbody>
+    ${st.map((r, i) => `<tr class="${mine(r.id) ? 'me-row' : ''} ${i === Z.nPO - 1 ? 'cut' : ''}"><td>${i + 1}</td><td><span class="tnm">${tlogo(Z, r.id)}<span class="ell">${esc(r.name)}</span></span></td><td class="r nw">${rec(r.w, r.l, r.t)}</td><td class="r nw" title="${esc(projTip(r))}"><b>${projRec(r)}</b></td><td class="r mut">${fmt0(r.projPF)}</td>${Z.nPO ? `<td class="nw">${bar(r.po, 1)}</td>${split ? `<td class="nw">${ifH(r)}</td>` : ''}<td class="nw">${bar(r.bye, .75)}</td><td class="nw">${bar(r.fin, .55)}</td>` : ''}<td class="nw">${bar(r.champ, .4)}</td></tr>`).join('')}
     </tbody></table></div></div>`;
   const me = st.find(r => mine(r.id));
   // in the playoffs the seeds are fixed: a "where you finish" card would only show the regular-season seed at 100%
@@ -65,7 +70,7 @@ const bar = (p, o) => `<span class="sbar"><i style="width:${Math.round(p * 100)}
     return;
   }
   setH(el, `<div class="pv-h"><h1>Season</h1><span class="mut">Simulated standings, playoff odds and the bracket.</span></div>${notes}<div class="two seas1">${curTbl}${table}</div><div class="two">${seedDist}${sched}</div>${br}
-    <p class="foot mut sm">How these odds are made: ${Z.sims.toLocaleString()} simulated seasons. A team's weekly score is the best lineup its league slots allow from its current roster, using ESPN's rest-of-season projections per game (byes zeroed), plus random week-to-week noise of ${sdTxt} points (${sdWhy}). Players listed out miss this week only; players on IR or suspended miss the rest of the season. ${wk}${playoffs ? 'Finished playoff games are real results and the round in progress uses live scores. ' : 'This week uses live scores and ESPN\'s live projections. '}Not modelled: head-to-head and division tiebreaks, trades, waiver moves and injured players returning.</p>`);
+    <p class="foot mut sm">How these odds are made: ${Z.sims.toLocaleString()} simulated seasons. A team's weekly score is the best lineup its league slots allow from its current roster, ${Z.weekly ? "using ESPN's projection for each week still to come" : "using ESPN's rest-of-season projections per game"} (byes zeroed), plus random week-to-week noise of ${sdTxt} points (${sdWhy}). Players listed out miss this week only; players on IR or suspended miss the rest of the season. ${wk}${playoffs ? 'Finished playoff games are real results and the round in progress uses live scores. ' : 'This week uses live scores and ESPN\'s live projections. '}Not modelled: head-to-head and division tiebreaks, trades, waiver moves and injured players returning.</p>`);
   el.querySelectorAll('[data-wk]').forEach(b => b.onclick = () => { selWeek = Number(b.dataset.wk); renderSeason(); });
 }
 
