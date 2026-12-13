@@ -1797,6 +1797,13 @@ else {
     }
     if (powerMonitor && typeof powerMonitor.on === 'function') { powerMonitor.on('resume', () => wake('system resumed')); powerMonitor.on('suspend', () => LOG('system suspending')); }
     denyPermissions(session.fromPartition(PART)); denyPermissions(session.defaultSession);
+    // Uploaded team logos need the ESPN sign-in (guards.js okTeamLogoUrl): send it with those image requests and no others.
+    const wr = session.fromPartition(PART).webRequest;
+    if (wr && typeof wr.onBeforeSendHeaders === 'function') wr.onBeforeSendHeaders({ urls: G.LOGO_FILTER }, (d, cb) => {
+      const h = d.requestHeaders || {};
+      if (!G.okTeamLogoUrl(d.url) || Object.keys(h).some(k => k.toLowerCase() === 'cookie')) return cb({ requestHeaders: h });
+      espnCookies().then(ck => cb({ requestHeaders: ck && haveCookies(ck) ? { ...h, Cookie: `espn_s2=${ck.s2}; SWID=${ck.swid}` } : h }), () => cb({ requestHeaders: h }));
+    });
     session.fromPartition(PART).cookies.on('changed', (_e, c, _cause, removed) => {
       if (c && (c.name === 'espn_s2' || c.name === 'SWID')) ckDirty();
       if (!removed && c.name === 'espn_s2' && loginWin && !loginWin.isDestroyed()) setTimeout(() => { if (loginWin && !loginWin.isDestroyed()) loginWin.close(); }, 2500);

@@ -44,3 +44,11 @@ test('ids from the renderer: Kalshi tickers and positive integers only (BR-09)',
   for (const v of ['../x', 'a/b', 'a?b', '', 'x'.repeat(41), null, {}, 1.5]) assert.strictEqual(G.okKey(v), null, String(v));
   assert.strictEqual(G.okKey('__proto__'), '__proto__');   // a plain key; the handlers look it up with Object.hasOwn
 });
+
+test('team logo requests: only ESPN\'s uploaded-logo path on its own host gets the sign-in cookies', () => {
+  assert.strictEqual(G.okTeamLogoUrl('https://mystique-api.fantasy.espn.com/apis/v1/domains/lm/images/458bd200-e2c2-11f1-91e8-411430c1277e'), true);
+  for (const u of ['http://mystique-api.fantasy.espn.com/apis/v1/domains/lm/images/a', 'https://mystique-api.fantasy.espn.com/apis/v1/other', 'https://mystique-api.fantasy.espn.com.evil.com/apis/v1/domains/lm/images/a',
+    'https://g.espncdn.com/lm-static/ffl/images/default_logos/1.svg', 'https://x.mystique-api.fantasy.espn.com/apis/v1/domains/lm/images/a', 'https://mystique-api.fantasy.espn.com/apis/v1/domains/lm/images/../../x', null])
+    assert.strictEqual(G.okTeamLogoUrl(u), false, String(u));
+  assert.deepStrictEqual(G.LOGO_FILTER, ['https://mystique-api.fantasy.espn.com/apis/v1/domains/lm/images/*']);
+});
