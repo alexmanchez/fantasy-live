@@ -941,7 +941,7 @@ function playFacts(text) {
   return { core: c, inc: /\bincomplete\b/i.test(c), int: /\bintercept/i.test(c), sack: /\bsack/i.test(c), fum: /\bfumble/i.test(c), rec: rec ? rec[1].toUpperCase() : null,
     still: /\bkneel|\bspike/i.test(c), loss: /\bfor -\d+ yards?\b|\bloss of \d+/i.test(c), td: /\btouchdown\b/i.test(c), safety: /\bsafety\b/i.test(c), block: /\bblock/i.test(c),
     punt: /\bpunts?\b/i.test(c), kick: /\bkicks\b|\bkickoff\b/i.test(c), kgood: /(?:field goal|extra point)[^.]*\bgood\b/i.test(c) && !/no good/i.test(c), kmiss: /(?:field goal|extra point)[^.]*(?:no good|missed|blocked)/i.test(c),
-    fg: /field goal[^.]*\bgood\b/i.test(c) && !/no good/i.test(c), noPlay: /\bno play\b/i.test(c) };
+    fg: /field goal[^.]*\bgood\b/i.test(c) && !/no good/i.test(c), noPlay: /\bno play\b/i.test(c), fair: /\bfair catch\b/i.test(c) };
 }
 // Does this play explain a change of this sign for this player? d = 0 or undefined: only "is the play about him".
 // Offense: no incompletion, interception, sack, kneel or spike for a positive change; a negative change needs a turnover, a loss or a miss.
@@ -960,7 +960,7 @@ function playMatches(p, text, g, d, off) {
   if (!nameIn(p, f.core)) return false;
   if (!d) return true;
   if (p.pos === 'K') return d > 0 ? f.kgood : f.kmiss;
-  return d > 0 ? !(f.inc || f.int || f.sack || f.still) : (f.int || f.fum || f.loss || f.still || f.sack || f.safety);
+  return d > 0 ? !(f.inc || f.int || f.sack || f.still || f.fair) : (f.int || f.fum || f.loss || f.still || f.sack || f.safety);
 }
 // Per game a ring of the last RING_MAX distinct plays (Kalshi live, ESPN last play, the latest scoring plays of the drive list) with the
 // time each was first seen. Kalshi and ESPN word the same play differently: a text from the other source with the same yards and spot
@@ -982,7 +982,7 @@ function ringAdd(gid, text, t, src = 'e', off = null) {
   const sig = playSig(text);
   const same = sig && r.find(x => x.sig === sig && x.src !== src && Math.abs(t - x.t) <= SAME_PLAY_MS && !(x.alts && x.alts.some(a => a.src === src)));
   if (same) { (same.alts || (same.alts = [])).push({ text, src }); if (same.off == null) same.off = off; return; }
-  r.push({ text, t, src, sig, off, k: `${gid}|${t}|${++ringSeq}` }); if (r.length > RING_MAX) r.shift();
+  r.push({ text, t, src, sig, off, n: ++ringSeq, k: `${gid}|${t}|${ringSeq}` }); if (r.length > RING_MAX) r.shift();
 }
 // The offense on a play: the drive that holds this exact text.
 function offOf(gid, text) {
@@ -1060,10 +1060,38 @@ function feedChange(p, d, g, c, now, catchup) {
   const isTd = !!m && /\btouchdown\b/i.test(playCore(play)), role = isTd && d > 0 ? tdRole(p, play, g, m.e.off) : null;
   const td = !!role && d >= 4 && p.pos !== 'K';
   const allowed = !m && d < 0 && p.pos === 'D/ST';
-  const corr = !m && !allowed && (d < 0 || Math.abs(d) < 2);
+  // ESPN often scores a play before any source words it: a gain with no play waits FEED_SETTLE_MS for its text (feedSettle) and is
+  // called a stat correction only if none came. A loss with no play is one at once.
+  const wait = !m && d > 0;
+  const corr = !m && !allowed && d < 0;
   feed.unshift({ ...base, play,
     ...(td ? { td: true, scorer: role === 'scorer' } : {}), ...(isTd && p.pos === 'K' ? { kind: 'xp' } : {}), ...(allowed ? { allowed: true } : corr ? { corr: true } : m ? {} : { unmatched: true }),
     ...(m ? { playKey: key, playId: m.e.k } : {}) });
+  if (wait) { feedPend.push({ it: feed[0], p: { id: p.id, pos: p.pos, full: p.full, n: p.n, g: { ab: p.g.ab } }, g, seq: ringSeq }); if (feedPend.length > 60) feedPend.shift(); }
+}
+// Gains still waiting for their play (see feedChange). Run after the play ring was read: a play that now fits is attached to the row
+// (or the row joins the one that play already has); after FEED_SETTLE_MS a small gain is a stat correction and a larger one stays unmatched.
+const FEED_SETTLE_MS = 90000, feedPend = [];
+function feedSettle(now) {
+  for (let i = feedPend.length - 1; i >= 0; i--) {
+    const { it, p, g, seq } = feedPend[i], at = feed.indexOf(it);
+    if (at < 0 || !it.unmatched || it.corr || it.play || !(it.d > 0)) { feedPend.splice(i, 1); continue; }
+    const m = matchPlay(p, g, now, it.d);
+    if (m && m.e.n > seq) {   // only a play first seen after the change: an older one was already turned down for it
+      const key = `${m.e.k}|${p.id}`, prior = feed.find(x => x !== it && x.playKey === key);
+      if (prior) { prior.d += it.d; feed.splice(at, 1); }
+      else {
+        delete it.unmatched; it.play = m.text; it.playKey = key; it.playId = m.e.k;
+        const isTd = /\btouchdown\b/i.test(playCore(m.text)), role = isTd ? tdRole(p, m.text, g, m.e.off) : null;
+        if (role && it.d >= 4 && p.pos !== 'K') { it.td = true; it.scorer = role === 'scorer'; }
+        if (isTd && p.pos === 'K') it.kind = 'xp';
+      }
+      feedPend.splice(i, 1);
+    } else if (now - it.t > FEED_SETTLE_MS) {
+      if (it.d < 2) { delete it.unmatched; it.corr = true; }
+      feedPend.splice(i, 1);
+    }
+  }
 }
 
 // ---------- history ----------
@@ -1308,7 +1336,7 @@ function resetLeagueData(why) {
   epoch++;
   stCache = null; proMap = null; proSp = null; seasonCache = null; scoreC = null; lastH = null; fantasyErr = null; faC = null; faView = null; faErr = null; faCtx = null; faOpenId = null;
   for (const k in espnBad) delete espnBad[k];
-  feed.length = 0; feedWeek = null; feedPrimed = false; focusTid = null; prevSnap = null;
+  feed.length = 0; feedPend.length = 0; feedWeek = null; feedPrimed = false; focusTid = null; prevSnap = null;
   for (const o of [lastAct, histMem, logCache, sxById, eligById]) for (const k in o) delete o[k];
   for (const k in histRw) { clearTimeout(histRw[k]); delete histRw[k]; }
   Object.assign(SRC.espn, { ok: true, lastOk: null, err: null, fails: 0, failAt: 0 });
@@ -1429,6 +1457,7 @@ async function buildSnapshot() {
 
   for (const g of nfl) if (g.state === 'in') { const c = boxCache[g.id]; if ((!c || Date.now() - c.t > 8000) && !boxBusy[g.id]) { boxBusy[g.id] = 1; boxFor(g).catch(() => {}).finally(() => { delete boxBusy[g.id]; }); } if (driveCache[g.id]) g.drive = driveCache[g.id]; if (drivesCache[g.id]) g.drives = drivesCache[g.id].map(x => ({ id: x.id, ab: x.ab, logo: x.logo, away: x.away, desc: x.desc, result: x.result, isScore: x.isScore, q: x.q, startText: x.startText, endText: x.endText, n: x.plays.length })); }
   for (const g of nfl) if (g.state !== 'pre') ringUpdate(g, t0);
+  feedSettle(t0);
   const ck = await espnCookies();
   if (curSwid && ck.swid && ck.swid !== curSwid) resetLeagueData('account changed');
   if (ck.swid) curSwid = ck.swid;
@@ -1739,6 +1768,8 @@ let goneAt = [];
 function createWindow() {
   win = new BrowserWindow({
     width: 1500, height: 940, minWidth: 980, minHeight: 640, backgroundColor: '#0a0b0d', title: 'Fantasy Live',
+    // run from the source folder the window would show Electron's own icon (the installed app carries its icon in the .exe; build/ is not packaged)
+    ...(app.isPackaged ? {} : { icon: path.join(__dirname, 'build', process.platform === 'win32' ? 'icon.ico' : 'icon.png') }),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, partition: PART }
   });
   win.setMenuBarVisibility(false);

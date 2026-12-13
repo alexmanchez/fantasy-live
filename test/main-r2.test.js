@@ -25,7 +25,7 @@ Module.prototype.require = function (n) { return n === 'electron' ? electron : o
 const file = path.join(__dirname, '..', 'main.js');
 const src = fs.readFileSync(file, 'utf8') + `
 module.exports = { cfgIdle: () => cfgIO, ckDirty, espnBad, espnSettle, sweepCaches, sendSnap, FAIL, buildSnapshot, kickAll, loadCfg, saveCfg, resetLeagueData, SRC, WD, mkLoop, tick, LOOPS, loadKalshi, propsForGame, propsCached, propCache, pmFor, pmCache, pmPropsCached, pmPropCache,
-  tickReal: () => realTick(), feed, feedChange, ringAdd, ringUpdate, matchPlay, tdRole, playRing, ud, pickTeam,
+  tickReal: () => realTick(), feed, feedChange, feedSettle, ringAdd, ringUpdate, matchPlay, tdRole, playRing, ud, pickTeam,
   getCfg: () => ({ ...cfg }), mhSize: () => Object.keys(mhCache).length, marketHistory, state: () => ({ busy }), setWin: w => { win = w; }, hook: fn => { buildSnapshot = fn; }, unhook: () => { buildSnapshot = realBuild; },
   focus: v => { focusTid = v; }, nflHostSet: i => { nflHost = i; }, kal: () => ({ kalUse, kalFails }), T_KAL, T_KAL_ALT,
   // makes every current run of failures look sustained (old enough, enough runs): the next failing run then marks its source as failing
@@ -221,16 +221,33 @@ test('feed: one touchdown flag per player per play: a later change updates the e
   assert.strictEqual(M.feed.length, 2, 'another player on the same text is a different item');
 });
 
-test('feed: unmatched changes: 4+ points are "unmatched", not a stat correction; small or negative ones are corrections', () => {
+test('feed: unmatched changes: 4+ points are "unmatched", not a stat correction; a small gain is one only after its play never came; a loss at once', () => {
   clearFeed(); const now = 1e12;
   M.feedChange(COOK, 8.5, BUF, C, now);
   assert.ok(M.feed[0].unmatched === true && !M.feed[0].corr && M.feed[0].play === '' && !M.feed[0].td);
   M.feedChange(SHAKIR, 1, BUF, C, now);
-  assert.ok(M.feed[0].corr === true && !M.feed[0].unmatched);
+  assert.ok(M.feed[0].unmatched === true && !M.feed[0].corr, 'a small gain with no play yet says nothing');
+  M.feedSettle(now + 60000); assert.ok(!M.feed[0].corr, 'still waiting for its play');
+  M.feedSettle(now + 91000); assert.ok(M.feed[0].corr === true && !M.feed[0].unmatched, 'no play in 90 s: a stat correction');
+  assert.ok(M.feed[1].unmatched === true && !M.feed[1].corr, 'the 8.5 stays unmatched');
   M.feedChange(ALLEN, -2, BUF, C, now);
   assert.ok(M.feed[0].corr === true);
   M.feedChange(BASS, 2, BUF, C, now);
   assert.ok(M.feed[0].unmatched === true && !M.feed[0].corr, 'two points with no play is neither a touchdown nor a tiny correction');
+});
+
+test('feed: points that land before the play text get the play when it arrives (one row per play)', () => {
+  clearFeed(); const now = 1e12, CATCH = 'J.Allen pass short left to K.Shakir to BUF 40 for 5 yards (J.Holland).';
+  M.feedChange(SHAKIR, 1.5, BUF, C, now);
+  assert.ok(M.feed[0].unmatched === true && M.feed[0].play === '');
+  M.ringAdd('g1', CATCH, now + 40000); M.feedSettle(now + 40000);
+  assert.ok(M.feed[0].play === CATCH && !M.feed[0].unmatched && !M.feed[0].corr && M.feed[0].playKey, 'the row now names its play');
+  M.feedChange(SHAKIR, 0.3, BUF, C, now + 45000);
+  assert.strictEqual(M.feed.length, 1); assert.ok(Math.abs(M.feed[0].d - 1.8) < 1e-9, 'later points for that play join the row');
+  M.feedSettle(now + 200000); assert.ok(!M.feed[0].corr);
+  // a fair catch on a punt is not what gave a receiver points
+  clearFeed(); M.ringAdd('g1', 'S.Martin punts 47 yards to BUF 17, Center-R.Ferguson, fair catch by K.Shakir.', now);
+  M.feedChange(SHAKIR, 1.5, BUF, C, now + 1000); assert.ok(M.feed[0].play === '' && M.feed[0].unmatched === true);
 });
 
 test('feed: the ring keeps the last 12 distinct texts and fills from klive, the last play and scoring plays', () => {

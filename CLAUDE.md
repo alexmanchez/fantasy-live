@@ -45,7 +45,8 @@ Main process (repo root):
   `auth`, `stale`, `teams`, `myId`, `needTeam`, `bye`, `errors`, `hist`. The "source health" section holds the rule for when a source
   counts as failing (`FAIL`), each loop has its own watchdog (`WD.loops`), and "cache bounds" lists every cache and how it is evicted.
   The point feed (`feedChange`, the play ring, `playMatches`) attaches a play to a point change only when the play fits it, and lists
-  changes seen after a gap in the score readings as quiet catch-up items; tested by `test/feed.test.js`.
+  changes seen after a gap in the score readings as quiet catch-up items. A gain whose play text has not arrived yet waits 90 s for it
+  (`feedSettle`) before it is called a stat correction; tested by `test/feed.test.js`.
 - `net.js` — request scheduler behind `getJSON`: per-host concurrency caps, exponential backoff on 429/503 (honours Retry-After),
   in-flight de-duplication, timeout (per attempt), one quick retry of a connection failure or timeout (never of an HTTP answer), and the
   cause code on every error. Pure Node, tested by `test/net.test.js`.

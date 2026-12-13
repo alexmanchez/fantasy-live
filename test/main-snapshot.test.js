@@ -190,13 +190,13 @@ test('a team with no opponent is a bye', async () => {
   assert.strictEqual(s.league.length, 1);
 });
 
-test('feed: nothing on the first load, unmatched change is a correction, flip-flop merges away', async () => {
+test('feed: nothing on the first load, an unmatched gain waits for its play, flip-flop merges away', async () => {
   fresh(league());
   let s = await load();
   assert.strictEqual(s.feed.length, 0);
   mode.fantasy = league({ pts: [0, 6, 6, 7, 8] }); s = await load();
   assert.strictEqual(s.feed.length, 1);
-  assert.strictEqual(s.feed[0].corr, true); assert.strictEqual(s.feed[0].play, ''); assert.ok(!s.feed[0].td);
+  assert.ok(s.feed[0].unmatched === true && !s.feed[0].corr, 'no stat correction label while its play may still arrive'); assert.strictEqual(s.feed[0].play, ''); assert.ok(!s.feed[0].td);
   mode.fantasy = league({ pts: [0, 5, 6, 7, 8] }); s = await load();
   assert.strictEqual(s.feed.length, 0, 'the opposite change within 60 s cancels the earlier item');
 });
