@@ -1,5 +1,6 @@
 /* Sidebar game cards, the small SVG field, field position (spot), Kalshi live-data helpers and the Around the NFL list. */
 
+import { consensus } from './gameday.js';
 import { setH, $, esc, f1, BALL, half, sgn, ORD, RB, pct, isDelayed, delayedH, clockQ } from './core.js';
 import { S, viewingOther, selGame, view } from './state.js';
 import { gcField } from './gamecast.js';
@@ -199,8 +200,11 @@ function marketRows(g, live) {
   const k = g.kalshi, pm = g.pm, ew = g.espnHomeWP, now = S && S.t;
   // a venue that has stopped refreshing is dimmed and tagged "delayed": an old price must not look live
   const kOld = isDelayed(k && k.asOf, now, 'kalshi', live), pOld = isDelayed(pm && pm.asOf, now, 'pm', live), kS = kOld ? ' stl' : '', pS = pOld ? ' stl' : '';
+  // one headline number from the two markets when both are live two-sided books (gameday.js consensus); each venue keeps its own row
+  const cons = consensus(k && k.away && fairOf(k.away), pmSide(pm, 'away'), kOld, pOld);
   return `<div class="mk">
       <span></span><span class="mut sm">${esc(g.away.ab)}</span><span class="mut sm">${esc(g.home.ab)}</span>
+      ${cons ? `${termH('MARKETS', `The average of Kalshi's and Polymarket's fair prices. Shown only while both are live two-sided books; they are ${Math.round(cons.gap * 100)} ${Math.round(cons.gap * 100) === 1 ? 'point' : 'points'} apart now.`, 'src cns')}${oddsCell(cons.p, `<b>${pct(cons.p)}</b>`, ' cns')}${oddsCell(1 - cons.p, `<b>${pct(1 - cons.p)}</b>`, ' cns')}` : ''}
       <span class="src" title="Kalshi fair price (midpoint of bid and ask); the arrow is the change vs 24 hours ago">KALSHI${delayedH(kOld)}</span>${oddsCell(fairOf(k && k.away).p, kpx(k && k.away), kS)}${oddsCell(fairOf(k && k.home).p, kpx(k && k.home), kS)}
       <span class="src" title="Polymarket fair price">POLY${delayedH(pOld)}</span>${oddsCell(pmSide(pm, 'away').p, `<span>${chanceH(pmSide(pm, 'away'))}</span>`, pS)}${oddsCell(pmSide(pm, 'home').p, `<span>${chanceH(pmSide(pm, 'home'))}</span>`, pS)}
       ${ew != null ? `<span class="src">ESPN</span>${oddsCell(1 - ew, `<b>${pct(1 - ew)}</b>`)}${oddsCell(ew, `<b>${pct(ew)}</b>`)}` : ''}

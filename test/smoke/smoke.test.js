@@ -1261,3 +1261,38 @@ test('Matchup page: lineups, what you need, game, props, standings; nothing is s
   steps.push({ exists: 'body.cmd' }, { click: '#nSeason' }, { eval: `(() => { const c = document.getElementById('content'); return c.scrollHeight > c.clientHeight ? getComputedStyle(c).overflowY === 'auto' : true; })()` }, { click: '#nMatch' });
   expectClean(run(steps));
 });
+
+test('game day: who swings it, the red-zone strip, the win-chance move on a feed item, the two markets as one number', () => {
+  const MUT = `
+    const g = s.games.find(x => x.state === 'in'); delete g.klive;
+    g.sit.red = true; g.sit.possText = 'MIA 8'; g.sit.dd = '1st & Goal at MIA 8'; g.sit.poss = g.away.id;
+    g.kalshi.asOf = now; g.pm.asOf = now;
+    s.feed.forEach((x, i) => { x.t -= i * 600000; });
+    const f = s.feed[1]; s.hist = [{ t: f.t - 5000, wp: 0.5, me: 1, op: 1 }, { t: f.t + 30000, wp: 0.58, me: 1, op: 1 }];`;
+  expectClean(run([
+    { eval: `(localStorage.setItem('fl.tour', '1'), true)` },
+    { send: 'snapshot-full.json', mut: MUT },
+    // who swings it: the app's model, named; every row has a quiet-game and a big-game win chance and the track
+    { text: { sel: '#swings', includes: ['Who swings it', 'model'], notRe: 'Plays that could flip it' } },
+    { count: { sel: '#swings .swt tr', min: 3 } },
+    { eval: `[...document.querySelectorAll('#swings .swg')].every(e => /^\\d+%\\s*\\d+%$/.test(e.textContent.trim().replace(/\\s+/g, ' ')) && e.querySelector('.swb i') && e.querySelector('.swb u'))` },
+    { eval: `(() => { const r = [...document.querySelectorAll('#swings .swt tr')].map(tr => { const b = tr.querySelectorAll('.swg b'); return [tr.querySelector('.who').textContent, parseInt(b[0].textContent), parseInt(b[1].textContent)]; }); return r.every(([w, lo, hi]) => w === 'YOU' ? lo <= hi : lo >= hi) || JSON.stringify(r); })()` },
+    // red zone: the team with the ball, the down, and whose players are in the game; it opens the game
+    { exists: '#rz:not(.hid) .rzr.both' },
+    { text: { sel: '#rz', includes: ['RED ZONE', 'BUF', '1st & Goal at MIA 8', 'yours:', 'A. Ashgrove', 'theirs:', 'P. Dunmore'] } },
+    { eval: `document.querySelector('#rz .rzr').dataset.gid === String(${'`'}401990001${'`'})` },
+    // the feed item with a reading on both sides shows ESPN's win chance before and after; the others show nothing
+    { count: { sel: '#feed .fwp', min: 1, max: 1 } },
+    { text: { sel: '#feed .fwp', re: 'WIN\\s*50% → 58%' } },
+    { eval: `/ESPN's win chance for you before and after/.test(document.querySelector('#feed .fwp').title)` },
+    // both markets live and two-sided: one headline row, each venue still on its own row
+    { text: { sel: '#games .gc.live .mk', includes: ['MARKETS', 'KALSHI', 'POLY', 'ESPN'] } },
+    { eval: `/average of Kalshi's and Polymarket's fair prices/.test(document.querySelector('#games .gc.live .mk .src.cns').dataset.pop)` },
+    // without the red zone the strip is gone; a delayed venue means no consensus
+    { send: 'snapshot-full.json' },
+    { exists: '#rz.hid' }, { absent: '#rz .rzr' }, { absent: '#games .mk .src.cns' }, { absent: '#feed .fwp' },
+    // the sound is a setting, off by default
+    { click: '#bSet' }, { eval: `document.getElementById('sRz').checked === false` }, { click: '#sRz' }, { click: '#sSave' },
+    { eval: `localStorage.getItem('fl.rzSound')`, want: '1' }
+  ]));
+});

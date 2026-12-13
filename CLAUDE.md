@@ -111,6 +111,9 @@ Renderer (`index.html` loads `theme.js`, `morphdom.js` and one ES-module entry, 
   `kind()`, yard-line and direction helpers, `test/gcplay.test.js`),
   `gstats.js` (the GameCast's tabs: GameCast / Leaders / Team stats / Box score / Scoring; team bars use `--chart-a` away and `--chart-b` home),
   `markets.js` (game market chart/table, chart modal), `props.js`, `players.js`, `mktview.js` (Projections tab), `freeagents.js` (Free agents tab), `season.js`,
+  `gameday.js` (pure game-day maths, `test/gameday.test.js`: `swingRows` for "Who swings it" on the model behind `snap.wp`, `wpMove` for the
+  ESPN win-chance move under a feed item, `consensus` for the MARKETS row of a game card, `redZone`), `redzone.js` (the red-zone strip under the
+  matchup strip and its optional sound, `localStorage` `fl.rzSound`, off by default),
   `feed.js` (point updates + bottom ticker), `celebrations.js`, `layout.js` (drag-and-drop), `settings.js`, `onboarding.js`
   (welcome panel with the league box, team picker, banner, tour), `leagueid.js` (what the league box accepts, pure, `test/leagueid.test.js`), `status.js` (per-source status dots), `dialog.js` (shared modal behaviour),
   `dis.js` (the words and chips for `player.dis`, the lineup advice from the market and the `snap.acc` scorecard; used by the Projections tab, Free agents and Matchup),

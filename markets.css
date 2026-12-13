@@ -125,3 +125,7 @@ tr.stl td.ct,tr.stl td.ct *,tr.stl td.sm,tr.stl td.sm *{color:var(--dim) !import
 .dline{margin-top:8px}
 .acc{margin:0 10px 8px;display:grid;gap:3px}
 .fa-dis{min-width:64px}
+
+/* the two markets' average, when both are live: the headline row of a game card's odds */
+.mk .src.cns{color:var(--tx);font-weight:800}
+.mk .px.cns b{font-weight:800}
