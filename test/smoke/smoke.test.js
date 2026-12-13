@@ -1197,3 +1197,19 @@ test('the projection popovers are small tables (ESPN / Market / Likely range), n
   ]);
   assert.ok(res.ok, res.msg);
 });
+
+test('Matchup page: lineups, game, props, standings, then "What you need"; nothing is squeezed or overlaps at 1280, 1920 and 2560', () => {
+  const OK = `(() => {
+    const r = id => document.getElementById(id).getBoundingClientRect(), main = document.querySelector('.col-main').getBoundingClientRect(), side = document.getElementById('c-side').getBoundingClientRect();
+    const bad = [];
+    for (const id of ['h2h', 'market', 'league', 'standings', 'insights', 'swings']) { const b = r(id); if (!b.width) continue; if (b.width < 300) bad.push(id + ' is ' + Math.round(b.width) + ' px wide'); if (b.right > main.right + 1 || (side.left > main.left && b.right > side.left)) bad.push(id + ' runs out of the main column'); }
+    const t = document.querySelector('#standings table.stw'); if (t && t.getBoundingClientRect().right > r('standings').right) bad.push('standings table overflows its card');
+    const pairs = [['league', 'standings'], ['insights', 'swings']];
+    for (const [a, b] of pairs) { const A = r(a), B = r(b); if (A.width && B.width && A.left < B.right - 1 && B.left < A.right - 1 && A.top < B.bottom - 1 && B.top < A.bottom - 1) bad.push(a + ' overlaps ' + b); }
+    const y = id => r(id).top; if (!(y('w-h2h') < y('w-lg') && y('w-lg') < y('w-ins'))) bad.push('order: lineups, standings, what you need');
+    if (!(y('w-h2h') < y('w-market') && y('w-market') < y('w-lg'))) bad.push('order: the game sits between lineups and standings');
+    return bad.length ? innerWidth + ' px: ' + bad.join('; ') : true; })()`;
+  const steps = [{ eval: `(localStorage.setItem('fl.tour', '1'), true)` }];
+  for (const size of ['1280x720', '1920x1080', '2560x1440']) for (const fx of ['snapshot-full.json', 'd-four-live.json']) steps.push({ size }, { send: fx }, { eval: OK });
+  expectClean(run(steps));
+});

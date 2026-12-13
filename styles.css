@@ -687,17 +687,17 @@ tr.clk2:hover td{background:var(--row-hov)}
 /* implied spread / points are not percentages: no fill, the favourite is bold */
 .mk .px.fav:not(.odds) b{font-weight:800;color:var(--tx-strong)}
 
-/* Matchup layout: one column in a sensible order; from 1960 px (CSS px, after the page zoom of large windows) two columns, lineups on
-   the left, the game and the markets on the right: the lineups column is then at least 900 px wide, so stat lines stay on one line */
+/* Matchup layout: the main column is always one column, in this order: lineups, the game and its markets, props, league and standings,
+   what you need. (It used to split in two from 1960 CSS px of window width; with the games column on the right taking 440 to 650 px
+   that left the second column about 220 px wide on a very wide screen.) */
 .mcols{display:flex;flex-direction:column;gap:14px}
 .mleft,.mright{display:contents}
-#w-h2h{order:1}#w-market{order:2}#w-props{order:3}#w-ins{order:4}#w-lg{order:5}
+#w-h2h{order:1}#w-market{order:2}#w-props{order:3}#w-lg{order:4}#w-ins{order:5}
 @media (min-width:1700px){.grid{grid-template-columns:minmax(0,1fr) 440px}}
-@media (min-width:1960px){
-  .mcols{display:grid;grid-template-columns:minmax(900px,1.4fr) minmax(0,1fr);gap:14px;align-items:start}
-  .mleft,.mright{display:flex;flex-direction:column;gap:14px;min-width:0}
-  .mleft .two{grid-template-columns:1fr}
-}
+/* a pair of cards (league + standings, what you need + plays that could flip it) stacks when its own row is too narrow for two */
+#w-ins,#w-lg{container-type:inline-size}
+@container (max-width:700px){.two{grid-template-columns:minmax(0,1fr)}}
+#standings,#league{overflow:hidden}
 /* compact live cards sit in two columns from 1400 px: four live games fit on the first screen */
 @media (min-width:1400px){
   body.multi .grid{grid-template-columns:minmax(0,1fr) 560px}
