@@ -107,7 +107,7 @@ Renderer (`index.html` loads `theme.js`, `morphdom.js` and one ES-module entry, 
   `feed.js` (point updates + bottom ticker), `celebrations.js`, `layout.js` (drag-and-drop), `settings.js`, `onboarding.js`
   (welcome panel with the league box, team picker, banner, tour), `leagueid.js` (what the league box accepts, pure, `test/leagueid.test.js`), `status.js` (per-source status dots), `dialog.js` (shared modal behaviour),
   `dis.js` (the words and chips for `player.dis`, the lineup advice from the market and the `snap.acc` scorecard; used by the Projections tab, Free agents and Matchup),
-  `pop.js` (click/focus popovers for term explanations), `a11y.js` (keyboard: Enter/Space on role=button, arrow keys on the view tablist
+  `pop.js` (click/focus popovers for term explanations; `tableH` for one that is a small table, as behind "proj" in the lineups and "Projected" in the scorebug), `a11y.js` (keyboard: Enter/Space on role=button, arrow keys on the view tablist
   (roving tabindex) and inside `.segs` toggle groups (one Tab stop each, `core.js` `SEG`), the skip link), `motion.js` (reduced motion).
   `index.html` has one `<main id="content">` holding the five view panels (`role="tabpanel"`).
 - Styles: `styles.css` (theme variables for Primetime dark / Daylight light, size tokens: five-step type scale `--fs-*`, numbers `--num-*`,

@@ -1,10 +1,10 @@
 /* Matchup page: render(), hero, ESPN win-probability chart, matchup strip, insights, league and standings widgets, head-to-head lineups. */
 
-import { setH, $, C, esc, f1, fmt1, pc, logOnce, RB, PR, SEG, PROJ_TIP, clockQ } from './core.js';
+import { setH, $, C, esc, f1, fmt0, fmt1, pc, logOnce, RB, PR, SEG, PROJ_TIP, clockQ } from './core.js';
 import { S, view, setView, setSelGame, viewingOther } from './state.js';
 import { renderGames, mg } from './games.js';
 import { renderMarket, refreshModal } from './markets.js';
-import { termH } from './pop.js';
+import { termH, tableH } from './pop.js';
 import { swapMktNote, mktSwapText } from './dis.js';
 import { renderProps } from './props.js';
 import { renderPlayers } from './players.js';
@@ -38,10 +38,10 @@ export function render() {
   return ok;
 }
 
-/* the persistent "whose matchup is this" bar, and the sidebar heading that follows it */
+/* the sidebar heading follows the matchup on screen; whose matchup it is shows in the strip (the selected chip) and the scorebug, and
+   the strip's "My matchup" button is the way back */
 function renderViewing() {
   const d = S, v = viewingOther(d);
-  setH($('viewing'), v ? `<div class="vbar" role="status"><span class="vtxt">Viewing <b>${esc(d.me.name)}</b> vs <b>${esc(d.op.name)}</b></span>${d.myId != null ? `<button class="seg" data-mu="${esc(d.myId)}">Back to my matchup</button>` : ''}</div>` : '');
   setH($('gTitle'), v ? `${esc(d.me.name)}'s games` : 'Your games');
 }
 
@@ -49,15 +49,15 @@ function renderViewing() {
 const proj = t => t.live ?? t.espn;
 // "4 playing · 1 to play": what a team has left, in words (the matchup strip and the lineups carry the per-player state)
 const left = t => { const b = []; if (t.liveN) b.push(`${t.liveN} playing`); if (t.leftN) b.push(`${t.leftN} to play`); return b.join(' · ') || 'all done'; };
-// The popover behind "Projected" in the scorebug: the rule, then the numbers that add something (ESPN's own, the market's), each under its own name.
-function projTip(t, who) {
-  const out = [`${who}: projected ${f1(proj(t))}.`];
-  if (t.espn != null && t.live != null && Math.abs(t.live - t.espn) > 0.05) out.push(`ESPN projects ${f1(t.espn)} (ESPN's own live projection).`);
-  if (t.mktN > 0 && t.mkt != null) {
-    const thin = (t.S || []).filter(x => x.mkt && x.mkt.quality === 'thin').length;
-    out.push(`Market ${f1(t.mkt)}: ${t.mktN}${t.mktOf ? ' of ' + t.mktOf : ''} starters priced from Kalshi props, the rest from ESPN${thin ? `; ${thin} rest on only a few price points` : ''}.`);
-  }
-  return out.join(' ');
+// The popover behind "Projected" in the scorebug: one row per team, the app's number first, then the numbers that add something
+// (ESPN's own, the market's), each under its own name; the rule and the market's coverage are footnotes.
+function projSpec(me, op, a, b) {
+  const ts = [[me, a], [op, b]];
+  const hasE = ts.some(([t]) => t.espn != null && t.live != null && Math.abs(t.live - t.espn) > 0.05), hasM = ts.some(([t]) => t.mktN > 0 && t.mkt != null);
+  const notes = ["Projected: points so far plus ESPN's projection for the time left (a live defense uses the D/ST model)."];
+  if (hasE) notes.push("ESPN: ESPN's own live projection.");
+  if (hasM) notes.push(`Market: starters priced from Kalshi props (${ts.filter(([t]) => t.mktN > 0 && t.mkt != null).map(([t, n]) => { const thin = (t.S || []).filter(x => x.mkt && x.mkt.quality === 'thin').length; return `${n} ${t.mktN}${t.mktOf ? ' of ' + t.mktOf : ''}${thin ? `, ${thin} thin` : ''}`; }).join('; ')}), the rest from ESPN.`);
+  return { cols: ['Projected', ...(hasE ? ['ESPN'] : []), ...(hasM ? ['Market'] : [])], rows: ts.map(([t, n]) => ({ l: n, c: [f1(proj(t)), ...(hasE ? [t.espn != null ? f1(t.espn) : '–'] : []), ...(hasM ? [t.mktN > 0 && t.mkt != null ? f1(t.mkt) : '–'] : [])] })), notes };
 }
 // The newest point change of the matchup on screen (the feed's own side rule), never a catch-up item: "what just happened", next to the score.
 function lastChange(d) {
@@ -100,23 +100,24 @@ function renderHero() {
   const rec = t => `${esc(t.rec)}${t.streak ? ` · <span class="${String(t.streak)[0] === 'W' ? 'up' : 'dn'}">${esc(t.streak)}</span>` : ''}`;
   const diff = me.act - op.act, lead = diff >= 0, a = esc(me.name), b = esc(op.name);
   const pm = proj(me) - proj(op), started = anyLive || begun || Math.abs(me.act) + Math.abs(op.act) > 0;
-  // the margin, the number a fantasy player tracks: "LEAD BY 4.2" / "TRAIL BY 17.9", "WON BY" once it is over; before kickoff the projected margin
-  const m = Math.abs(diff), tie = m < 0.05, ldr = diff > 0 ? a : b;
-  const [mgTxt, mgCls] = !started ? [`PROJECTED ${pm >= 0 ? '+' : '−'}${f1(Math.abs(pm))}`, pm >= 0 ? 'lead' : 'trail']
-    : tie ? [allDone ? 'FINAL · TIED' : 'TIED', '']
-    : mine ? [`${allDone ? (diff > 0 ? 'WON' : 'LOST') : (diff > 0 ? 'LEAD' : 'TRAIL')} BY ${f1(m)}`, diff > 0 ? 'lead' : 'trail']
-    : [`${ldr} ${allDone ? 'WON' : 'LEADS'} BY ${f1(m)}`, ''];
+  // the margin, the number a fantasy player tracks, as a signed number from the left team's side: "+4.2" / "−17.9", "WON +4.2" / "LOST −17.9"
+  // once it is over; before kickoff the projected margin. The words ("Trailing by 17.9") stay for screen readers and the tooltip.
+  const m = Math.abs(diff), tie = m < 0.05, ldr = diff > 0 ? me.name : op.name, sg = v => `${v >= 0 ? '+' : '−'}${f1(Math.abs(v))}`;
+  const [mgTxt, mgCls, mgSay] = !started ? [`PROJECTED ${sg(pm)}`, pm >= 0 ? 'lead' : 'trail', `Projected margin ${sg(pm)}`]
+    : tie ? [allDone ? 'FINAL · TIED' : 'TIED', '', allDone ? 'Final, tied' : 'Tied']
+    : mine ? [`${allDone ? (diff > 0 ? 'WON ' : 'LOST ') : ''}${sg(diff)}`, diff > 0 ? 'lead' : 'trail', `${allDone ? (diff > 0 ? 'Won' : 'Lost') : (diff > 0 ? 'Leading' : 'Trailing')} by ${f1(m)}`]
+    : [`${allDone ? 'FINAL ' : ''}${sg(diff)}`, '', `${ldr} ${allDone ? 'won' : 'leads'} by ${f1(m)}`];
   const w = me.winProb != null ? pc(me.winProb) : null;
   const wc = w == null ? '' : `<span class="sb-wc">${termH('Win chance', `ESPN's chance to win for ${mine ? 'you' : me.name}: ${w}%, ${mine ? 'your opponent' : op.name} ${100 - w}%. Select the line for the chart.`, 'sb-wl')}${mine ? '' : ` <span class="ell sb-wn">${a}</span>`} <b class="cme">${w}%</b> <span class="sb-src">ESPN</span><button class="sb-spkb" id="tWP" aria-expanded="${showWP}" aria-controls="wpcv" aria-label="${showWP ? 'Hide' : 'Show'} the win chance chart" title="${showWP ? 'Hide' : 'Show'} the win chance chart">${spark(d)}</button></span>`;
-  const pjLbl = termH('Projected', `${PROJ_TIP} ${projTip(me, mine ? 'You' : me.name)} ${projTip(op, mine ? 'Opponent' : op.name)}`, 'sb-pjl');
+  const pjLbl = tableH('Projected', projSpec(me, op, mine ? 'You' : me.name, mine ? 'Opponent' : op.name), 'sb-pjl');
   const pj = allDone ? `<span class="sb-pj"></span>` : `<span class="sb-pj">${pjLbl} <b>${f1(proj(me))}</b> – <b>${f1(proj(op))}</b> <span class="${pm >= 0 ? 'up' : 'dn'}">(${pm >= 0 ? '+' : '−'}${f1(Math.abs(pm))})</span></span>`;
-  const mini = `<div class="sbmini" aria-hidden="true">${pill}<b class="ell">${a}</b><b class="sb-ms">${f1(me.act)}</b><span class="sb-mg ${mgCls}">${mgTxt.replace(' BY ', ' ')}</span><b class="sb-ms">${f1(op.act)}</b><b class="ell">${b}</b>${w != null ? `<span class="sb-mw"><span class="mut">Win</span> <b class="cme">${w}%</b></span>` : ''}</div>`;
+  const mini = `<div class="sbmini" aria-hidden="true">${pill}<b class="ell">${a}</b><b class="sb-ms">${f1(me.act)}</b><span class="sb-mg ${mgCls}">${mgTxt}</span><b class="sb-ms">${f1(op.act)}</b><b class="ell">${b}</b>${w != null ? `<span class="sb-mw"><span class="mut">Win</span> <b class="cme">${w}%</b></span>` : ''}</div>`;
   setH(el, `
     <h1 class="vh">${a} vs ${b}, week ${esc(d.week)}</h1>
     <div class="sb-r1">${pill}<span class="sb-wk">${esc(wkLabel(d))}</span>${wc}</div>
     <div class="sb-r2">
       <div class="sb-tm">${logo(me)}<div class="tmb"><div class="nm">${a}</div><div class="rc">${rec(me)}</div></div><span class="sb-sc ${lead ? 'lead' : 'trail'} cme-u">${f1(me.act)}</span></div>
-      <div class="sb-mid"><span class="sb-mg ${mgCls}" role="status">${mgTxt}</span></div>
+      <div class="sb-mid"><span class="sb-mg ${mgCls}" role="status" aria-label="${esc(mgSay)}" title="${esc(mgSay)}">${mgTxt}</span></div>
       <div class="sb-tm r">${logo(op)}<div class="tmb"><div class="nm">${b}</div><div class="rc">${rec(op)}</div></div><span class="sb-sc ${lead ? 'trail' : 'lead'} copp-u">${f1(op.act)}</span></div>
     </div>
     <div class="sb-r3"><span class="sb-lf">${left(me)}</span>${pj}<span class="sb-lf r">${left(op)}</span></div>
@@ -203,7 +204,7 @@ function renderLeague() {
   if (d.standingsOff) { setH($('standings'), `<div class="h"><span>Standings if this week plays out</span></div><div class="mut">Regular season is over. See the Season tab for the playoff picture.</div>`); return; }
   // records as W-L, with -T only when there is a tie
   const rec = (w, l, t) => w == null ? '–' : `${w}-${l}${t > 0 ? '-' + t : ''}`;
-  setH($('standings'), `<div class="h"><span>Standings if this week plays out</span><span class="sm hsub">${d.playoff ? `top ${d.playoff} make it · ` : ''}ties broken by points for</span></div><table class="stbl"><thead><tr><th>#</th><th>Team</th><th class="r"${mpOf(d) > 1 ? ` title="Record after matchup ${mpOf(d) - 1}"` : ''}>Now</th><th class="r"${mpOf(d) ? ` title="Record if matchup ${mpOf(d)} ends as projected"` : ''}>Projected</th><th class="r" title="Season points for, with this week's projection added">Projected PF</th><th class="r" title="Season points against, with this week's opponent's projection added">Projected PA</th></tr></thead><tbody>${d.standings.map((r, i) => `<tr class="${r.id === d.myId ? 'me-row' : ''} ${i === d.playoff - 1 ? 'cut' : ''}"><td>${i + 1}</td><td><span class="tnm">${teamLogo(byId[r.id] || r)}<span class="ell">${esc(r.name)}</span></span></td><td class="r mut nw">${rec(r.w, r.l, r.t)}</td><td class="r nw"><b>${rec(r.pw, r.pl, r.pt)}</b></td><td class="r">${fmt1(r.pf)}</td><td class="r mut">${fmt1(r.pa)}</td></tr>`).join('')}</tbody></table>`);
+  setH($('standings'), `<div class="h"><span>Standings if this week plays out</span><span class="sm hsub">${d.playoff ? `top ${d.playoff} make it · ` : ''}ties broken by points for</span></div><table class="stbl stw"><colgroup><col class="c-n"><col><col class="c-r"><col class="c-r"><col class="c-p"><col class="c-p"></colgroup><thead><tr><th>#</th><th>Team</th><th class="r"${mpOf(d) > 1 ? ` title="Record after matchup ${mpOf(d) - 1}"` : ''}>Now</th><th class="r" title="${mpOf(d) ? `Record if matchup ${mpOf(d)} ends as projected` : 'Projected record'}">Proj</th><th class="r" title="Projected points for: season points for, with this week's projection added">PF</th><th class="r" title="Projected points against: season points against, with this week's opponent's projection added">PA</th></tr></thead><tbody>${d.standings.map((r, i) => `<tr class="${r.id === d.myId ? 'me-row' : ''} ${i === d.playoff - 1 ? 'cut' : ''}"><td>${i + 1}</td><td><span class="tnm">${teamLogo(byId[r.id] || r)}<span class="ell">${esc(r.name)}</span></span></td><td class="r mut nw">${rec(r.w, r.l, r.t)}</td><td class="r nw"><b>${rec(r.pw, r.pl, r.pt)}</b></td><td class="r">${fmt0(r.pf)}</td><td class="r mut">${fmt0(r.pa)}</td></tr>`).join('')}</tbody></table>`);
 }
 
 /* ---------- head-to-head lineup ---------- */
@@ -276,10 +277,19 @@ function rowWho(x) {
 }
 // points (18 px) and one secondary number under them: "proj 17.0" before and during the game, nothing once final. When a market projection
 // exists, "proj" opens one popover with the market number, its likely range and whether it is thin (one tab stop per player).
+// The table behind "proj": ESPN, the market and the likely range, as so far / rest of game / total once the game is on.
+function projTable(x, p, m) {
+  const live = x.g.state === 'LIVE', rng = `${f1(m.p10 ?? m.floor)}–${f1(m.p90 ?? m.ceil)}`, tag = m.quality === 'thin' ? 'thin' : '';
+  const from = Array.isArray(m.coverage) ? m.coverage.filter(c => c.src === 'market').map(c => c.label) : m.cov || [];
+  const notes = [`Market: Kalshi props (${from.join(', ')}), everything else from ESPN.${tag ? ' Thin: few or wide prices.' : ''}`, 'Likely range: 80% of simulated outcomes (P10–P90).'];
+  return live
+    ? { cols: ['So far', 'Rest', 'Total'], rows: [{ l: 'ESPN', c: [f1(x.act), f1(p - x.act), f1(p)] }, { l: 'Market', k: 'pt-mk', tag, c: [f1(x.act), f1(Math.max(0, m.mean - x.act)), f1(m.mean)] }, { l: 'Likely range', k: 'pt-rg', c: ['', '', rng] }], notes }
+    : { cols: ['Projected'], rows: [{ l: 'ESPN', c: [f1(p)] }, { l: 'Market', k: 'pt-mk', tag, c: [f1(m.mean)] }, { l: 'Likely range', k: 'pt-rg', c: [rng] }], notes };
+}
 function rowPts(x) {
   if (x.g.state === 'BYE') return `<span class="pts dim" title="Bye week: no game">–</span>`;
   const p = x.g.state === 'PRE' ? x.proj : x.live, m = x.g.state !== 'FINAL' && x.mkt;
-  const sec = x.g.state === 'FINAL' ? '' : m ? termH(`proj ${f1(p)}`, `Projected ${f1(p)} (points so far plus ESPN's projection for the time left). Market ${f1(m.mean)}${m.quality === 'thin' ? ', thin market (few or wide prices)' : ''}. Likely range ${f1(m.p10 ?? m.floor)}–${f1(m.p90 ?? m.ceil)}. ${mktTip(m)}`, 'lr-p lr-pm') : `<span class="lr-p">proj ${f1(p)}</span>`;
+  const sec = x.g.state === 'FINAL' ? '' : m ? tableH(`proj ${f1(p)}`, projTable(x, p, m), 'lr-p lr-pm') : `<span class="lr-p">proj ${f1(p)}</span>`;
   return `<span class="pts${x.g.state === 'PRE' ? ' dim' : ''}">${x.g.state === 'PRE' ? '–' : f1(x.act)}</span>${sec}`;
 }
 function pcell(x, right) {
@@ -464,9 +474,11 @@ function renderStrip() {
     return `<button class="mc${on ? ' on' : ''}${mine ? ' mine' : ''}" data-mu="${esc(mine ? S.myId : m.h.id)}" aria-pressed="${on}" aria-label="${esc(label)}" title="${esc(`${t1.name} ${sc(t1)}, ${t2.name} ${sc(t2)} (${stTxt}): view this matchup${w1 != null ? ` · win chance ${t1.name} ${pc(w1)}%` : ''}`)}"><span class="mc-st ${st}" role="img" aria-label="${stTxt}"></span><span class="mc-tms">${row(t1, lead1)}${row(t2, !lead1)}</span>${w1 != null ? `<span class="mc-wp" aria-hidden="true"><i style="width:${pc(w1)}%"></i></span>` : ''}</button>`;
   };
   const legend = `<span class="mc-leg" aria-hidden="true"><span><i class="mc-st live"></i>live</span><span><i class="mc-st done"></i>final</span><span><i class="mc-st pre"></i>upcoming</span></span>`;
-  setH(el, lg.map(chip).join('') + (stripLeg ? legend : ''));
+  // the way back from someone else's matchup: one small button at the start of the strip (my chip, marked YOU, does the same)
+  const back = viewingOther(S) && S.myId != null && fid !== S.myId ? `<button class="seg mc-back" data-mu="${esc(S.myId)}" title="Back to your matchup"><span aria-hidden="true">‹</span> My matchup</button>` : '';
+  setH(el, back + lg.map(chip).join('') + (stripLeg ? legend : ''));
   // the legend is only for a strip with room: the chips' own width plus the legend's must fit (a scroll container's scrollWidth never shrinks below its width)
-  const used = [...el.querySelectorAll('.mc')].reduce((w, c) => w + c.offsetWidth + 8, 32), room = used + LEG_W <= el.clientWidth;
-  if (room !== stripLeg) { stripLeg = room; setH(el, lg.map(chip).join('') + (stripLeg ? legend : '')); }
+  const used = [...el.querySelectorAll('.mc, .mc-back')].reduce((w, c) => w + c.offsetWidth + 8, 32), room = used + LEG_W <= el.clientWidth;
+  if (room !== stripLeg) { stripLeg = room; setH(el, back + lg.map(chip).join('') + (stripLeg ? legend : '')); }
   if (stripShown !== fid) { stripShown = fid; const on = el.querySelector('.mc.on'); if (on) on.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
 }
