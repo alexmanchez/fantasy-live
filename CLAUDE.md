@@ -83,13 +83,16 @@ Main process (repo root):
   (`mktswap`, `swap.mktD`). Kalshi's Sleeper-scored fantasy-points line is never part of it. `acclog.js` — "who was closer": the last
   reading before kickoff per player (roster and free agents), settled against the points scored once the game is final, kept in
   `accuracy.json` (written at most every 30 s, off the tick); `snap.acc` is the season scorecard. Both pure, `test/disagree.test.js`.
+- `gamestats.js` — game stats tabs: `parse(summary, game)` turns ESPN's game summary (the one `boxFor` already reads) into leaders, team stats
+  (with a number per comparison bar), the box score by player and the scoring plays, away / home by team id. Kept in `statsCache` (last good
+  reading) and served over IPC `gstats(gameId)` only while a stats tab is open, never in the snapshot. Pure, `test/gamestats.test.js`.
 - `mathutil.js` — the shared numeric helpers (`erf`, `Phi`, seeded `rng`, `hash`, `cholesky`) used by `mktproj.js`, `dstproj.js` and main.js. Pure, `test/mathutil.test.js`.
 - `liveproj.js` — the one rule for "projected" points (player and team): points so far + ESPN's projection for the time left, a live D/ST from
   the live D/ST model in `dstproj.js`. ESPN's own team projection is a separate number, always labelled ESPN's. Tested by `test/freeagents.test.js`.
 - `seasonsim.js` — season Monte Carlo (any playoff size or none, ties, divisions: winners seeded first, multi-week matchups and rounds from
   `scheduleSettings.matchupPeriods`, real playoff results and scores once played, a complete season after the final), week-in-progress standings,
   game-log rows, K and D/ST breakdowns. Pure, tested by `test/season.test.js`.
-- `preload.js` — exposes `window.fl` (onData, refresh, focus, login, logout, getCfg, setCfg, player, gamelog, faopen, faview, mhist, history, drive, fullscreen, open).
+- `preload.js` — exposes `window.fl` (onData, refresh, focus, login, logout, getCfg, setCfg, player, gamelog, faopen, faview, mhist, history, drive, gstats, fullscreen, open).
   `faopen(id | null)` opens / closes a free agent's page (`snap.faPlayer`); `faview()` says the Free agents tab or such a page is on screen
   (sent when it comes up and once a minute while it stays up).
   `getCfg` never returns cookies; `setCfg` takes a partial patch and validates it. Every id or URL argument is validated in the main process (`guards.js`).
@@ -104,6 +107,7 @@ Renderer (`index.html` loads `theme.js`, `morphdom.js` and one ES-module entry, 
   `gamecast.js` + `gcengine.js` (animated canvas field: Sky Cam / Cartridge mode, choreographed from play-by-play, not tracking data;
   it animates only the newest play or a clicked one and its frame loop rests when nothing moves) + `gcplay.js` (pure play reading:
   `kind()`, yard-line and direction helpers, `test/gcplay.test.js`),
+  `gstats.js` (the GameCast's tabs: GameCast / Leaders / Team stats / Box score / Scoring; team bars use `--chart-a` away and `--chart-b` home),
   `markets.js` (game market chart/table, chart modal), `props.js`, `players.js`, `mktview.js` (Projections tab), `freeagents.js` (Free agents tab), `season.js`,
   `feed.js` (point updates + bottom ticker), `celebrations.js`, `layout.js` (drag-and-drop), `settings.js`, `onboarding.js`
   (welcome panel with the league box, team picker, banner, tour), `leagueid.js` (what the league box accepts, pure, `test/leagueid.test.js`), `status.js` (per-source status dots), `dialog.js` (shared modal behaviour),

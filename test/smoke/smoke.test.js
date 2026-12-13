@@ -368,6 +368,35 @@ test('RL-05 / RL-06: the full-shape fixture (as main.js builds it) renders every
   expectClean(res);
 });
 
+test('Game stats tabs: Leaders, Team stats, Box score and Scoring open inside the GameCast and go back to the field, in both themes, with zero console errors', () => {
+  const full = JSON.parse(fs.readFileSync(path.join(FIX, 'snapshot-full.json'), 'utf8')), gid = full.games.find(g => g.state === 'in').id, pre = full.games.find(g => g.state === 'pre' && g.mine);
+  const box = `.gcast[data-gcg="${gid}"]`;
+  const res = run([
+    { send: 'snapshot-full.json' },
+    { click: `#games .gc[data-gid="${gid}"]` },
+    { exists: `${box} canvas.gcfx` },
+    { click: `${box} [data-gst="leaders"]` },
+    { text: { sel: `${box} .gspanel`, includes: ['Passing yards', 'C. Ward', '122', 'J. Gough', '175', 'Sacks', 'None'], notRe: 'undefined|NaN' } },
+    { click: `${box} [data-gst="team"]` },
+    { text: { sel: `${box} .gspanel`, includes: ['Total yards', '148', '236', '3rd down', '2/6', 'Possession', '13:42', 'Yards per play'], notRe: 'undefined|NaN' } },
+    { count: { sel: `${box} .gst-b .a`, min: 8 } },
+    { click: `${box} [data-gst="box"]` },
+    { text: { sel: `${box} .gspanel`, includes: ['PASSING', 'C/ATT', 'C. Ward', '11/18'], notRe: 'undefined|NaN' } },
+    { click: `${box} [data-gsb="h"]` },
+    { text: { sel: `${box} .gspanel`, includes: ['J. Wills', 'TGTS'] } },
+    { click: `${box} [data-gst="scoring"]` },
+    { text: { sel: `${box} .gspanel`, includes: ['1ST QUARTER', '2ND QUARTER', '44 Yd Field Goal', 'Stats from ESPN'], notRe: 'undefined|NaN' } },
+    { theme: 'light' },
+    { click: `${box} [data-gst="team"]` },
+    { exists: `${box} .gst` },
+    { click: `${box} [data-gst="cast"]` },
+    { exists: `${box} canvas.gcfx` },
+    { theme: 'dark' },
+    ...(pre ? [{ click: `#games [data-gid="${pre.id}"]` }, { click: `.gcast[data-gcg="${pre.id}"] [data-gst="team"]` }, { text: { sel: `.gcast[data-gcg="${pre.id}"] .gspanel`, includes: ['once the game starts'] } }, { click: `.gcast[data-gcg="${pre.id}"] [data-gst="cast"]` }] : [])
+  ]);
+  expectClean(res);
+});
+
 test('SH-11: a player page says how much each prop line has traded, and tags a line with no trades yet', () => {
   const full = JSON.parse(fs.readFileSync(path.join(FIX, 'snapshot-full.json'), 'utf8'));
   const p = full.me.S.find(x => x.g.state === 'PRE' && (full.propsById[x.id] || []).some(it => it.ladder.some(r => r.vol === 0)));

@@ -8,6 +8,8 @@ contextBridge.exposeInMainWorld('fl', {
   onData: cb => ipcRenderer.on('data', (_e, d) => cb(d)),
   refresh: () => ipcRenderer.invoke('refresh'),
   drive: (g, id) => ipcRenderer.invoke('drive', g, id),
+  // gstats(gid): leaders, team stats, box score and scoring plays of one game (ESPN's summary); { pre: true } before kickoff, null when unread.
+  gstats: g => ipcRenderer.invoke('gstats', g),
   focus: tid => ipcRenderer.invoke('focus', tid),
   gamelog: id => ipcRenderer.invoke('gamelog', id),
   mhist: t => ipcRenderer.invoke('mhist', t),
