@@ -4,7 +4,7 @@
    Field frame: x = 0..100 yards from the away goal line (left), v = 0 (far sideline) .. 1 (near sideline).
    Play animations are choreographed from ESPN play-by-play (start/end spot, type, text); there is no tracking data. */
 
-import { kind, toOff, yardLine, playKey, newPlay } from './gcplay.js';
+import { kind, toOff, yardLine, playKey, newPlay, EZ_SPAN, EZ_GAP, ezLayout } from './gcplay.js';
 
 const LW = 1000, FW = 53.33;
 const VIEW = { big: { H: 420, hz: -640.5, k: 1040.5, lift: 100 }, mini: { H: 300, hz: -491, k: 777, lift: 76 } }; // logical height + perspective per canvas size
@@ -225,6 +225,33 @@ function logo(url) {
   return i.ok ? i : null;
 }
 
+// The ink box of a string at the current font, from an alphabetic baseline and a left-aligned origin: what is painted, not
+// the advance box, so a label can be centred on its letters whatever font the machine falls back to.
+function ink(c, s) {
+  const t = c.measureText(s), n = v => Number.isFinite(v) ? v : 0;
+  let l = -n(t.actualBoundingBoxLeft), r = n(t.actualBoundingBoxRight), up = n(t.actualBoundingBoxAscent), dn = n(t.actualBoundingBoxDescent);
+  if (!(r > l)) { l = 0; r = t.width; } // a blank string or a missing metric: fall back to the advance
+  return { l, r, up, dn, adv: t.width };
+}
+// End zone name (Sky Cam), centred between the end line and the goal line and between the sidelines. Each letter is laid on
+// the turf at its own spot, so the name follows the perspective of the field instead of taking the scale of the middle of
+// the end zone for its whole length. "Centred between the sidelines" is meant as it looks: the far half of the field is
+// drawn shorter, so the name sits where the gap to the far sideline and the gap to the near one are the same on screen.
+function ezName(c, name, yd, dir, col) {
+  const ch = Array.from(name.trim()); if (!ch.length) return;
+  c.save(); c.font = '800 7.4px ' + S.font; c.textAlign = 'left'; c.textBaseline = 'alphabetic'; c.fillStyle = col; c.globalAlpha = .95;
+  const box = ink(c, name), g = ch.map(x => ink(c, x)), L = ezLayout(g, EZ_SPAN, EZ_GAP), y = (box.up - box.dn) / 2;
+  const h = L.w / 2 / FW, y0 = P(yd, 0).gy, y1 = P(yd, 1).gy; let lo = h, hi = 1 - h;
+  for (let i = 0; i < 24 && hi > lo; i++) { const m = (lo + hi) / 2; if (P(yd, m - h).gy - y0 < y1 - P(yd, m + h).gy) lo = m; else hi = m; }
+  const mid = (lo + hi) / 2;
+  ch.forEach((x, i) => { if (x.trim()) onTurf(c, yd, mid + dir * L.at[i] / FW, 0, dir, () => { c.scale(L.sx, 1); c.fillText(x, -g[i].adv / 2, y); }); });
+  c.restore();
+}
+// text centred on its ink at (x, y), both ways
+function inkText(c, s, x, y) {
+  c.save(); c.textAlign = 'left'; c.textBaseline = 'alphabetic'; const b = ink(c, s); c.fillText(s, x - (b.l + b.r) / 2, y + (b.up - b.dn) / 2); c.restore();
+}
+
 function drawField(c, m, K) {
   c.clearRect(0, 0, LW, G.H);
   if (S.persp) { const a = P(-10, 1), b = P(110, 1); c.fillStyle = dark ? 'rgba(0,0,0,.45)' : 'rgba(16,21,28,.16)'; c.beginPath(); c.ellipse(500, a.y + 7, (b.x - a.x) / 2, 13, 0, 0, 7); c.fill(); }
@@ -234,14 +261,7 @@ function drawField(c, m, K) {
     const g = c.createLinearGradient(0, P(0, 0).y, 0, P(0, 1).y); g.addColorStop(0, 'rgba(0,0,0,.26)'); g.addColorStop(.55, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(255,255,255,.05)');
     quad(c, -10, 110, g);
     // end zones painted like the real thing: white border, team name along the end line, in perspective
-    [[-5, 0, -1], [105, 1, 1]].forEach(z => {
-      const T = z[1] ? m.home : m.away, name = String(T.name || T.ab || '').toUpperCase();
-      onTurf(c, z[0], .5, 0, z[2], () => {
-        c.font = '800 7.4px ' + S.font; c.textAlign = 'center'; c.textBaseline = 'middle';
-        const w = c.measureText(name).width, sx = Math.min(1.5, 44 / Math.max(1, w));
-        c.scale(sx, 1); c.fillStyle = K[z[1]].ezt; c.globalAlpha = .95; c.fillText(name, 0, .4);
-      });
-    });
+    [[-5, 0, -1], [105, 1, 1]].forEach(z => { const T = z[1] ? m.home : m.away; ezName(c, String(T.name || T.ab || '').toUpperCase(), z[0], z[2], K[z[1]].ezt); });
     const lg = logo(m.home.logo);
     if (lg) onTurf(c, 50, .5, 1, 0, () => { c.globalAlpha = dark ? .5 : .62; c.drawImage(lg, -7, -7, 14, 14); });
   }
@@ -268,7 +288,7 @@ function goalposts(c) {
 function retroText(c, m, K) {
   c.textAlign = 'center'; c.textBaseline = 'middle';
   for (let y = 10; y < 100; y += 10) { const n = String(y > 50 ? 100 - y : y); [.83, .17].forEach(v => { const k = P(y, v); c.fillStyle = pal.num; c.font = '400 ' + 4 * U + 'px ' + S.font; c.fillText(n, k.x, k.y); }); }
-  [[-5, 0, -1], [105, 1, 1]].forEach(z => { const k = P(z[0], .5), T = z[1] ? m.home : m.away; c.save(); c.translate(k.x, k.y); c.rotate(z[2] * Math.PI / 2); c.fillStyle = K[z[1]].ezt; c.font = '400 ' + 5 * U + 'px ' + S.font; c.fillText(String(T.ab || ''), 0, 2); c.restore(); });
+  [[-5, 0, -1], [105, 1, 1]].forEach(z => { const k = P(z[0], .5), T = z[1] ? m.home : m.away; c.save(); c.translate(k.x, k.y); c.rotate(z[2] * Math.PI / 2); c.fillStyle = K[z[1]].ezt; c.font = '400 ' + 5 * U + 'px ' + S.font; inkText(c, String(T.ab || ''), 0, 0); c.restore(); });
 }
 function marks(c, los, fd) {
   if (S.persp) { c.save(); c.shadowBlur = 14; }

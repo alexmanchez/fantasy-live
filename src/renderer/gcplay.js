@@ -55,3 +55,18 @@ export function newPlay(plays, prev) {
   for (let i = n - 2; i >= 0; i--) if (playKey(plays[i]) === prev.last || plays[i].s + '|' + plays[i].e === prev.spot) return n - 1;
   return -1;
 }
+
+// End zone name layout (Sky Cam). glyphs: per letter { adv, l, r } = advance and the left / right edge of its ink from a
+// left-aligned origin, in yards at scale 1. A long name is condensed to fit `span`; a short one is widened (at most 1.5x) and
+// then letter-spaced (at most EZ_GAP yards between letters), as painted end zones are, so it may stay shorter than the span.
+// Returns the horizontal scale, the ink width `w` and the centre of each letter's advance box in yards from the middle of
+// the name: the ink runs from -w/2 to +w/2.
+export const EZ_SPAN = 44, EZ_GAP = 2.4;
+export function ezLayout(glyphs, span, maxGap) {
+  const n = glyphs.length; if (!n) return { sx: 1, w: 0, at: [] };
+  const sum = glyphs.reduce((a, g) => a + g.adv, 0), lsb = glyphs[0].l, rsb = glyphs[n - 1].adv - glyphs[n - 1].r;
+  const nat = Math.max(.01, sum - lsb - rsb), sx = Math.min(1.5, span / nat), gap = n > 1 ? Math.min(maxGap == null ? Infinity : maxGap, (span - nat * sx) / (n - 1)) : 0;
+  const w = nat * sx + gap * (n - 1); let pen = -w / 2 - lsb * sx; const at = [];
+  for (const g of glyphs) { at.push(pen + g.adv * sx / 2); pen += g.adv * sx + gap; }
+  return { sx, w, at };
+}
