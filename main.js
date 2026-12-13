@@ -1801,8 +1801,14 @@ else {
     const wr = session.fromPartition(PART).webRequest;
     if (wr && typeof wr.onBeforeSendHeaders === 'function') wr.onBeforeSendHeaders({ urls: G.LOGO_FILTER }, (d, cb) => {
       const h = d.requestHeaders || {};
-      if (!G.okTeamLogoUrl(d.url) || Object.keys(h).some(k => k.toLowerCase() === 'cookie')) return cb({ requestHeaders: h });
-      espnCookies().then(ck => cb({ requestHeaders: ck && haveCookies(ck) ? { ...h, Cookie: `espn_s2=${ck.s2}; SWID=${ck.swid}` } : h }), () => cb({ requestHeaders: h }));
+      const key = Object.keys(h).find(k => k.toLowerCase() === 'cookie'), had = key ? String(h[key]) : '';
+      if (!G.okTeamLogoUrl(d.url) || /(^|;\s*)espn_s2=/.test(had)) return cb({ requestHeaders: h });
+      espnCookies().then(ck => {
+        if (!ck || !haveCookies(ck)) return cb({ requestHeaders: h });
+        const out = { ...h }; if (key) delete out[key];
+        out.Cookie = `${had ? had + '; ' : ''}espn_s2=${ck.s2}; SWID=${ck.swid}`;
+        cb({ requestHeaders: out });
+      }, () => cb({ requestHeaders: h }));
     });
     session.fromPartition(PART).cookies.on('changed', (_e, c, _cause, removed) => {
       if (c && (c.name === 'espn_s2' || c.name === 'SWID')) ckDirty();
