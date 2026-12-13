@@ -46,7 +46,7 @@ const hasSchedule = proMap => !!proMap && Object.values(proMap).some(t => t && t
 const norm = (w, l, t) => (w + 0.5 * t) / Math.max(1, w + l + t);
 const prettyRule = r => String(r).toLowerCase().replace(/_/g, ' ');
 
-function simulate({ d, liveMs, proMap, log, rng, sims }) {
+function simulate({ d, liveMs, proMap, log, rng, sims, weekly }) {
   const ss = d.settings.scheduleSettings || {}, regN = ss.matchupPeriodCount, N = sims || 10000;
   const cur = (d.status && d.status.currentMatchupPeriod) || d.scoringPeriodId, sp = d.scoringPeriodId;
   const season = d.seasonId || (d.status && d.status.seasonId);
@@ -118,13 +118,22 @@ function simulate({ d, liveMs, proMap, log, rng, sims }) {
   // per-game figure divides by the games left in the NFL schedule. Dividing by the fantasy weeks alone inflated every player, and most
   // of all a player whose bye is still to come.
   const rosEnd = Math.max(lastWk, ...Object.values(proMap).flatMap(t => Object.keys((t && t.games) || {}).filter(w => t.games[w] && t.games[w].length).map(Number)));
+  let nWeekly = 0, nPlayers = 0;
   for (const t of d.teams) for (const e of (t.roster && t.roster.entries) || []) {
     const p = e.playerPoolEntry.player, st = p.stats || [];
     const ros = st.find(x => x.seasonId === Number(season || x.seasonId) && x.scoringPeriodId === 0 && x.statSourceId === 1 && x.statSplitTypeId === 0);
     let games = 0; for (let w = sp; w <= rosEnd; w++) if (!byeIn(p.proTeamId, w)) games++;
-    teams[t.id].players.push({ pos: p.defaultPositionId, ...(Array.isArray(p.eligibleSlots) ? { slots: p.eligibleSlots } : {}), pro: p.proTeamId, per: ros && games ? ros.appliedTotal / games : 0, out: e.lineupSlotId === 21 || OUT_STATUS.has(p.injuryStatus), outNow: OUT_WEEK.has(p.injuryStatus) });
+    // ESPN's own projection for each week still to come (league scoring), from the roster entry itself or from main.js (`weekly`:
+    // { playerId: { week: points } }). A week that has one uses it, so a team's predicted score moves with the matchup of that week;
+    // a week without one falls back to the rest-of-season figure per game.
+    const wk = {};
+    for (const x of st) if (x.seasonId === Number(season || x.seasonId) && x.statSourceId === 1 && x.statSplitTypeId === 1 && x.scoringPeriodId >= sp && typeof x.appliedTotal === 'number') wk[x.scoringPeriodId] = x.appliedTotal;
+    Object.assign(wk, weekly && weekly[p.id]);
+    if (Object.keys(wk).some(w => Number(w) > sp)) nWeekly++;
+    nPlayers++;
+    teams[t.id].players.push({ wk, pos: p.defaultPositionId, ...(Array.isArray(p.eligibleSlots) ? { slots: p.eligibleSlots } : {}), pro: p.proTeamId, per: ros && games ? ros.appliedTotal / games : 0, out: e.lineupSlotId === 21 || OUT_STATUS.has(p.injuryStatus), outNow: OUT_WEEK.has(p.injuryStatus) });
   }
-  const weekMean = (id, wk) => lineupSum(teams[id].players.filter(x => !x.out && !(x.outNow && wk === sp)).map(x => ({ pos: x.pos, slots: x.slots, v: byeIn(x.pro, wk) ? 0 : x.per })), plan);
+  const weekMean = (id, wk) => lineupSum(teams[id].players.filter(x => !x.out && !(x.outNow && wk === sp)).map(x => ({ pos: x.pos, slots: x.slots, v: byeIn(x.pro, wk) ? 0 : typeof x.wk[wk] === 'number' ? x.wk[wk] : x.per })), plan);
   // a week no NFL team plays in (beyond the schedule ESPN published) is not a week of zeros: use the last week that has games and flag the result
   const noGames = wk => !Object.values(proMap).some(t => t && t.games && (t.games[wk] || t.games[String(wk)] || []).length);
   let beyond = false;
@@ -229,7 +238,10 @@ function simulate({ d, liveMs, proMap, log, rng, sims }) {
   let spare = null;
   const randn = () => { if (spare !== null) { const s = spare; spare = null; return s; } let u = 0, v = 0; while (!u) u = rand(); while (!v) v = rand(); const r = Math.sqrt(-2 * Math.log(u)); spare = r * Math.sin(2 * Math.PI * v); return r * Math.cos(2 * Math.PI * v); };
 
-  const acc = ids.map(() => ({ w: 0, l: 0, t: 0, pf: 0, po: 0, bye: 0, fin: 0, champ: 0, seedSum: 0, seeds: new Array(n).fill(0) }));
+  const acc = ids.map(() => ({ w: 0, l: 0, t: 0, pf: 0, po: 0, bye: 0, fin: 0, champ: 0, seedSum: 0, seeds: new Array(n).fill(0), cwN: 0, poW: 0, poL: 0 }));
+  // this week's matchup per simulated season: 1 won, 0 lost or tied, -1 no matchup this week. It splits the playoff odds into "with a win"
+  // and "with a loss" (standings row `now`), which is what explains a team below the cut line beside a better-looking record.
+  const cw = new Int8Array(n).fill(-1);
   const order = bracketOrder(B || 2);
   // Leagues that reseed re-pair the survivors after every round, best remaining seed against the worst. rank(t) is the team's seed position.
   const reseed = !!ss.playoffReseed;
@@ -249,13 +261,15 @@ function simulate({ d, liveMs, proMap, log, rng, sims }) {
       const h = ix[f.h], a = ix[f.a], hs = f.hm + f.hsd * randn(), as = f.am + f.asd * randn();
       PF[h] += hs; PF[a] += as;
       if (hs > as) { W[h]++; L[a]++; } else if (hs < as) { W[a]++; L[h]++; } else { T[h]++; T[a]++; }
+      if (f.wk === cur) { cw[h] = hs > as ? 1 : 0; cw[a] = as > hs ? 1 : 0; }
     }
     const seeds = postSeason ? seed0 : divFirst(ids.map((id, i) => i).sort(cmp));
     for (let i = 0; i < n; i++) { const a = acc[i]; a.w += W[i]; a.l += L[i]; a.t += T[i]; a.pf += PF[i]; }
     seeds.forEach((tm, i) => { acc[tm].seeds[i]++; acc[tm].seedSum += i + 1; });
     if (!R) { if (nPO === 1) acc[seeds[0]].po++; acc[seeds[0]].champ++; continue; }   // no playoffs (or one team): the best record takes the title
     const P = seeds.slice(0, nPO);
-    P.forEach(tm => { acc[tm].po++; });
+    P.forEach(tm => { acc[tm].po++; if (cw[tm] === 1) acc[tm].poW++; else if (cw[tm] === 0) acc[tm].poL++; });
+    for (let i = 0; i < n; i++) if (cw[i] === 1) acc[i].cwN++;
     let cr = order.map(s => s <= nPO ? P[s - 1] : -1);
     if (reseed) P.forEach((tm, i) => { rk[tm] = i; });
     for (let r = 0; r < R; r++) {
@@ -272,7 +286,10 @@ function simulate({ d, liveMs, proMap, log, rng, sims }) {
     acc[cr[0]].champ++;
   }
   const standings = ids.map((id, i) => { const a = acc[i]; return { id, name: teams[id].name, logo: teams[id].logo, w: teams[id].w, l: teams[id].l, t: teams[id].t, pf: teams[id].pf, pa: teams[id].pa, gb: teams[id].gb, streak: teams[id].streak,
-    projW: a.w / N, projL: a.l / N, projT: a.t / N, projPF: a.pf / N, po: a.po / N, bye: a.bye / N, fin: a.fin / N, champ: a.champ / N, seed: a.seedSum / N, seedDist: a.seeds.map(x => x / N) }; })
+    projW: a.w / N, projL: a.l / N, projT: a.t / N, projPF: a.pf / N, po: a.po / N, bye: a.bye / N, fin: a.fin / N, champ: a.champ / N, seed: a.seedSum / N, seedDist: a.seeds.map(x => x / N),
+    // `now`: this week's matchup while the regular season runs. p = chance to win it, poW / poL = chance to make the playoffs with a win /
+    // with a loss (null when that side never happened in the simulation, as in a decided game).
+    ...(!postSeason && R && cw[i] >= 0 ? { now: { p: a.cwN / N, poW: a.cwN ? a.poW / a.cwN : null, poL: N - a.cwN ? a.poL / (N - a.cwN) : null } } : {}) }; })
     // ordered by average simulated seed, the same rule the simulation seeds by (record, then points for, inside each simulated season).
     // Ordering by the average record instead put a team the simulation almost always seeds in the field below the cut line, and the
     // bracket then took a different six teams than the playoff column.
@@ -306,7 +323,7 @@ function simulate({ d, liveMs, proMap, log, rng, sims }) {
   }
   const weeks = {}; for (const f of future) (weeks[f.wk] = weeks[f.wk] || []).push(f);
   const sdv = ids.map((id, i) => sdOf[i]);
-  return { ...base, ...(beyond ? { degraded: 'playoff weeks beyond the NFL schedule' } : {}), ...(complete && bracket ? { complete: true } : {}), assumptions: ASSUMPTIONS, sims: N, sd: Math.round(sdv.reduce((a, b) => a + b, 0) / n), sdMin: Math.round(Math.min(...sdv)), sdMax: Math.round(Math.max(...sdv)), sdTeams: sdKnown, roundLen, lastWk, standings, weeks, bracket };
+  return { ...base, ...(beyond ? { degraded: 'playoff weeks beyond the NFL schedule' } : {}), ...(complete && bracket ? { complete: true } : {}), assumptions: ASSUMPTIONS, mktN: (liveMs || []).reduce((t, m) => t + ((m.h && m.h.mktN) || 0) + ((m.a && m.a.mktN) || 0), 0), weekly: nPlayers > 0 && nWeekly >= nPlayers / 2, sims: N, sd: Math.round(sdv.reduce((a, b) => a + b, 0) / n), sdMin: Math.round(Math.min(...sdv)), sdMax: Math.round(Math.max(...sdv)), sdTeams: sdKnown, roundLen, lastWk, standings, weeks, bracket };
 }
 
 // "Standings if this week plays out": W-L-T of every team after the live matchups finish as projected. Only regular-season weeks.

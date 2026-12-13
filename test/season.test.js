@@ -418,3 +418,36 @@ test('CO-15: playoffTeamCount 0 is a league without playoffs: no bracket, title 
   const missing = league(); delete missing.settings.scheduleSettings.playoffTeamCount;
   assert.strictEqual(sim(missing).nPO, 6, 'only a missing count defaults to 6');
 });
+
+// The playoff odds split by this week's matchup (standings row `now`): it is what explains a team below the cut line whose average
+// record looks as good as a team's above it.
+test('playoff odds split by this week\'s result add up to the playoff odds', () => {
+  const Z = sim(league());
+  const rows = Z.standings.filter(r => r.now);
+  assert.ok(rows.length > 0, 'teams with a matchup this week carry `now`');
+  for (const r of rows) {
+    const { p, poW, poL } = r.now;
+    assert.ok(p >= 0 && p <= 1);
+    const total = p * (poW == null ? 0 : poW) + (1 - p) * (poL == null ? 0 : poL);
+    assert.ok(Math.abs(total - r.po) < 1e-9, `${r.name}: ${total} vs ${r.po}`);
+    if (poW != null && poL != null) assert.ok(poW >= poL - 0.05, 'a win never hurts by more than noise');
+  }
+});
+
+// Each week still to come is scored from ESPN's projection for that week when there is one (roster stats or `weekly` from main.js).
+test('a week with its own projection uses it; a week without one keeps the rest-of-season figure per game', () => {
+  const d = league(), base = sim(d);
+  const wkOf = (Z, wk, id) => { const f = Z.weeks[wk].find(x => x.h === id || x.a === id); return f.h === id ? f.hm : f.am; };
+  const wks = Object.keys(base.weeks).map(Number).sort((a, b) => a - b), w2 = wks[1], w3 = wks[2];
+  assert.strictEqual(base.weekly, false);
+  // every player of team 1 is projected for 1 point in week w2 only
+  const weekly = Object.fromEntries(d.teams[0].roster.entries.map(e => [e.playerPoolEntry.player.id, { [w2]: 1 }]));
+  const Z = sim(d, { weekly });
+  assert.ok(wkOf(Z, w2, 1) < wkOf(base, w2, 1) / 4, `${wkOf(Z, w2, 1)} vs ${wkOf(base, w2, 1)}`);
+  assert.strictEqual(wkOf(Z, w3, 1), wkOf(base, w3, 1));
+  assert.strictEqual(wkOf(Z, w2, 2), wkOf(base, w2, 2));
+  // the same projection inside the roster entry's own stats
+  const d2 = league();
+  for (const e of d2.teams[0].roster.entries) e.playerPoolEntry.player.stats.push({ seasonId: 2026, scoringPeriodId: w2, statSourceId: 1, statSplitTypeId: 1, appliedTotal: 1 });
+  assert.strictEqual(wkOf(sim(d2), w2, 1), wkOf(Z, w2, 1));
+});

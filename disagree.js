@@ -92,4 +92,23 @@ function swapView(bench, starter) {
   return trusted(bench && bench.mkt) && trusted(starter && starter.mkt) ? r1(bench.mkt.mean - starter.mkt.mean) : null;
 }
 
-module.exports = { gap, why, swaps, swapView, trusted, T };
+// The season simulation's view of this week's matchups: a starter who has not kicked off counts with the market-implied projection
+// when the market number can carry it (trusted(): the same gate as a flagged gap), otherwise with ESPN's as before. Players in
+// progress or final are never touched (points so far + ESPN's projection for the time left). mktOf(player) returns the market
+// projection ({ mean, quality, tdOnly, mktShare }) or null. Returns new matchup objects; each side gets mktN (players switched).
+function simSides(ms, mktOf) {
+  const side = s => {
+    if (!s) return s;
+    let d = 0, n = 0;
+    for (const p of s.S || []) {
+      if (!p || p.out || !p.g || p.g.state !== 'PRE' || p.pos === 'K' || p.pos === 'D/ST') continue;
+      const m = mktOf(p);
+      if (!trusted(m)) continue;
+      d += m.mean - (Number(p.live) || 0); n++;
+    }
+    return { ...s, live: s.live + d, mktN: n };
+  };
+  return (ms || []).map(m => ({ ...m, h: side(m.h), a: side(m.a) }));
+}
+
+module.exports = { gap, why, swaps, swapView, simSides, trusted, T };

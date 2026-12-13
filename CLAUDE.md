@@ -80,7 +80,8 @@ Main process (repo root):
 - `disagree.js` — market vs ESPN: `gap()` gives each player `dis` (market-implied projection minus ESPN's, league scoring, only before
   kickoff) and flags it at 2 points and 15% of ESPN's number when the market projection can carry it (quality good, not touchdown-only,
   at least half of the points priced; `big` at 4 points and 25%); `swaps()` / `swapView()` add the market's side to the lineup alerts
-  (`mktswap`, `swap.mktD`). Kalshi's Sleeper-scored fantasy-points line is never part of it. `acclog.js` — "who was closer": the last
+  (`mktswap`, `swap.mktD`); `simSides()` gives the season simulation this week's matchups with the market projection for every league starter
+  who has not kicked off and passes the same gate (`simMarket` in main.js, props of other games on the slow schedule; `season.mktN`). Kalshi's Sleeper-scored fantasy-points line is never part of it. `acclog.js` — "who was closer": the last
   reading before kickoff per player (roster and free agents), settled against the points scored once the game is final, kept in
   `accuracy.json` (written at most every 30 s, off the tick); `snap.acc` is the season scorecard. Both pure, `test/disagree.test.js`.
 - `gamestats.js` — game stats tabs: `parse(summary, game)` turns ESPN's game summary (the one `boxFor` already reads) into leaders, team stats
@@ -91,7 +92,10 @@ Main process (repo root):
   the live D/ST model in `dstproj.js`. ESPN's own team projection is a separate number, always labelled ESPN's. Tested by `test/freeagents.test.js`.
 - `seasonsim.js` — season Monte Carlo (any playoff size or none, ties, divisions: winners seeded first, multi-week matchups and rounds from
   `scheduleSettings.matchupPeriods`, real playoff results and scores once played, a complete season after the final), week-in-progress standings,
-  game-log rows, K and D/ST breakdowns. Pure, tested by `test/season.test.js`.
+  game-log rows, K and D/ST breakdowns. Each week still to come is scored from ESPN's projection for that week (`weekly`, fetched by
+  `weeklyProj` in main.js: kona_player_info with `filterIds` of the rostered players, every 10 min), else the rest-of-season figure per game.
+  A standings row carries the average record (`projW`, shown to one decimal, never rounded to a whole record) and `now` (chance to win this
+  week's matchup, playoff odds with a win / with a loss). Pure, tested by `test/season.test.js`.
 - `preload.js` — exposes `window.fl` (onData, refresh, focus, login, logout, getCfg, setCfg, player, gamelog, faopen, faview, mhist, history, drive, gstats, fullscreen, open).
   `faopen(id | null)` opens / closes a free agent's page (`snap.faPlayer`); `faview()` says the Free agents tab or such a page is on screen
   (sent when it comes up and once a minute while it stays up).
