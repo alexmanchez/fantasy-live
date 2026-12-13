@@ -1,7 +1,7 @@
 /* Sidebar game cards, the small SVG field, field position (spot), Kalshi live-data helpers and the Around the NFL list. */
 
 import { setH, $, esc, f1, BALL, half, sgn, ORD, RB, pct, isDelayed, delayedH, clockQ } from './core.js';
-import { S, viewingOther } from './state.js';
+import { S, viewingOther, selGame, view } from './state.js';
 import { gcField } from './gamecast.js';
 import { DRAG, gameOrder } from './layout.js';
 import { GC } from './gcengine.js';
@@ -95,17 +95,17 @@ export function field(g) {
   return s + '</svg>';
 }
 
-// Kalshi-implied spread and final score: medians of the Kalshi ladders (main.js linesCached), margin = home minus away, to half a point.
-function klineRows(L, live) {
-  if (!L || (L.margin == null && L.away == null && L.total == null)) return '';
-  const cell = (t, fav) => `<span class="px${fav ? ' fav' : ''}"><b>${t}</b></span>`;
-  const fh = L.margin != null && Math.round(L.margin * 2) > 0, fa = L.margin != null && Math.round(L.margin * 2) < 0;
+// Kalshi-implied spread and total: medians of the Kalshi ladders (main.js linesCached), margin = home minus away, to half a point.
+// One caption line under the win-chance rows; the full lines (implied points per team, Polymarket's own spread and total) are in the
+// Markets table of the game.
+function klineRows(L, live, g) {
+  if (!L || (L.margin == null && L.total == null)) return '';
   const old = isDelayed(L.asOf, S && S.t, 'lines', live);
   const tip = `Median of Kalshi's spread and total markets, to half a point${old ? '; these prices have stopped updating for now' : ''}${live && L.clamped ? '; raised to the live score' : ''}. Not a posted line.`;
-  const lbl = t => termH(t, tip, `src impl${old ? ' stale' : ''}`);
-  return (L.margin != null ? `${lbl('IMPLIED SPREAD')}${cell(sgn(L.margin), fa)}${cell(sgn(-L.margin), fh)}` : '')
-    + (L.away != null ? `${lbl(live ? 'IMPLIED FINAL' : 'IMPLIED PTS')}${cell(half(L.away), fa)}${cell(half(L.home), fh)}` : L.total != null ? `${lbl('IMPLIED TOTAL')}<span class="px" style="grid-column:span 2;justify-content:center"><b>${half(L.total)}</b></span>` : '')
-    + `<span class="mcap" style="grid-column:1/-1">Kalshi median${old ? ' · ' + delayedH(true) : ''}</span>`;
+  const m2 = L.margin != null ? Math.round(L.margin * 2) : null;
+  const sp = m2 == null ? '' : m2 === 0 ? 'Spread <b>even</b>' : `Spread <b>${esc(m2 > 0 ? g.home.ab : g.away.ab)} ${sgn(-Math.abs(L.margin))}</b>`;
+  const tot = L.total != null ? `Total <b>${half(L.total)}</b>` : '';
+  return `<span class="mcap mline${old ? ' stale' : ''}" style="grid-column:1/-1">${[sp, tot].filter(Boolean).join(' · ')} · ${termH('Kalshi median', tip, 'impl')}${old ? ' ' + delayedH(true) : ''}</span>`;
 }
 // Odds cell: a faint fill as wide as the win chance; the favorite's fill is tinted, the underdog's is neutral.
 function oddsCell(p, inner, cls = '') {
@@ -204,7 +204,7 @@ function marketRows(g, live) {
       <span class="src" title="Kalshi fair price (midpoint of bid and ask); the arrow is the change vs 24 hours ago">KALSHI${delayedH(kOld)}</span>${oddsCell(fairOf(k && k.away).p, kpx(k && k.away), kS)}${oddsCell(fairOf(k && k.home).p, kpx(k && k.home), kS)}
       <span class="src" title="Polymarket fair price">POLY${delayedH(pOld)}</span>${oddsCell(pmSide(pm, 'away').p, `<span>${chanceH(pmSide(pm, 'away'))}</span>`, pS)}${oddsCell(pmSide(pm, 'home').p, `<span>${chanceH(pmSide(pm, 'home'))}</span>`, pS)}
       ${ew != null ? `<span class="src">ESPN</span>${oddsCell(1 - ew, `<b>${pct(1 - ew)}</b>`)}${oddsCell(ew, `<b>${pct(ew)}</b>`)}` : ''}
-      ${klineRows(k && k.lines, live)}
+      ${klineRows(k && k.lines, live, g)}
     </div>`;
 }
 // A live game. dense = the compact multi-game card: score, clock, down and distance, the small field, the last play in full and my players.
@@ -216,6 +216,8 @@ function gameCard(g0, dense) {
   const ballA = sp && sp.possAway ? '<span class="poss" title="Has the ball">●</span>' : '', ballH = sp && sp.possHome ? '<span class="poss" title="Has the ball">●</span>' : '';
   const net = bg ? bg.net : 0, sumRem = a => a.reduce((t, p) => t + Math.max(0, p.rem || 0), 0);
   const myRem = bg ? sumRem(bg.me) : 0, opRem = bg ? sumRem(bg.op) : 0;
+  // the game on show in GameCast has its field there: its card here carries none (a compact card always keeps its small one)
+  const here = !dense && view === 'match' && selGame === g.id && !!document.getElementById('gcfx-g' + g.id);
   const other = viewingOther(d), A = other ? esc(d.me.name) : 'you', B = other ? esc(d.op.name) : 'opp';
   return `<div class="gc ${live ? 'live' : ''}${dense ? ' dense' : ''} clk2" ${RB} data-gid="${esc(g.id)}" aria-label="${esc(`${g.away.ab} ${g.away.score}, ${g.home.ab} ${g.home.score}, ${clockQ(g.detail)}. Open this game`)}">
     <div class="row">
@@ -224,7 +226,7 @@ function gameCard(g0, dense) {
       <div class="t r"><img src="${esc(g.home.logo)}" alt=""><div><div class="ab">${ballH}${esc(g.home.ab)}</div><div class="rec">${esc(g.home.rec)}</div></div><div class="sc" style="margin-right:auto">${g.state === 'pre' ? '' : g.home.score}</div></div>
     </div>
     ${live && (g.sit.dd || g.sit.red || K) ? `<div class="dd"><span><b>${esc(g.sit.dd)}</b>${K && K.review ? ' <span class="rz">UNDER REVIEW</span>' : ''}</span><span>${g.sit.red ? '<span class="rz">RED ZONE</span> ' : ''}${K && !dense ? `<span class="tos" title="Timeouts left: ${esc(g.away.ab)} ${K.toA ?? '?'}, ${esc(g.home.ab)} ${K.toH ?? '?'}">${toDots(g.away.ab, K.toA)} ${toDots(g.home.ab, K.toH)}</span>` : ''}</span></div>` : '<div class="gap8"></div>'}
-    ${live ? gcField(g.id, g, null, true) : field(g)}
+    ${live ? (here ? '' : gcField(g.id, g, null, true)) : field(g)}
     ${dense ? '' : marketRows(g, live)}
     ${live && g.sit.last ? `<div class="lp" title="${esc(g.sit.last)}">Last play: ${esc(String(g.sit.last).trim())}</div>` : ''}
     ${playerChips(bg)}

@@ -25,6 +25,7 @@ export function setView(v) {
   if (v === 'season' && S) renderSeason();
   if (v === 'fa') renderFA();
   window.scrollTo(0, 0);
+  { const c = $('content'); if (c) c.scrollTop = 0; }   // in the command center the content area scrolls, not the window
   if (v === 'match' && S) renderMarket();
 }
 
