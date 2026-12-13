@@ -37,14 +37,7 @@
     ],
     "artifactName": "Fantasy-Live-Setup-${version}.${ext}",
     "win": {
-      "target": [
-        {
-          "target": "nsis",
-          "arch": [
-            "x64"
-          ]
-        }
-      ],
+      "target": [{ "target": "nsis", "arch": ["x64"] }],
       "icon": "build/icon.ico"
     },
     "nsis": {
@@ -55,14 +48,7 @@
       "shortcutName": "Fantasy Live"
     },
     "mac": {
-      "target": [
-        {
-          "target": "dmg",
-          "arch": [
-            "universal"
-          ]
-        }
-      ],
+      "target": [{ "target": "dmg", "arch": ["universal"] }],
       "icon": "build/icon.png",
       "category": "public.app-category.sports",
       "identity": "-",
