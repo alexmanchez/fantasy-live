@@ -445,14 +445,16 @@ test('error then healthy: the banner appears and then clears', () => {
   expectClean(res);
 });
 
-test('u2: viewing another matchup shows the bar, team-name wording and a back button', () => {
+test('u2: viewing another matchup shows no "Viewing" bar, team-name wording and a way back in the strip', () => {
   const res = run([
     { send: 'u2-viewing.json' },
-    { text: { sel: '#viewing', includes: ['Viewing', OP, 'Back to my matchup'] } },
+    { absent: '#viewing .vbar' },
+    { text: { sel: '#strip .mc-back', includes: ['My matchup'] } },
+    { eval: `document.querySelector('#strip .mc-back').dataset.mu === document.querySelector('#strip .mc.mine').dataset.mu` },
     { text: { sel: '#gTitle', includes: [ME + "'s games"] } },
     { text: { sel: '#insights', includes: [ME], notRe: '\byou\b|\byour\b' } },
     { send: 'snapshot-live.json' },
-    { absent: '#viewing .vbar' },
+    { absent: '#strip .mc-back' },
     { text: { sel: '#gTitle', includes: ['Your games'] } }
   ]);
   expectClean(res);
@@ -542,7 +544,7 @@ test('SW-05: a team\'s projected total is one number everywhere, and ESPN\'s is 
   const res = run([
     { send: 'd-four-live.json', set: { 'me.live': 111.1, 'me.espn': 99.9, 'league.3.a.live': 111.1 } },
     { text: { sel: '#hero', includes: ['Projected 111.1'] } },
-    { eval: `/ESPN projects 99\\.9/.test(document.querySelector('#hero .sb-pjl').dataset.pop)` },   // ESPN's own number, under ESPN's name, behind "Projected"
+    { eval: `/ESPN 99\\.9/.test(document.querySelector('#hero .sb-pjl').dataset.pop)` },   // ESPN's own number, under ESPN's name, behind "Projected"
     { text: { sel: '#h2h tr.tot', includes: ['Projected 111.1'] } },
     { text: { sel: '#league', includes: ['projected 111.1'] } },
     { text: { sel: '#hero', re: 'Projected', notRe: 'time-weighted|Projected 99\\.9' } }
@@ -905,7 +907,8 @@ test('DS-01 / DS-02 / DS-11: at 1280x720 the scorebug is about 132 px, lineup ro
     { size: '1280x720' },
     { send: 'd-four-live.json', mut: FEED_MINE },
     { eval: `(() => { const h = document.getElementById('hero').offsetHeight; return h >= 110 && h <= 140; })()` },
-    { text: { sel: '#hero', includes: ['TRAIL BY 17.9', '4 playing', '2 playing', 'Projected 107.2', 'Win chance', '31%', 'ESPN', 'Scorer A', 'Q2 4:12', 'Week 12'] } },
+    { text: { sel: '#hero', includes: ['−17.9', '4 playing', '2 playing', 'Projected 107.2', 'Win chance', '31%', 'ESPN', 'Scorer A', 'Q2 4:12', 'Week 12'], notRe: 'TRAIL|LEAD BY' } },
+    { eval: `document.querySelector('#hero .sb-mid .sb-mg').getAttribute('aria-label') === 'Trailing by 17.9'` },   // the words stay for screen readers
     { absent: '#hero .dots' },
     { eval: `${ROWS}.length >= 10 && ${ROWS}.every(r => Math.abs(r.offsetHeight - 44) <= 1)` },
     { eval: `${ROWS}.filter(r => r.getBoundingClientRect().bottom <= innerHeight - 44).length >= 5` },
@@ -913,7 +916,7 @@ test('DS-01 / DS-02 / DS-11: at 1280x720 the scorebug is about 132 px, lineup ro
     { eval: HEADER_WHOLE },
     { eval: `(window.scrollTo(0, 900), true)` },
     { eval: `document.body.classList.contains('sbstuck') && Math.abs(document.querySelector('#hero .sbmini').getBoundingClientRect().top - document.querySelector('.top').offsetHeight) <= 1` },
-    { text: { sel: '#hero .sbmini', includes: ['107.2', 'TRAIL 17.9', '125.1', '31%'] } },
+    { text: { sel: '#hero .sbmini', includes: ['107.2', '−17.9', '125.1', '31%'] } },
     // the section bar sits flush under the stuck scorebug (no gap) and is opaque in both themes, so rows never show through it
     { eval: SECNAV_FLUSH }, { theme: 'light' }, { eval: SECNAV_FLUSH }, { theme: 'dark' },
     { eval: `(window.scrollTo(0, 0), true)` },
@@ -929,7 +932,7 @@ test('DS-02: the scorebug row of the last change is absent until something happe
     { send: 'd-four-live.json', mut: `Object.assign(s.feed[0], { mine: true, tid: s.me.id, catchup: true, play: '' });` },
     { absent: '#hero .sb-r4' },
     { send: 'snapshot-final.json' },
-    { text: { sel: '#hero', includes: ['LOST BY 17.9', 'FINAL'], notRe: 'Projected' } }
+    { text: { sel: '#hero', includes: ['LOST −17.9', 'FINAL'], notRe: 'Projected' } }
   ]);
   expectClean(res);
 });
@@ -1169,4 +1172,24 @@ test('player page: a failed bio or game log shows a plain line, no Retry button,
     { calls: { ch: 'gamelog', n: 2 } }
   ]);
   expectClean(res);
+});
+
+test('the standings card fits its card at 1280 and 1920, with short headers and one full-row tint on my row', () => {
+  const fit = `(() => { const c = document.getElementById('standings'), t = c.querySelector('table.stw'), cr = c.getBoundingClientRect(), tr = t.getBoundingClientRect(); const cells = [...t.querySelectorAll('tr.me-row td')]; return tr.right <= cr.right - 15 && [...t.querySelectorAll('thead th')].map(x => x.textContent).join('|') === '#|Team|Now|Proj|PF|PA' && cells.length === 6 && cells.every(x => getComputedStyle(x).backgroundColor !== 'rgba(0, 0, 0, 0)') || 'table right ' + tr.right + ' card right ' + cr.right; })()`;
+  const res = run([
+    { size: '1280x720' }, { send: 'snapshot-full.json' }, { eval: fit },
+    { size: '1920x1080' }, { send: 'snapshot-full.json' }, { eval: fit },
+  ]);
+  assert.ok(res.ok, res.msg);
+});
+
+test('the projection popovers are small tables (ESPN / Market / Likely range), not a paragraph', () => {
+  const res = run([
+    { send: 'snapshot-full.json' },
+    { eval: `(() => { const t = [...document.querySelectorAll('#h2h .lr-pm')].find(x => /^proj 24\\.2/.test(x.textContent)); t.click(); const p = document.getElementById('flpop'); const tx = [...p.querySelectorAll('.popt tr')].map(r => [...r.children].map(c => c.textContent.trim()).join('|')); p.remove; return tx.join(' / ') === '|So far|Rest|Total / ESPN|17.0|7.2|24.2 / Market thin|17.0|10.0|27.0 / Likely range|||18.7–36.8' && p.querySelectorAll('.popn').length === 2 && /Kalshi props \\(TD, Pass yds, Pass TD\\)/.test(p.textContent) || tx.join(' / '); })()` },
+    { eval: `(document.body.click(), !document.getElementById('flpop'))` },
+    { eval: `(() => { const t = [...document.querySelectorAll('#h2h .lr-pm')].find(x => /^proj 13\\.5/.test(x.textContent)); t.click(); const tx = [...document.querySelectorAll('#flpop .popt tr')].map(r => [...r.children].map(c => c.textContent.trim()).join('|')).join(' / '); return tx === '|Projected / ESPN|13.5 / Market|14.0 / Likely range|4.6–25.3' || tx; })()` },
+    { eval: `(() => { document.querySelector('#hero .sb-pjl').click(); const tx = [...document.querySelectorAll('#flpop .popt tr')].map(r => [...r.children].map(c => c.textContent.trim()).join('|')).join(' / '); return /^\\|Projected\\|ESPN\\|Market \\/ You\\|114\\.7\\|111\\.0\\|122\\.3 \\/ Opponent\\|104\\.6\\|112\\.0\\|/.test(tx) || tx; })()` },
+  ]);
+  assert.ok(res.ok, res.msg);
 });
