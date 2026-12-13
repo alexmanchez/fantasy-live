@@ -28,17 +28,21 @@ function cleanLayout(L) {
   }
   return out;
 }
+// 'fl.layout2': the default order of the Matchup page changed in 1.2.3 (standings above "What you need"), so an arrangement saved
+// before that starts over once; the old key is removed.
+const LAY = 'fl.layout2';
 function applyLayout() {
-  const raw = lsGet('fl.layout'); if (raw == null) return;
+  lsDrop('fl.layout');
+  const raw = lsGet(LAY); if (raw == null) return;
   const L = cleanLayout(raw);
-  if (!L || !Object.keys(L).length) { lsDrop('fl.layout'); return; }
-  if (JSON.stringify(L) !== JSON.stringify(raw)) lsSet('fl.layout', L);
+  if (!L || !Object.keys(L).length) { lsDrop(LAY); return; }
+  if (JSON.stringify(L) !== JSON.stringify(raw)) lsSet(LAY, L);
   for (const [cid, ids] of Object.entries(L)) { const c = $(cid); for (const id of ids) c.appendChild($(id)); }
   let n = 0; for (const cid of ['c-left', 'c-right']) { const c = $(cid); if (c) for (const w of c.querySelectorAll(':scope > .wdg')) w.style.order = ++n; }
 }
 function saveLayout() {
   const L = {}; for (const c of document.querySelectorAll('.wcol')) L[c.id] = [...c.querySelectorAll(':scope > .wdg')].map(w => w.id);
-  lsSet('fl.layout', L); applyLayout();
+  lsSet(LAY, L); applyLayout();
 }
 // the element the dragged one should go before; in a grid with several columns (compact multi-game cards) the pointer's x counts too
 function afterEl(container, y, sel, x) {
