@@ -20,6 +20,12 @@ const okLoginUrl = u => { const x = httpsUrl(u); return !!x && hostIn(x.hostname
 const EXTERNAL_DOMAINS = ['espn.com', 'kalshi.com', 'polymarket.com', 'github.com'];
 const okExternalUrl = u => { const x = httpsUrl(u); return !!x && hostIn(x.hostname, EXTERNAL_DOMAINS); };
 
+// A fantasy team's uploaded logo. ESPN serves it only to a signed-in member (401 otherwise) and the page's image request carries no
+// cookies (a cross-site request from the app's file: page), so main.js adds the sign-in cookies to exactly these requests.
+const LOGO_HOST = 'mystique-api.fantasy.espn.com', LOGO_PATH = '/apis/v1/domains/lm/images/';
+const LOGO_FILTER = [`https://${LOGO_HOST}${LOGO_PATH}*`];
+const okTeamLogoUrl = u => { const x = httpsUrl(u); return !!x && x.hostname === LOGO_HOST && x.pathname.startsWith(LOGO_PATH); };
+
 // The main window shows exactly one page: this app's own index.html (query and hash ignored). Any other file: URL, a remote share
 // included, is refused.
 function appPageGuard(dir) {
@@ -35,4 +41,4 @@ const posInt = v => { const n = typeof v === 'string' && /^\d{1,12}$/.test(v) ? 
 const intId = v => { const n = typeof v === 'string' && /^-?\d{1,12}$/.test(v) ? Number(v) : v; return typeof n === 'number' && Number.isSafeInteger(n) && n !== 0 && Math.abs(n) < 1e12 ? n : null; };
 const okKey = v => (typeof v === 'string' || typeof v === 'number') && /^[A-Za-z0-9_-]{1,40}$/.test(String(v)) ? String(v) : null;
 
-module.exports = { okLoginUrl, okExternalUrl, appPageGuard, okTicker, posInt, intId, okKey, LOGIN_DOMAINS, EXTERNAL_DOMAINS };
+module.exports = { okLoginUrl, okExternalUrl, okTeamLogoUrl, LOGO_FILTER, appPageGuard, okTicker, posInt, intId, okKey, LOGIN_DOMAINS, EXTERNAL_DOMAINS };
