@@ -1,7 +1,7 @@
 {
   "name": "fantasy-live",
   "productName": "Fantasy Live",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Live fantasy football game-day viewer",
   "author": "Alex Sanchez",
   "license": "UNLICENSED",
@@ -37,7 +37,14 @@
     ],
     "artifactName": "Fantasy-Live-Setup-${version}.${ext}",
     "win": {
-      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
       "icon": "build/icon.ico"
     },
     "nsis": {
@@ -48,7 +55,14 @@
       "shortcutName": "Fantasy Live"
     },
     "mac": {
-      "target": [{ "target": "dmg", "arch": ["universal"] }],
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "universal"
+          ]
+        }
+      ],
       "icon": "build/icon.png",
       "category": "public.app-category.sports",
       "identity": "-",
