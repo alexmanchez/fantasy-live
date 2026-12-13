@@ -66,14 +66,17 @@ export function consensus(k, pm, kOld, pOld) {
 
 /* Red zone: the live games in which the offense is inside the 20 and somebody of this matchup plays. `games` are the one-source game
    views (games.js mg()), `byGame` the snapshot's players per game. Returns [{ gid, ab (team with the ball), dd, me: [names], op: [names] }]. */
+const RZ_DEF = /^(D\/ST|DST|DEF|DL|DE|DT|LB|DB|CB|S|EDR)$/i;
 export function redZone(games, byGame) {
   const out = [];
   for (const g of games || []) {
     if (!g || g.state !== 'in' || !g.sit || !g.sit.red) continue;
     const bg = byGame && byGame[g.id]; if (!bg) continue;
-    const me = (bg.me || []).map(p => p.n), op = (bg.op || []).map(p => p.n);
-    if (!me.length && !op.length) continue;
     const ab = g.sit.poss == null ? '' : String(g.sit.poss) === String(g.home.id) ? g.home.ab : String(g.sit.poss) === String(g.away.id) ? g.away.ab : '';
+    // only the players this drive can score for or against: the offense with the ball, the defense facing it
+    const inPlay = p => !ab || !p.ab || (RZ_DEF.test(p.pos || '') ? p.ab !== ab : p.ab === ab);
+    const me = (bg.me || []).filter(inPlay).map(p => p.n), op = (bg.op || []).filter(inPlay).map(p => p.n);
+    if (!me.length && !op.length) continue;
     out.push({ gid: g.id, ab, dd: g.sit.dd || '', me, op });
   }
   return out;

@@ -1,5 +1,5 @@
 /* Red-zone strip: one line under the matchup strip while a game with players of the matchup on screen has the offense inside the 20.
-   It says which team has the ball where, and whose players are in that game; selecting it opens the game. An optional short tone
+   It says which team has the ball where, and names the players the drive can score for or against (the offense with the ball, the defense facing it); selecting it opens the game. An optional short tone
    (Settings, off by default; synthesised here, no file) plays once when a game enters the red zone, never for the first snapshot. */
 
 import { setH, $, esc, RB } from './core.js';

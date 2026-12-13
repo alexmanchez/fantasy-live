@@ -68,4 +68,9 @@ test('redZone: live games inside the 20 with players of the matchup, the team wi
   const rows = G.redZone([g('a', true), g('b', true), g('c', true, 'post'), g('c', false), g('z', true)], by);
   assert.deepStrictEqual(rows, [{ gid: 'a', ab: 'BUF', dd: '1st & Goal at MIA 8', me: ['A. One'], op: [] }]);
   assert.deepStrictEqual(G.redZone(null, null), []);
+  // the team with the ball: its offense counts, its D/ST does not; the other team: only its defense
+  const by2 = { a: { me: [{ n: 'Off', ab: 'BUF', pos: 'WR' }, { n: 'Own D', ab: 'BUF', pos: 'D/ST' }], op: [{ n: 'Other RB', ab: 'MIA', pos: 'RB' }, { n: 'Facing D', ab: 'MIA', pos: 'D/ST' }] } };
+  const r2 = G.redZone([g('a', true)], by2);
+  assert.deepStrictEqual([r2[0].me, r2[0].op], [['Off'], ['Facing D']]);
+  assert.deepStrictEqual(G.redZone([g('a', true)], { a: { me: [{ n: 'Own D', ab: 'BUF', pos: 'D/ST' }], op: [] } }), []);
 });
