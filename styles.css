@@ -109,7 +109,8 @@ button.seg.on{background:var(--card2);border-color:var(--ctl);color:var(--tx)}
 .nav{display:inline-flex;gap:4px;margin-left:14px}
 .nav .seg{border:1px solid transparent;font-size:13px;padding:5px 12px;min-height:32px}
 .nav .seg.on{border-color:var(--ctl)}
-.ball-ic{flex:none;width:22px;height:22px;border-radius:6px;background:var(--me-bg) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cellipse cx='12' cy='12' rx='9' ry='5.6' transform='rotate(-35 12 12)' fill='%238b4a1c' stroke='%235a2e10'/%3E%3Cpath d='M8.6 14.6l6.8-5.2M10.4 11.8l1.2 1.4M11.7 10.8l1.2 1.4M13 9.8l1.2 1.4' stroke='%23fff' stroke-width='1.1' stroke-linecap='round'/%3E%3C/svg%3E") center/18px no-repeat;display:inline-block}
+.ball-ic{flex:none;width:22px;height:22px;background:url("src/renderer/img/mark-dark.svg") center/22px no-repeat;display:inline-block}
+:root[data-theme="light"] .ball-ic{background-image:url("src/renderer/img/mark-light.svg")}
 #banner:empty{display:none}
 #banner{margin:12px 20px 0;padding:10px 14px;border-radius:10px;background:var(--warn-box);border:1px solid var(--warn-box-line);color:var(--warn-box-tx)}
 #banner.err{background:var(--alert-box);border-color:var(--alert-box-line);color:var(--alert-box-tx)}
