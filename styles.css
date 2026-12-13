@@ -372,6 +372,9 @@ td.r,th.r{text-align:right}
 .mk .px b{font-size:13px}
 #games .mk .src.impl{white-space:nowrap;line-height:inherit}
 .lp{font-size:12px;color:var(--mut);margin-top:8px;line-height:1.45;overflow-wrap:anywhere}
+/* compact cards: the last play in full (three lines at most); a short window keeps four cards on screen instead (SW-14) */
+.gc.dense .lp{margin-top:6px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+@media (max-height:820px){.gc.dense .lp{display:none}}
 .chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:9px}
 .pc{font-size:12px;padding:3px 8px;border-radius:99px;background:var(--me-bg);color:var(--tx);border:1px solid color-mix(in srgb,var(--me) 55%,transparent);font-variant-numeric:tabular-nums}
 .pc.op{background:var(--opp-bg);border:1px dashed color-mix(in srgb,var(--opp) 70%,transparent)}

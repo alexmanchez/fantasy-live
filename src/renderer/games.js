@@ -207,7 +207,7 @@ function marketRows(g, live) {
       ${klineRows(k && k.lines, live)}
     </div>`;
 }
-// A live game. dense = the compact multi-game card: score, clock, down and distance, the small field and my players.
+// A live game. dense = the compact multi-game card: score, clock, down and distance, the small field, the last play in full and my players.
 function gameCard(g0, dense) {
   const d = S, K = kl(g0);
   const g = mg(g0);
@@ -226,7 +226,7 @@ function gameCard(g0, dense) {
     ${live && (g.sit.dd || g.sit.red || K) ? `<div class="dd"><span><b>${esc(g.sit.dd)}</b>${K && K.review ? ' <span class="rz">UNDER REVIEW</span>' : ''}</span><span>${g.sit.red ? '<span class="rz">RED ZONE</span> ' : ''}${K && !dense ? `<span class="tos" title="Timeouts left: ${esc(g.away.ab)} ${K.toA ?? '?'}, ${esc(g.home.ab)} ${K.toH ?? '?'}">${toDots(g.away.ab, K.toA)} ${toDots(g.home.ab, K.toH)}</span>` : ''}</span></div>` : '<div class="gap8"></div>'}
     ${live ? gcField(g.id, g, null, true) : field(g)}
     ${dense ? '' : marketRows(g, live)}
-    ${!dense && live && g.sit.last ? `<div class="lp" title="${esc(g.sit.last)}">Last play: ${esc(g.sit.last)}</div>` : ''}
+    ${live && g.sit.last ? `<div class="lp" title="${esc(g.sit.last)}">Last play: ${esc(String(g.sit.last).trim())}</div>` : ''}
     ${playerChips(bg)}
     ${!dense && bg && g.state !== 'post' && Math.abs(net) > .2 ? `<div class="sm still" title="Projected fantasy points ${other ? `${esc(d.me.name)}'s players and ${esc(d.op.name)}'s players` : `your players and your opponent's players`} still have left to score in this game. The difference is how much this game should move the matchup from here.">Still to score here: ${A} <b>${f1(myRem)}</b> · ${B} <b>${f1(opRem)}</b> · <b class="${net > 0 ? 'up' : 'dn'}">+${f1(Math.abs(net))} for ${net > 0 ? A : B}</b></div>` : ''}
   </div>`;
