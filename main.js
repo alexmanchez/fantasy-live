@@ -592,6 +592,22 @@ async function weeklyProj(B, d) {
     return weeklyC && weeklyC.key === key ? weeklyC.v : null;
   }
 }
+// This week's matchups as the season simulation sees them (DIS.simSides): every league starter who has not kicked off counts with the
+// market-implied projection (Kalshi props, league scoring) when it passes the gate of the disagreement flags, else ESPN's. Runs when a
+// simulation is launched (every 2 minutes), from cached props only: games outside the focused matchup are polled on the slow schedule
+// (every 5 minutes before kickoff). The projections are memoised on their inputs (MP.projectFull).
+function simMarket(ms, nfl, kal) {
+  try {
+    const byAb = {}; for (const g of nfl || []) { byAb[g.home.ab] = g; byAb[g.away.ab] = g; }
+    const memo = {};
+    return DIS.simSides(ms, p => {
+      const g = p.g.gid ? byAb[p.g.ab] : schedGame(p.g, kal, memo), v = g && g.kalshi && propsCached(g.kalshi.suffix, false, true);
+      const it = v ? pickProps(v, p) : [];
+      if (!it.length) return null;
+      return MP.projectFull(it, { w: scoreW, slot: p.slot, pos: p.pos, act: p.act, proj: p.proj, frac: p.g.frac, a: sxById[p.id] && sxById[p.id].a, pr: sxById[p.id] && sxById[p.id].pr }).r;
+    });
+  } catch (e) { LOG('sim market err', e && e.stack); return ms; }
+}
 async function seasonSim(liveMs) {
   if (!lastH) return null;
   // no NFL schedule (the pro-schedule fetch failed): every week would look like a bye, so keep the previous result and flag it (with none yet, simulate() returns a flagged stub)
@@ -1576,7 +1592,7 @@ async function buildSnapshot() {
     if ((!seasonCache || Date.now() - seasonCache.t > 120000) && !seasonBusy && Date.now() - seasonTried > 20000) {
       seasonBusy = true; seasonTried = Date.now();
       const ep = epoch;
-      seasonSim(F.ms).then(v => { if (v && ep === epoch) seasonCache = v; }).catch(e => { if (Date.now() - (failLogged.season || 0) >= 60000) { failLogged.season = Date.now(); LOG('season err', e && e.message); } }).finally(() => { seasonBusy = false; });
+      seasonSim(simMarket(F.ms, nfl, kal)).then(v => { if (v && ep === epoch) seasonCache = v; }).catch(e => { if (Date.now() - (failLogged.season || 0) >= 60000) { failLogged.season = Date.now(); LOG('season err', e && e.message); } }).finally(() => { seasonBusy = false; });
     }
     snap.season = seasonCache;
     snap.bye = !!(F.myId != null && !realM);

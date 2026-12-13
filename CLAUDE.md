@@ -80,7 +80,8 @@ Main process (repo root):
 - `disagree.js` — market vs ESPN: `gap()` gives each player `dis` (market-implied projection minus ESPN's, league scoring, only before
   kickoff) and flags it at 2 points and 15% of ESPN's number when the market projection can carry it (quality good, not touchdown-only,
   at least half of the points priced; `big` at 4 points and 25%); `swaps()` / `swapView()` add the market's side to the lineup alerts
-  (`mktswap`, `swap.mktD`). Kalshi's Sleeper-scored fantasy-points line is never part of it. `acclog.js` — "who was closer": the last
+  (`mktswap`, `swap.mktD`); `simSides()` gives the season simulation this week's matchups with the market projection for every league starter
+  who has not kicked off and passes the same gate (`simMarket` in main.js, props of other games on the slow schedule; `season.mktN`). Kalshi's Sleeper-scored fantasy-points line is never part of it. `acclog.js` — "who was closer": the last
   reading before kickoff per player (roster and free agents), settled against the points scored once the game is final, kept in
   `accuracy.json` (written at most every 30 s, off the tick); `snap.acc` is the season scorecard. Both pure, `test/disagree.test.js`.
 - `gamestats.js` — game stats tabs: `parse(summary, game)` turns ESPN's game summary (the one `boxFor` already reads) into leaders, team stats

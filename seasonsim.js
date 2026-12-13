@@ -323,7 +323,7 @@ function simulate({ d, liveMs, proMap, log, rng, sims, weekly }) {
   }
   const weeks = {}; for (const f of future) (weeks[f.wk] = weeks[f.wk] || []).push(f);
   const sdv = ids.map((id, i) => sdOf[i]);
-  return { ...base, ...(beyond ? { degraded: 'playoff weeks beyond the NFL schedule' } : {}), ...(complete && bracket ? { complete: true } : {}), assumptions: ASSUMPTIONS, weekly: nPlayers > 0 && nWeekly >= nPlayers / 2, sims: N, sd: Math.round(sdv.reduce((a, b) => a + b, 0) / n), sdMin: Math.round(Math.min(...sdv)), sdMax: Math.round(Math.max(...sdv)), sdTeams: sdKnown, roundLen, lastWk, standings, weeks, bracket };
+  return { ...base, ...(beyond ? { degraded: 'playoff weeks beyond the NFL schedule' } : {}), ...(complete && bracket ? { complete: true } : {}), assumptions: ASSUMPTIONS, mktN: (liveMs || []).reduce((t, m) => t + ((m.h && m.h.mktN) || 0) + ((m.a && m.a.mktN) || 0), 0), weekly: nPlayers > 0 && nWeekly >= nPlayers / 2, sims: N, sd: Math.round(sdv.reduce((a, b) => a + b, 0) / n), sdMin: Math.round(Math.min(...sdv)), sdMax: Math.round(Math.max(...sdv)), sdTeams: sdKnown, roundLen, lastWk, standings, weeks, bracket };
 }
 
 // "Standings if this week plays out": W-L-T of every team after the live matchups finish as projected. Only regular-season weeks.

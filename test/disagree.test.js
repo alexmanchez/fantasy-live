@@ -132,3 +132,20 @@ test('acclog clean: a damaged file loads as what is usable', () => {
   const s = ACC.clean({ pending: { a: ok, b: { k: 'zz', mkt: 1, espn: 2, t: 3 }, c: null, d: { k: 'd', mkt: 'x', espn: 2, t: 3 } }, done: [{ ...ok, act: 4 }, ok, 7, null] });
   assert.deepStrictEqual(s, { v: 1, pending: { a: ok }, done: [{ ...ok, act: 4 }] });
 });
+
+test('simSides: only a trusted market number for a starter who has not kicked off replaces ESPN in the simulation', () => {
+  const P = (id, state, live, extra = {}) => ({ id, pos: 'WR', g: { state }, live, ...extra });
+  const mkt = { 1: { mean: 20, quality: 'good', mktShare: 0.8 }, 2: { mean: 30, quality: 'thin', mktShare: 0.8 }, 3: { mean: 30, quality: 'good', mktShare: 0.2 },
+    4: { mean: 30, quality: 'good', mktShare: 0.9 }, 5: { mean: 30, quality: 'good', mktShare: 0.9 }, 6: { mean: 30, quality: 'good', tdOnly: true }, 7: { mean: 30, quality: 'good' } };
+  const h = { id: 1, live: 100, varr: 50, S: [P(1, 'PRE', 12), P(2, 'PRE', 10), P(3, 'PRE', 10), P(4, 'LIVE', 10), P(5, 'PRE', 0, { out: true }), P(6, 'PRE', 10), P(7, 'PRE', 10, { pos: 'D/ST' }), P(8, 'PRE', 10)] };
+  const a = { id: 2, live: 90, varr: 40, S: [P(9, 'FINAL', 15)] };
+  const ms = [{ h, a, wp: 0.6 }, { h: null, a: null }];
+  const out = DIS.simSides(ms, p => mkt[p.id] || null);
+  assert.strictEqual(out[0].h.live, 108);          // only player 1: 20 - 12
+  assert.strictEqual(out[0].h.mktN, 1);
+  assert.strictEqual(out[0].h.varr, 50);
+  assert.strictEqual(out[0].a.live, 90);
+  assert.strictEqual(out[0].a.mktN, 0);
+  assert.strictEqual(h.live, 100);                 // the snapshot's own matchup objects are not changed
+  assert.strictEqual(out[1].h, null);
+});
