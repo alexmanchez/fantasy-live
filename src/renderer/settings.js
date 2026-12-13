@@ -1,5 +1,6 @@
 /* Settings dialog and the theme toggle. */
 
+import { rzSoundOn, setRzSound } from './redzone.js';
 import { setH, $, esc } from './core.js';
 import { S } from './state.js';
 import { celebrate, getCelebMode, setCelebMode } from './celebrations.js';
@@ -52,7 +53,7 @@ export async function openSettings(focusId) {
       <div id="sLeagueH" class="hint">Paste your league's web address from ESPN, or type the number after leagueId= in it.</div>
       <label for="sSeason">Season</label><select id="sSeason">${seasonOpts(c.season)}</select>
       <label for="sTeam">Your team</label><select id="sTeam" aria-describedby="sTeamH">${teamOpts(false)}</select><div id="sTeamH" class="hint">${teamHint(false)}</div></section>
-    <section class="sg" aria-labelledby="sgN"><h3 id="sgN">Alerts</h3><div class="ck"><input type="checkbox" id="sNot"${c.notify ? ' checked' : ''}><label for="sNot">Desktop alerts for big plays and lead changes</label></div></section>
+    <section class="sg" aria-labelledby="sgN"><h3 id="sgN">Alerts</h3><div class="ck"><input type="checkbox" id="sNot"${c.notify ? ' checked' : ''}><label for="sNot">Desktop alerts for big plays and lead changes</label></div><div class="ck"><input type="checkbox" id="sRz"${rzSoundOn() ? ' checked' : ''}><label for="sRz">Play a short sound when one of your games enters the red zone</label></div></section>
     <section class="sg" aria-labelledby="sgD"><h3 id="sgD">Display</h3>
       <label for="sCeleb">Touchdown celebrations</label><select id="sCeleb">${cOpt('all', 'All plays')}${cOpt('mine', 'My players only')}${cOpt('off', 'Off')}</select>
       <div class="ck"><input type="checkbox" id="sMotion"${motionPref() ? ' checked' : ''}><label for="sMotion">Reduce motion: no scrolling ticker, no animations</label></div>
@@ -79,7 +80,7 @@ export async function openSettings(focusId) {
     if (teamTouched && Number($('sTeam').value) !== c.teamId) patch.teamId = Number($('sTeam').value);
     if (leagueChanged()) patch.teamId = 0;                  // the old league's team id means nothing in the new league
     if ($('sNot').checked !== !!c.notify) patch.notify = $('sNot').checked;
-    setCelebMode($('sCeleb').value); setMotionPref($('sMotion').checked); setTickerOn($('sTicker').checked);
+    setRzSound($('sRz').checked); setCelebMode($('sCeleb').value); setMotionPref($('sMotion').checked); setTickerOn($('sTicker').checked);
     if (Object.keys(patch).length) await window.fl.setCfg(patch);
     close();
   };

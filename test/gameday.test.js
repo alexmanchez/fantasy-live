@@ -1,0 +1,76 @@
+// Game-day maths of the Matchup page (src/renderer/gameday.js): who swings it, the win-chance move of a feed item, the two markets'
+// consensus, the red-zone list. The module is an ES module with no DOM, loaded here with import().
+const test = require('node:test');
+const assert = require('node:assert');
+const path = require('path');
+const { pathToFileURL } = require('url');
+const load = () => import(pathToFileURL(path.join(__dirname, '..', 'src', 'renderer', 'gameday.js')).href);
+const MU = require('../mathutil.js');
+
+test('Phi matches the main process curve', async () => {
+  const G = await load();
+  for (const z of [-3, -1.2816, -0.4, 0, 0.3, 1, 2.5]) assert.ok(Math.abs(G.Phi(z) - MU.Phi(z)) < 1e-6, 'z=' + z);
+});
+
+test('swingRows: the model behind snap.wp; a quiet game lowers my chance for my player and raises it for theirs; sorted by swing', async () => {
+  const G = await load();
+  const P = (id, rem) => ({ id, n: 'P' + id, rem });
+  const me = { live: 110, S: [P(1, 20), P(2, 4), P(3, 0)] }, op = { live: 104, S: [P(4, 12)] };
+  me.sd = Math.sqrt(me.S.reduce((a, x) => a + G.playerSd(x.rem) ** 2, 0)); op.sd = Math.sqrt(op.S.reduce((a, x) => a + G.playerSd(x.rem) ** 2, 0));
+  const { base, rows } = G.swingRows(me, op);
+  assert.ok(Math.abs(base - MU.Phi(6 / Math.sqrt(me.sd ** 2 + op.sd ** 2))) < 1e-6);
+  assert.deepStrictEqual(rows.map(r => r.id), [1, 4, 2]);                 // the most points left swings the most; a finished player is not listed
+  const r1 = rows[0], r4 = rows[1];
+  assert.ok(r1.lo < base && base < r1.hi, 'my player: quiet game below, big game above');
+  assert.ok(r4.lo > base && base > r4.hi, "their player: his quiet game is good for me");
+  for (const r of rows) assert.ok(r.lo >= 0 && r.hi <= 1 && r.swing === Math.abs(r.hi - r.lo));
+  // a quiet game never takes back points already scored: with 1 point left the drop is at most that point
+  const one = G.swingRows({ live: 100, sd: G.playerSd(1), S: [P(9, 1)] }, { live: 100.5, sd: 0, S: [] }).rows[0];
+  assert.strictEqual(one.lo, 0); assert.strictEqual(one.hi, 1);         // nobody else left: the result is decided either way
+  assert.deepStrictEqual(G.swingRows(null, op), { base: null, rows: [] });
+  assert.deepStrictEqual(G.swingRows({ live: 1, S: [] }, { live: 2, sd: 3, S: [] }).rows, []);
+});
+
+test('wpMove: only with a reading on both sides of the play, never for catch-up items, never when another play falls in between', async () => {
+  const G = await load();
+  const T = 1e12, hist = [{ t: T - 60000, wp: 0.5 }, { t: T - 5000, wp: 0.52 }, { t: T + 30000, wp: 0.58 }, { t: T + 90000, wp: 0.6 }];
+  const x = { t: T, d: 6, play: 'pass to X for a touchdown' };
+  assert.deepStrictEqual(G.wpMove(x, [x], hist), { from: 0.52, to: 0.58 });
+  assert.strictEqual(G.wpMove({ ...x, catchup: true }, [x], hist), null);
+  assert.strictEqual(G.wpMove(x, [x], hist.slice(0, 2)), null);                           // no reading after the play
+  assert.strictEqual(G.wpMove(x, [x], [{ t: T - 400000, wp: 0.4 }, { t: T + 30000, wp: 0.58 }]), null);   // the reading before is too old
+  assert.strictEqual(G.wpMove(x, [x], [{ t: T - 5000, wp: 0.52 }, { t: T + 5000, wp: 0.9 }]), null);      // too soon after to have settled
+  assert.strictEqual(G.wpMove(x, [x], [{ t: T - 5000, wp: 0.521 }, { t: T + 30000, wp: 0.524 }]), null);  // rounds to no move
+  const other = { t: T + 10000, d: 3, play: 'another play' };
+  assert.strictEqual(G.wpMove(x, [other, x], hist), null);                                // cannot be pinned on this play
+  const mate = { t: T + 1000, d: 4, play: x.play };                                       // the passer of the same play shares the move
+  assert.deepStrictEqual(G.wpMove(x, [mate, x], hist), { from: 0.52, to: 0.58 });
+  assert.strictEqual(G.wpMove(x, [x], null), null);
+});
+
+test('consensus: the average of two live two-sided books, otherwise nothing', async () => {
+  const G = await load();
+  const k = { p: 0.56, src: 'mid', wide: false }, pm = { p: 0.58, src: 'mid', wide: false };
+  const c = G.consensus(k, pm, false, false);
+  assert.ok(Math.abs(c.p - 0.57) < 1e-9 && Math.abs(c.gap - 0.02) < 1e-9);
+  assert.strictEqual(G.consensus(k, pm, true, false), null);                              // Kalshi stopped refreshing
+  assert.strictEqual(G.consensus(k, pm, false, true), null);
+  assert.strictEqual(G.consensus({ ...k, src: 'last' }, pm, false, false), null);         // a last trade is not a quote
+  assert.strictEqual(G.consensus(k, { ...pm, wide: true }, false, false), null);
+  assert.strictEqual(G.consensus(k, { p: null }, false, false), null);
+  assert.strictEqual(G.consensus(null, pm, false, false), null);
+});
+
+test('redZone: live games inside the 20 with players of the matchup, the team with the ball named', async () => {
+  const G = await load();
+  const g = (id, red, state = 'in') => ({ id, state, away: { id: '1', ab: 'BUF' }, home: { id: '2', ab: 'MIA' }, sit: { red, poss: '1', dd: '1st & Goal at MIA 8' } });
+  const by = { a: { me: [{ n: 'A. One' }], op: [] }, b: { me: [], op: [] }, c: { me: [], op: [{ n: 'B. Two' }] } };
+  const rows = G.redZone([g('a', true), g('b', true), g('c', true, 'post'), g('c', false), g('z', true)], by);
+  assert.deepStrictEqual(rows, [{ gid: 'a', ab: 'BUF', dd: '1st & Goal at MIA 8', me: ['A. One'], op: [] }]);
+  assert.deepStrictEqual(G.redZone(null, null), []);
+  // the team with the ball: its offense counts, its D/ST does not; the other team: only its defense
+  const by2 = { a: { me: [{ n: 'Off', ab: 'BUF', pos: 'WR' }, { n: 'Own D', ab: 'BUF', pos: 'D/ST' }], op: [{ n: 'Other RB', ab: 'MIA', pos: 'RB' }, { n: 'Facing D', ab: 'MIA', pos: 'D/ST' }] } };
+  const r2 = G.redZone([g('a', true)], by2);
+  assert.deepStrictEqual([r2[0].me, r2[0].op], [['Off'], ['Facing D']]);
+  assert.deepStrictEqual(G.redZone([g('a', true)], { a: { me: [{ n: 'Own D', ab: 'BUF', pos: 'D/ST' }], op: [] } }), []);
+});

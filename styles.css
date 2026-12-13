@@ -749,6 +749,27 @@ body.cmd #vMatch .col-side{grid-column:3;grid-row:1 / span 2}
 body.cmd #vMatch .wdg{flex:none}
 body.cmd #hero .sbmini{display:none !important}
 
+/* red-zone strip: one line per game inside the 20 with players of this matchup; my players' colour, the opponent's, or both */
+.rz-strip{display:flex;flex-direction:column;border-bottom:1px solid var(--line)}
+.rzr{display:flex;align-items:baseline;gap:14px;padding:6px max(20px,calc((100% - 1840px) / 2 + 20px));font-size:var(--fs-1);background:var(--rz-bg);white-space:nowrap;overflow:hidden;cursor:pointer;border-left:4px solid var(--rz)}
+.rzr.mine{border-left-color:var(--me)} .rzr.opp{border-left-color:var(--opp)}
+.rzr+.rzr{border-top:1px solid var(--line)}
+.rzt{font-size:var(--fs-over);font-weight:800;letter-spacing:.08em;color:var(--alert-tx)}
+.rzd b{font-weight:700} .rzp{color:var(--tx2);overflow:hidden;text-overflow:ellipsis;min-width:0}
+body.cmd .rzr{padding-left:20px;padding-right:20px}
+/* who swings it: quiet-game and big-game win chance either side of a 0 to 100 track; the tick is the win chance now */
+.swt{table-layout:fixed;width:100%}
+.swt td:first-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.swt td.swc{width:40%}
+.swg{display:grid;grid-template-columns:38px minmax(0,1fr) 38px;gap:8px;align-items:center;font-variant-numeric:tabular-nums;font-size:var(--fs-2)}
+.swg b:last-child{text-align:left} .swg b:first-child{text-align:right}
+.swb{position:relative;height:8px;border-radius:var(--r-pill);background:var(--card2);border:1px solid var(--line)}
+.swb i{position:absolute;top:0;bottom:0;border-radius:var(--r-pill);background:var(--me)}
+.swb u{position:absolute;top:-4px;bottom:-4px;width:2px;margin-left:-1px;background:var(--tx-strong)}
+/* the win-chance move under a feed item's points */
+.fwp{font-size:var(--fs-2);font-variant-numeric:tabular-nums;white-space:nowrap;margin-top:1px}
+.fwp.wu b{color:var(--up-mark)} .fwp.wd b{color:var(--dn)}
+
 /* draggable widgets */
 .wdg{position:relative;min-width:0;display:flex;flex-direction:column;gap:10px}
 .wdg.dragging,.gwrap.dragging{opacity:.35}

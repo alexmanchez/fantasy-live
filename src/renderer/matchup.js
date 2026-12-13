@@ -5,6 +5,8 @@ import { S, view, setView, setSelGame, viewingOther } from './state.js';
 import { renderGames, mg } from './games.js';
 import { renderMarket, refreshModal } from './markets.js';
 import { termH, tableH } from './pop.js';
+import { swingRows } from './gameday.js';
+import { renderRedzone } from './redzone.js';
 import { swapMktNote, mktSwapText } from './dis.js';
 import { renderProps } from './props.js';
 import { renderPlayers } from './players.js';
@@ -26,7 +28,7 @@ export function render() {
     ['chrome', () => renderChrome(d)],
     // the header names the week only (it never truncates); the league's name is the window title and the crumb's tooltip
     ['crumb', () => { const c = $('crumb'); c.textContent = d.week ? wkLabel(d) : 'NFL live'; c.title = d.leagueName || ''; document.title = d.leagueName ? `Fantasy Live · ${d.leagueName}` : 'Fantasy Live'; }],
-    ['viewing', renderViewing], ['strip', renderStrip], ['hero', renderHero], ['feed', renderFeed], ['ticker', renderTicker], ['lineups', renderH2H],
+    ['viewing', renderViewing], ['strip', renderStrip], ['redzone', renderRedzone], ['hero', renderHero], ['feed', renderFeed], ['ticker', renderTicker], ['lineups', renderH2H],
     ['market', renderMarket], ['modal', refreshModal], ['props', renderProps], ['insights', renderInsights], ['league', renderLeague], ['games', renderGames], ['secnav', renderSecNav],
     ['players', () => { if (view === 'players') renderPlayers(); }],
     ['marketTab', () => { if (view === 'market' && window.mktView) window.mktView.render(); }],
@@ -180,7 +182,14 @@ function renderInsights() {
     html += [...roots, ...sweats].map(x => `<div class="root"><span><b>${lbl(x.g)}</b> <span class="mut sm">${esc(x.g.state === 'in' ? clockQ(x.g.detail) : new Date(x.g.date).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))}</span><br><span class="sm mut">${x.me.map(p => esc(p.n)).join(', ') || '—'} <span class="dim">vs</span> ${x.op.map(p => esc(p.n)).join(', ') || '—'}</span></span><b class="${x.net > 0 ? 'up' : 'dn'}">${x.net > 0 ? '+' : ''}${f1(x.net)}</b></div>`).join('');
   }
   setH($('insights'), html);
-  setH($('swings'), `<div class="h"><span>Plays that could flip it</span></div>${(d.swings || []).length ? `<table class="pr">${d.swings.map(x => `<tr><td>${x.head ? `<img class="hs" src="${esc(x.head)}" alt="">` : ''}<span class="who ${x.who === 'me' ? 'cme' : 'copp'}">${x.who === 'me' ? (mine ? 'YOU' : 'TEAM') : 'OPP'}</span> <b>${esc(x.n)}</b> <span class="mut sm">${esc(x.pos)} · ${esc(x.g.vs)} · ${x.g.state === 'LIVE' ? esc(clockQ(x.g.clock || 'live')) : esc(x.g.kick)}</span></td><td class="r"><span class="pts">+${f1(x.rem)}</span></td></tr>`).join('')}</table>` : `<div class="mut">Nothing left to play.</div>`}`);
+  // "Who swings it": per player with points still to come, this team's win chance after his quiet game (P10) and his big one (P90),
+  // everyone else as projected. The app's own model (gameday.js swingRows, the curve behind the MODEL tick in the scorebug), named.
+  const sw = done ? { rows: [] } : swingRows(d.me, d.op), p100 = v => Math.round(v * 100);
+  const swRow = r => {
+    const x = r.x, a = Math.min(r.lo, r.hi), b = Math.max(r.lo, r.hi), mineP = r.who === 'me';
+    return `<tr><td>${x.head ? `<img class="hs" src="${esc(x.head)}" alt="">` : ''}<span class="who ${mineP ? 'cme' : 'copp'}">${mineP ? (mine ? 'YOU' : 'TEAM') : 'OPP'}</span> <b>${esc(x.n)}</b> <span class="mut sm">${esc(x.pos)} · ${esc(x.g.vs)} · ${x.g.state === 'LIVE' ? esc(clockQ(x.g.clock || 'live')) : esc(x.g.kick)}</span></td><td class="r swc"><span class="swg" title="${esc(`${mine ? 'Your' : d.me.name + "'s"} win chance: ${p100(r.lo)}% if ${x.n} has a quiet game, ${p100(r.hi)}% if he has a big one`)}"><b class="${r.lo < r.hi ? 'dn' : 'up'}">${p100(r.lo)}%</b><span class="swb" aria-hidden="true"><i style="left:${p100(a)}%;width:${Math.max(1, p100(b) - p100(a))}%"></i>${sw.base != null ? `<u style="left:${p100(sw.base)}%"></u>` : ''}</span><b class="${r.hi > r.lo ? 'up' : 'dn'}">${p100(r.hi)}%</b></span></td></tr>`;
+  };
+  setH($('swings'), `<div class="h"><span>Who swings it</span><span class="sm hsub">${termH('win chance', `${mine ? 'Your' : d.me.name + "'s"} chance to win if this one player has a quiet game (left, his low end) or a big one (right, his high end) and everyone else scores as projected. Fantasy Live's model, not ESPN's and not a market.`)} · quiet game / big game · model</span></div>${sw.rows.length ? `<table class="pr swt">${sw.rows.map(swRow).join('')}</table>` : `<div class="mut">Nothing left to play.</div>`}`);
 }
 
 // fantasy team avatar (ESPN logo, or initials when a team has none)
