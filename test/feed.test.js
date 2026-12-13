@@ -24,7 +24,7 @@ const orig = Module.prototype.require;
 Module.prototype.require = function (n) { return n === 'electron' ? electron : orig.apply(this, arguments); };
 const file = path.join(__dirname, '..', 'main.js');
 const src = fs.readFileSync(file, 'utf8') + `
-module.exports = { buildSnapshot, kickAll, feed, feedChange, feedSave, ringAdd, ringUpdate, matchPlay, playMatches, tdRole, playRing, drivesCache, drivesAt, notifyChanges, ud,
+module.exports = { buildSnapshot, kickAll, feed, feedChange, feedSettle, feedSave, ringAdd, ringUpdate, matchPlay, playMatches, tdRole, playRing, drivesCache, drivesAt, notifyChanges, ud,
   ageFeed: ms => { feedReadAt -= ms; }, feedIO: () => feedIO, setWin: w => { win = w; }, resetNotes: () => { noteAt = 0; leadAt = 0; feedCatchup = false; },
   hardReset: () => { resetLeagueData('test'); nflC = null; kalC = null; for (const k in SRC) Object.assign(SRC[k], { ok: true, lastOk: null, err: null, fails: 0, failAt: 0 }); kalUse = 0; kalFails = 0; ckDirty(); curSwid = null; feedPrimed = true; feedWeek = null; feed.length = 0; },
   stop: () => { loopsOn = false; clearTimeout(timer); tick = async () => {}; for (const k in LOOPS) clearTimeout(LOOPS[k].timer); } };`;
@@ -74,7 +74,8 @@ test('kind fit: a positive change never takes an incompletion, the catch before 
   assert.match(top().play, /for 34 yards/); assert.ok(!top().corr && !top().unmatched);
   clear(); M.ringAdd('g1', 'J.Allen pass incomplete short right to K.Shakir.', now);
   M.feedChange(WR, 1.2, G, C, now + 5000);
-  assert.ok(top().play === '' && top().corr === true, 'only an incompletion: no play is shown');
+  assert.ok(top().play === '' && top().unmatched === true, 'only an incompletion: no play is shown');
+  M.feedSettle(now + 100000); assert.ok(top().play === '' && top().corr === true, 'and with no play after 90 s it is a stat correction');
   clear(); M.ringAdd('g1', SACK.replace('T.Tagovailoa', 'J.Allen'), now); M.ringAdd('g1', 'J.Allen spiked the ball to stop the clock.', now + 1);
   M.feedChange(QB, 0.6, G, C, now + 5000);
   assert.strictEqual(top().play, '', 'a sack or a spike explains no gain');
@@ -108,7 +109,8 @@ test('ring: the Kalshi and the ESPN wording of one play are one play (SW-04d)', 
   assert.strictEqual(M.feed.length, 2, 'more points for the same play within a minute join its row');
   assert.ok(Math.abs(M.feed[1].d - 0.82) < 1e-9 && M.feed[1].t === now + 1000);
   M.feedChange(QB, 0.24, G, C, now + 80000);
-  assert.ok(top().play === '' && top().corr === true, 'a later change does not get the old play again under its second wording');
+  M.feedSettle(now + 81000); assert.ok(top().play === '' && M.feed.length === 3, 'a later change does not get the old play again under its second wording');
+  M.feedSettle(now + 175000); assert.ok(top().play === '' && top().corr === true);
   // two plays from the same source with the same yards and spot stay two plays
   clear(); M.ringAdd('g1', 'J.Cook up the middle to BUF 45 for no gain.', now, 'e'); M.ringAdd('g1', 'J.Cook left end to BUF 45 for no gain.', now + 30000, 'e');
   assert.strictEqual(M.playRing.g1.length, 2);
