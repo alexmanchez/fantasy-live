@@ -26,7 +26,7 @@ const file = path.join(__dirname, '..', 'main.js');
 const src = fs.readFileSync(file, 'utf8') + `
 module.exports = { cfgIdle: () => cfgIO, ckDirty, espnBad, espnSettle, sweepCaches, sendSnap, FAIL, buildSnapshot, kickAll, loadCfg, saveCfg, resetLeagueData, SRC, WD, mkLoop, tick, LOOPS, loadKalshi, propsForGame, propsCached, propCache, pmFor, pmCache, pmPropsCached, pmPropCache,
   tickReal: () => realTick(), feed, feedChange, ringAdd, ringUpdate, matchPlay, tdRole, playRing, ud, pickTeam,
-  getCfg: () => ({ ...cfg }), mhSize: () => Object.keys(mhCache).length, state: () => ({ busy }), setWin: w => { win = w; }, hook: fn => { buildSnapshot = fn; }, unhook: () => { buildSnapshot = realBuild; },
+  getCfg: () => ({ ...cfg }), mhSize: () => Object.keys(mhCache).length, marketHistory, state: () => ({ busy }), setWin: w => { win = w; }, hook: fn => { buildSnapshot = fn; }, unhook: () => { buildSnapshot = realBuild; },
   focus: v => { focusTid = v; }, nflHostSet: i => { nflHost = i; }, kal: () => ({ kalUse, kalFails }), T_KAL, T_KAL_ALT,
   // makes every current run of failures look sustained (old enough, enough runs): the next failing run then marks its source as failing
   age: (ms = 120000) => { for (const o of [...Object.values(SRC), ...Object.values(espnBad)]) if (o.failAt) { o.failAt -= ms; o.fails += 3; } },
@@ -634,4 +634,42 @@ test('RL-03: two builds of an idle league are the same snapshot, so the second i
   assert.ok(b.seq > a.seq && b.t > a.t);
   M.sendSnap(b); assert.strictEqual(out.length, 1, 'nothing changed but seq, t, buildMs and lastOk');
   M.setWin(null);
+});
+
+// ---------- game chart history: the venues' own price history since the market opened ----------
+test('marketHistory: hourly since the market opened joined with the last hours by the minute, both venues; a failed refresh keeps the line', async () => {
+  const realFetch = globalThis.fetch, realNow = Date.now, urls = []; let fail = false, clock = realNow();
+  const H = 3600, now = Math.floor(clock / 1000);
+  const cs = (from, step, n, p) => Array.from({ length: n }, (_, i) => ({ end_period_ts: from + i * step, price: { close_dollars: String(p) }, yes_bid: { close_dollars: String(p - 0.01) }, yes_ask: { close_dollars: String(p + 0.01) }, volume_fp: '1' }));
+  globalThis.fetch = async u => {
+    u = String(u); urls.push(u);
+    if (fail) return { ok: false, status: 500, headers: { get: () => null }, json: async () => ({}) };
+    let body;
+    if (u.includes('kalshi')) body = { candlesticks: /period_interval=60/.test(u) ? cs(now - 10 * 86400, H, 240, 0.3) : cs(now - 6 * H, 60, 360, 0.4) };
+    else body = { data: /interval=max/.test(u) ? cs(now - 12 * 86400, H, 288, 0.31).map(c => ({ timestamp: c.end_period_ts, price: 0.31, resolution_seconds: 3600 })) : cs(now - 6 * H, 60, 360, 0.41).map(c => ({ timestamp: c.end_period_ts, price: 0.41, resolution_seconds: 60 })) };
+    return { ok: true, status: 200, headers: { get: () => null }, json: async () => body };
+  };
+  Date.now = () => clock;
+  try {
+    net.reset();
+    const g = { id: 'hist-1', date: new Date(clock + H * 1000).toISOString(), state: 'pre', kalshi: { away: { ticker: 'KXNFLGAME-26DEC13AAABBB-AAA' }, home: { ticker: 'KXNFLGAME-26DEC13AAABBB-BBB' } }, pm: { tokAway: '111', tokHome: '222' } };
+    const v = await M.marketHistory(g);
+    assert.strictEqual(urls.length, 8, 'two readings x two venues x two sides');
+    assert.ok(urls.some(u => u.startsWith('https://data-api.polymarket.com/v2/prices-history?token_id=111&interval=max&bucket_seconds=3600')));
+    assert.ok(urls.some(u => /data-api\.polymarket\.com\/v2\/prices-history\?token_id=222&start=\d+&end=\d+&bucket_seconds=60$/.test(u)));
+    assert.ok(!urls.some(u => u.includes('clob.polymarket.com')), 'the retired endpoint is not asked');
+    for (const [src, old, fresh, days] of [['kalshi', 0.3, 0.4, 10], ['pm', 0.31, 0.41, 12]]) for (const side of ['away', 'home']) {
+      const a = v[src][side];
+      assert.ok(Math.abs(a[0][0] - (now - days * 86400) * 1000) < 1000, src + ' starts when the market opened'); assert.strictEqual(a[0][1], old);
+      assert.strictEqual(a[a.length - 1][1], fresh);
+      assert.ok(a.every((x, i) => !i || x[0] > a[i - 1][0]), 'in time order, no overlap');
+    }
+    // 2 minutes later: only the fine reading is asked again; when that fails the line stays
+    clock += 120000; urls.length = 0; fail = true; net.reset();
+    const v2 = await M.marketHistory(g);
+    assert.ok(urls.length > 0 && urls.every(u => !/period_interval=60|interval=max/.test(u)), 'the long reading is not refetched within 15 minutes');
+    assert.deepStrictEqual(v2, v);
+    assert.strictEqual(await M.marketHistory({ id: 'hist-2', date: g.date, state: 'pre', pm: { tokAway: '1&x=2', tokHome: null } }).then(x => x.pm.away.length), 0);
+    assert.ok(!urls.some(u => u.includes('x=2')), 'a malformed token never reaches a URL');
+  } finally { globalThis.fetch = realFetch; Date.now = realNow; net.reset(); }
 });

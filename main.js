@@ -613,35 +613,47 @@ async function marketCandles(ticker) {
 }
 
 // ---------- market history (for chart) ----------
-const histCache = {};
-async function marketHistory(g) {
-  const key = g.id, c = histCache[key];
-  if (c && Date.now() - c.t < 90000) return c.v;
-  const now = Math.floor(Date.now() / 1000), kick = Math.floor(new Date(g.date).getTime() / 1000);
-  const start = Math.max(now - 3 * 86400, Math.min(kick - 2 * 3600, now - 6 * 3600));
-  const live = g.state !== 'pre';
-  const period = live && now - start <= 10 * 3600 ? 1 : 60;
+// Two readings per venue and side, both from the venue's own price history (so the chart covers the life of the market, not only the
+// time this app has been open): "fine" = minute by minute over the last hours (refreshed every 90 s), "long" = hourly since the market
+// opened (refreshed every 15 min). MPR.joinHist makes one line of them. A reading that fails keeps its last good value.
+//   Kalshi: candlesticks, period 1 or 60 minutes, at most 5000 candles per request (90 days of hours is 2160).
+//   Polymarket: data-api v2 prices-history (the CLOB endpoint was retired, HTTP 410): token_id, start/end (epoch s, at most 15 days
+//   apart) or interval=max, bucket_seconds.
+const histCache = {}, HIST_FINE_MS = 90000, HIST_LONG_MS = 900000, HIST_LONG_S = 90 * 86400;
+const kalHistUrl = (t, start, now, per) => `https://api.elections.kalshi.com/trade-api/v2/series/KXNFLGAME/markets/${t}/candlesticks?start_ts=${start}&end_ts=${now}&period_interval=${per}`;
+const pmHistUrl = (tok, q) => `https://data-api.polymarket.com/v2/prices-history?token_id=${encodeURIComponent(tok)}&${q}`;
+async function histTier(g, prev, kUrl, pUrl) {
   const v = { kalshi: { away: [], home: [] }, pm: { away: [], home: [] } };
-  const k = g.kalshi;
+  const k = g.kalshi, pm = g.pm, jobs = [];
   for (const side of ['away', 'home']) {
-    const t = k && k[side] && k[side].ticker;
-    if (!t) continue;
-    try {
-      const d = await getJSON(`https://api.elections.kalshi.com/trade-api/v2/series/KXNFLGAME/markets/${t}/candlesticks?start_ts=${start}&end_ts=${now}&period_interval=${period}`, {}, 12000);
-      v.kalshi[side] = (d.candlesticks || []).map(MPR.candle).filter(Boolean).map(x => [x[0], x[1]]);
-    } catch {}
+    const t = k && k[side] && k[side].ticker, tok = pm && (side === 'away' ? pm.tokAway : pm.tokHome);
+    if (prev) { v.kalshi[side] = prev.kalshi[side]; v.pm[side] = prev.pm[side]; }
+    if (t && G.okTicker(t)) jobs.push(getJSON(kUrl(t), {}, 12000).then(d => { v.kalshi[side] = (d.candlesticks || []).map(MPR.candle).filter(Boolean).map(x => [x[0], x[1]]); }).catch(() => {}));
+    if (tok && /^\d{1,90}$/.test(String(tok))) jobs.push(getJSON(pUrl(tok), {}, 12000).then(d => { v.pm[side] = MPR.pmHist(d); }).catch(() => {}));
   }
-  const pm = g.pm;
-  for (const side of ['away', 'home']) {
-    const tok = pm && (side === 'away' ? pm.tokAway : pm.tokHome);
-    if (!tok) continue;
-    try {
-      const d = await getJSON(`https://clob.polymarket.com/prices-history?market=${tok}&startTs=${start}&endTs=${now}&fidelity=${period}`, {}, 12000);
-      v.pm[side] = (d.history || []).map(x => [x.t * 1000, Number(x.p)]).filter(x => isFinite(x[0]) && isFinite(x[1]));
-    } catch {}
-  }
-  histCache[key] = { t: Date.now(), v };
+  await Promise.all(jobs);
   return v;
+}
+async function marketHistory(g) {
+  const key = g.id, c = histCache[key] || (histCache[key] = { t: 0, v: null, fine: null, long: null, lt: 0 });
+  if (c.v && Date.now() - c.t < HIST_FINE_MS) return c.v;
+  if (c.busy) return c.busy;
+  c.busy = (async () => {
+    const now = Math.floor(Date.now() / 1000), kick = Math.floor(new Date(g.date).getTime() / 1000);
+    const k0 = isFinite(kick) ? kick : now;
+    const start = Math.max(now - 10 * 3600, Math.min(k0 - 2 * 3600, now - 6 * 3600));
+    const wantLong = !c.long || Date.now() - c.lt >= HIST_LONG_MS;
+    const [fine, long] = await Promise.all([
+      histTier(g, c.fine, t => kalHistUrl(t, start, now, 1), tok => pmHistUrl(tok, `start=${start}&end=${now}&bucket_seconds=60`)),
+      wantLong ? histTier(g, c.long, t => kalHistUrl(t, now - HIST_LONG_S, now, 60), tok => pmHistUrl(tok, 'interval=max&bucket_seconds=3600')) : c.long]);
+    if (wantLong) c.lt = Date.now();
+    c.fine = fine; c.long = long;
+    const v = { kalshi: {}, pm: {} };
+    for (const src of ['kalshi', 'pm']) for (const side of ['away', 'home']) v[src][side] = MPR.joinHist(long[src][side], fine[src][side]);
+    c.v = v; c.t = Date.now();
+    return v;
+  })().finally(() => { delete c.busy; });
+  return c.busy;
 }
 
 // ---------- ESPN Fantasy ----------

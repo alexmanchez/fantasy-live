@@ -354,5 +354,17 @@ function candle(x) {
   return !isFinite(ts) || f.p == null || !isFinite(f.p) ? null : [ts, f.p, bid, ask, num(x.volume_fp), last, f.src];
 }
 
+// Polymarket price history (data-api v2): { data: [{ timestamp (s), price, resolution_seconds }] } -> [[ms, p]], oldest first.
+function pmHist(d) {
+  return ((d && Array.isArray(d.data) ? d.data : [])).map(x => [Number(x && x.timestamp) * 1000, num(x && x.price)])
+    .filter(x => isFinite(x[0]) && x[0] > 0 && x[1] != null && isFinite(x[1]) && x[1] >= 0 && x[1] <= 1).sort((a, b) => a[0] - b[0]);
+}
+// One chart line from two readings of the same market: the long one (hourly, since the market opened) up to where the fine one
+// (minute by minute, the last hours) begins, then the fine one. Either may be empty.
+function joinHist(long, fine) {
+  const f = Array.isArray(fine) ? fine : [], l = Array.isArray(long) ? long : [];
+  return f.length ? l.filter(x => x[0] < f[0][0]).concat(f) : l.slice();
+}
+
 module.exports = { fair, change, withFair, WIDE, WIDE_MAX, kc, num, norm, tickerDay, etDay, kalshiFor, kalshiSide, kmid, isotone, ladderMedian, linesFromEvents, applyScore,
-  PROP_SERIES, propRow, pickProps, marketsOf, outcomeIdx, mapOutcomes, pmGame, pmPick, pmTdFrom, pmTdRung, candle };
+  PROP_SERIES, propRow, pickProps, marketsOf, outcomeIdx, mapOutcomes, pmGame, pmPick, pmTdFrom, pmTdRung, candle, pmHist, joinHist };

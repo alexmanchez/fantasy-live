@@ -804,7 +804,7 @@ test('around the NFL: a row opens that game, also when none of my players is in 
 });
 
 // ---------- hero, what you need, win chart (SW-08, DS-09, SW-09, SW-15) ----------
-test('win chart: thinned history (a point every 121 s) is one line, a real gap breaks it, and a multi-day axis names the days', () => {
+test('win chart: thinned history (a point every 121 s) is one line, a real gap is bridged by a dashed stretch, and a multi-day axis names the days', () => {
   const hist = `s.hist = []; for (let i = 0; i < 300; i++) s.hist.push({ t: now - 66 * 3.6e6 + i * 121070, wp: 0.5 + 0.2 * Math.sin(i / 20), me: 10, op: 12 });
     const base = now - 300 * 2000; for (let i = 0; i < 300; i++) s.hist.push({ t: base + i * 2000, wp: 0.6, me: 20, op: 12 });`;
   const moves = `(document.querySelector('#wpsvg path').getAttribute('d').match(/M/g) || []).length`;
@@ -816,7 +816,9 @@ test('win chart: thinned history (a point every 121 s) is one line, a real gap b
     { eval: moves, want: 2 },                                // the thinned part, then the long stretch with no samples before the recent part
     { eval: `[...document.querySelectorAll('#wpsvg svg text')].map(t => t.textContent).filter(t => /AM|PM/.test(t)).map(t => /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) \\d/.test(t)).join()`, want: 'true,true,true,true,true' },
     { send: 'snapshot-live.json', mut: `s.hist = []; for (let i = 0; i < 100; i++) s.hist.push({ t: now - 2600000 + i * 20000 + (i >= 50 ? 600000 : 0), wp: 0.5, me: 1, op: 2 });` },
-    { eval: moves, want: 2 },                                // ten minutes asleep: the line breaks there
+    { eval: moves, want: 2 },                                // ten minutes asleep: the solid line stops there
+    { eval: `document.querySelectorAll('#wpsvg path.wpgap').length`, want: 2 },   // and a dashed stretch carries each team's last reading across, so the line is in one piece
+    { eval: `/^M[\\d.]+,[\\d.]+H[\\d.]+V[\\d.]+$/.test(document.querySelector('#wpsvg path.wpgap').getAttribute('d'))`, want: true },
     { eval: `[...document.querySelectorAll('#wpsvg svg text')].some(t => /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) /.test(t.textContent))`, want: false }
   ]);
   expectClean(res);

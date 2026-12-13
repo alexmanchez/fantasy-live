@@ -8,6 +8,7 @@ import { openDialog } from './dialog.js';
 import { termH } from './pop.js';
 
 let range = 'ALL';
+const RANGES = ['1H', '3H', '1D', '1W', 'ALL'], RANGE_MS = { '1H': 3.6e6, '3H': 3 * 3.6e6, '1D': 24 * 3.6e6, '1W': 7 * 24 * 3.6e6 };
 
 /* ---------- display helpers shared by the props, players, game-card and market-tab modules ---------- */
 const fin = x => typeof x === 'number' && isFinite(x);
@@ -140,7 +141,7 @@ export function renderMarket() {
     <div class="hero-top" style="margin-top:12px"><div class="tile" style="background:transparent"><img src="${esc(g.away.logo)}" alt="" style="width:40px;height:40px"></div><div><div class="kick">Pro football · ${esc(g.tv || 'NFL')}</div><h1>${esc(g.away.name)} at ${esc(g.home.name)} <span class="mut" style="font-weight:600">${g.state === 'pre' ? '' : mg(g).away.score + '–' + mg(g).home.score}</span></h1></div>${pill}</div>
     ${gamecast(g)}
     <div class="chart-head" id="mk-chart" style="margin-top:12px"><div class="leg">${leg(g.away, k.away, CA, pmSide('away'))}${leg(g.home, k.home, CH, pmSide('home'))}</div>
-      <div class="segs">${['1H', '3H', 'ALL'].map(r => `<button class="seg rg ${r === range ? 'on' : ''}" data-r="${r}"${SEG(r === range)}>${r}</button>`).join('')}</div></div>
+      <div class="segs">${RANGES.map(r => `<button class="seg rg ${r === range ? 'on' : ''}" data-r="${r}"${SEG(r === range)}>${r}</button>`).join('')}</div></div>
     <div id="cv" class="hvw"></div>
     <div class="mut sm" style="display:flex;gap:14px;margin:2px 0 10px"><span>━ Kalshi</span><span>┅ Polymarket</span>${g.state === 'in' && g.sit.dd ? `<span style="margin-left:auto">${esc(g.sit.dd)}</span>` : ''}</div>
     <table><thead><tr><th>Team</th><th class="r">${termH('Chance', 'Fair price: the midpoint of the bid and ask. Only a last trade when nobody quotes both sides (tagged last).')}</th><th class="r">${termH('Change', 'Kalshi: change vs 24 hours ago. Polymarket: change vs 1 hour ago.')} <span class="dim sm">vs 24h ago</span></th><th class="r" title="The price to buy Yes right now">Yes ask</th><th class="r" title="The price to buy No right now">No ask</th><th class="r">Polymarket <span class="dim sm">1h</span></th><th class="r" title="Kalshi volume is in contracts">Volume</th></tr></thead><tbody>
@@ -155,7 +156,7 @@ export function renderMarket() {
 }
 function drawChart(g, CA, CH) {
   const now = Date.now();
-  const cut = range === 'ALL' ? 0 : now - { '1H': 3.6e6, '3H': 3 * 3.6e6 }[range];
+  const cut = range === 'ALL' ? 0 : now - RANGE_MS[range];
   const clip = a => { const b = a.filter(x => x[0] >= cut); const before = a.filter(x => x[0] < cut).pop(); return before && cut ? [[cut, before[1]], ...b] : b; };
   const L = { ka: clip(series(g.id, 'kalshi', 'away')), kh: clip(series(g.id, 'kalshi', 'home')), pa: clip(series(g.id, 'pm', 'away')), ph: clip(series(g.id, 'pm', 'home')) };
   const all = Object.values(L).flat();
@@ -185,7 +186,7 @@ function drawChart(g, CA, CH) {
 
 // A time-axis label: the clock time over a short span, the weekday and hour over most of a day ("Thu 8 PM"), so a multi-day axis
 // never reads as clock times out of order (DS-09; the win chart in matchup.js uses the same rule).
-export const axisTime = (t, span) => span > 20 * 3.6e6 ? new Date(t).toLocaleString([], { weekday: 'short', hour: 'numeric' }).replace(',', '') : new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+export const axisTime = (t, span) => span > 6 * 24 * 3.6e6 ? new Date(t).toLocaleDateString([], { month: 'short', day: 'numeric' }) : span > 20 * 3.6e6 ? new Date(t).toLocaleString([], { weekday: 'short', hour: 'numeric' }).replace(',', '') : new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
 /* ---------- hover crosshair (Kalshi-style) ---------- */
 // The crosshair and its tooltip are part of the chart markup and the hover position is a time, so each snapshot patches the same
@@ -203,7 +204,7 @@ function crosshair(id) {
     rows += `<div><i style="background:${l.col};${l.dash ? 'opacity:.6' : ''}"></i>${esc(l.name)} <b>${pct(v)}</b></div>`;
   }
   const pos = x / geo.W > 0.6 ? `right:${((1 - x / geo.W) * 100).toFixed(2)}%;margin-right:12px` : `left:${(x / geo.W * 100).toFixed(2)}%;margin-left:12px`;
-  return { svg: `<line class="hvx" x1="${x}" x2="${x}" y1="${geo.pt}" y2="${geo.pt + geo.ih}" stroke="${C('mut')}" stroke-dasharray="3 3"/>${dots}`, tip: `<div class="ctip" style="${pos};top:10px"><div class="mut">${new Date(t).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}</div>${rows}</div>` };
+  return { svg: `<line class="hvx" x1="${x}" x2="${x}" y1="${geo.pt}" y2="${geo.pt + geo.ih}" stroke="${C('mut')}" stroke-dasharray="3 3"/>${dots}`, tip: `<div class="ctip" style="${pos};top:10px"><div class="mut">${new Date(t).toLocaleString([], geo.t1 - t > 6 * 24 * 3.6e6 ? { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' } : { weekday: 'short', hour: 'numeric', minute: '2-digit' })}</div>${rows}</div>` };
 }
 function paintChart(id) { const c = charts[id]; if (!c || !c.wrap || !c.wrap.isConnected) return; const x = crosshair(id); setH(c.wrap, c.svg(x.svg) + x.tip); }
 if (typeof document !== 'undefined') {
