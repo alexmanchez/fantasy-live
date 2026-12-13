@@ -68,23 +68,15 @@ function lastChange(d) {
   const n = feedNote(x), up = x.d > 0, clk = clockQ(x.clk);
   return `<div class="sb-r4"><b class="${up ? 'up' : 'dn'} nw">${up ? '▲ +' : '▼ −'}${f1(Math.abs(x.d))}</b><b class="${side(x) === 'mine' ? 'cme' : 'copp'} nw">${esc(x.n)}</b><span class="sb-play ell${n && n.note ? ' mut' : ''}"${n ? ` title="${esc(n.tip)}"` : ''}>${n ? esc(n.txt) : ''}</span>${clk ? `<span class="mut nw">${esc(clk)}</span>` : ''}</div>`;
 }
-// 96 x 20 win-chance sparkline from the matchup's history (the full chart opens under the scorebug)
-function spark(d) {
-  const h = (d.hist || []).filter(p => p.wp != null).slice(-80).map(p => p.wp).concat(d.me.winProb != null ? [d.me.winProb] : []);
-  if (h.length < 2) return `<svg class="spk" viewBox="0 0 96 20" width="96" height="20" aria-hidden="true"><line x1="0" x2="96" y1="10" y2="10" class="spk-mid"/></svg>`;
-  const pts = h.map((w, i) => `${(96 * i / (h.length - 1)).toFixed(1)},${(1 + 18 * (1 - w)).toFixed(1)}`).join(' ');
-  return `<svg class="spk" viewBox="0 0 96 20" width="96" height="20" aria-hidden="true"><line x1="0" x2="96" y1="10" y2="10" class="spk-mid"/><polyline points="${pts}" class="spk-ln"/></svg>`;
-}
-
 // The header's week: the NFL week (snap.week), and "Weeks 14-15 · week 1 of 2" for a matchup that spans several weeks.
 const mpOf = d => d.matchupPeriod ?? d.week;
 function wkLabel(d) {
   const w = d.mpWeeks;
   return Array.isArray(w) && w.length > 1 ? `Weeks ${w[0]}-${w[w.length - 1]} · week ${Math.max(1, w.indexOf(d.week) + 1)} of ${w.length}` : `Week ${d.week}`;
 }
-/* The scorebug: about 132 px. Row 1 state, week and win chance (with its source); row 2 the two scores and the live margin between them;
+/* The scorebug: about 160 px. Row 1 state and week; row 2 the two scores and the live margin between them;
    row 3 what each side has left and one projected number per side (liveproj's rule, ESPN's and the market's own numbers in its popover);
-   row 4 the newest point change of this matchup with its game clock (absent until something happens). Once it scrolls away, a one-line
+   then the win-chance bar (ESPN's number, the app's model as a tick); last row the newest point change of this matchup with its game clock (absent until something happens). Once it scrolls away, a one-line
    copy (.sbmini) stays under the header (see stickHero). */
 function renderHero() {
   const d = S, el = $('hero');
@@ -107,19 +99,23 @@ function renderHero() {
     : mine ? `${allDone ? (diff > 0 ? 'Won' : 'Lost') : (diff > 0 ? 'Leading' : 'Trailing')} by ${f1(m)}`
     : `${ldr} ${allDone ? 'won' : 'leads'} by ${f1(m)}`;
   const w = me.winProb != null ? pc(me.winProb) : null;
-  const wc = w == null ? '' : `<span class="sb-wc">${termH('Win chance', `ESPN's chance to win for ${mine ? 'you' : me.name}: ${w}%, ${mine ? 'your opponent' : op.name} ${100 - w}%. Select the line for the chart.`, 'sb-wl')}${mine ? '' : ` <span class="ell sb-wn">${a}</span>`} <b class="cme">${w}%</b> <span class="sb-src">ESPN</span><button class="sb-spkb" id="tWP" aria-expanded="${showWP}" aria-controls="wpcv" aria-label="${showWP ? 'Hide' : 'Show'} the win chance chart" title="${showWP ? 'Hide' : 'Show'} the win chance chart">${spark(d)}</button></span>`;
+  // Win chance: one full-width bar (my share in my colour, the opponent's in theirs). The number is ESPN's and says so; the tick is the
+  // app's own model (snap.wp, the two teams' projected totals and their spread), named, only while the matchup is still open.
+  const mw = !allDone && typeof d.wp === 'number' && isFinite(d.wp) ? pc(d.wp) : null;
+  const wc = w == null ? '' : `<div class="sb-wp"><span class="sb-wpl">${termH('Win chance', `ESPN's chance to win for ${mine ? 'you' : me.name}: ${w}%, ${mine ? 'your opponent' : op.name} ${100 - w}%.${mw != null ? ` The tick on the bar is Fantasy Live's own model: ${mw}%.` : ''} Select the bar for the chart.`, 'sb-wl')} <b class="cme">${w}%</b> <span class="sb-src">ESPN</span>${mw != null ? `<span class="sb-mdl"><span class="sb-src">MODEL</span> <b>${mw}%</b></span>` : ''}</span><button class="sb-wpb" id="tWP" aria-expanded="${showWP}" aria-controls="wpcv" aria-label="${showWP ? 'Hide' : 'Show'} the win chance chart" title="${showWP ? 'Hide' : 'Show'} the win chance chart"><span class="wpbar"><i style="width:${w}%"></i>${mw != null ? `<u style="left:${mw}%"></u>` : ''}</span></button><b class="copp sb-wpo">${100 - w}%</b></div>`;
   const pjLbl = tableH('Projected', projSpec(me, op, mine ? 'You' : me.name, mine ? 'Opponent' : op.name), 'sb-pjl');
   const pj = allDone ? `<span class="sb-pj"></span>` : `<span class="sb-pj">${pjLbl} <b>${f1(proj(me))}</b> – <b>${f1(proj(op))}</b> <span class="${pm >= 0 ? 'up' : 'dn'}">(${pm >= 0 ? '+' : '−'}${f1(Math.abs(pm))})</span></span>`;
   const mini = `<div class="sbmini" aria-hidden="true">${pill}<b class="ell">${a}</b><b class="sb-ms">${f1(me.act)}</b><span class="sb-mdash mut">–</span><b class="sb-ms">${f1(op.act)}</b><b class="ell">${b}</b>${w != null ? `<span class="sb-mw"><span class="mut">Win</span> <b class="cme">${w}%</b></span>` : ''}</div>`;
   setH(el, `
     <h1 class="vh">${a} vs ${b}, week ${esc(d.week)}</h1>
-    <div class="sb-r1">${pill}<span class="sb-wk">${esc(wkLabel(d))}</span>${wc}</div>
+    <div class="sb-r1">${pill}<span class="sb-wk">${esc(wkLabel(d))}</span></div>
     <div class="sb-r2">
       <div class="sb-tm">${logo(me)}<div class="tmb"><div class="nm">${a}</div><div class="rc">${rec(me)}</div></div><span class="sb-sc ${lead ? 'lead' : 'trail'} cme-u">${f1(me.act)}</span></div>
       <div class="sb-mid"><span class="vh" role="status">${esc(mgSay)}</span></div>
       <div class="sb-tm r">${logo(op)}<div class="tmb"><div class="nm">${b}</div><div class="rc">${rec(op)}</div></div><span class="sb-sc ${lead ? 'trail' : 'lead'} copp-u">${f1(op.act)}</span></div>
     </div>
     <div class="sb-r3"><span class="sb-lf">${left(me)}</span>${pj}<span class="sb-lf r">${left(op)}</span></div>
+    ${wc}
     ${lastChange(d)}
     ${showWP && w != null ? '<div id="wpcv"></div>' : ''}
     ${mini}`);
@@ -177,8 +173,6 @@ function renderInsights() {
   if (done) html += `<div class="al ${d.me.act - d.op.act > 0.05 ? 'good' : d.op.act - d.me.act > 0.05 ? 'warn' : ''}"><b>${resultText(d)}</b>, ${f1(d.me.act)} to ${f1(d.op.act)}. Every player in this matchup has finished.</div>`;   // nothing is needed once it is over
   else {
     html += gap > 0 ? `<div class="al warn">${who} <b>${f1(gap)}</b> more points than projected.</div>` : `<div class="al good">${mine ? 'Projected' : esc(d.me.name) + ' projected'} to win by <b>${f1(-gap)}</b>.</div>`;
-    html += `<div class="al">Players left: ${mine ? 'you' : esc(d.me.name)} <b>${d.me.leftN}</b> to play + <b>${d.me.liveN}</b> playing · ${mine ? 'them' : esc(d.op.name)} <b>${d.op.leftN}</b> + <b>${d.op.liveN}</b> playing.</div>`;
-    if (mine) for (const a of Array.isArray(d.alerts) ? d.alerts : []) html += alertH(a);   // lineup advice is about my lineup only
   }
   html += `</div>`;
   if (roots.length || sweats.length) {
@@ -193,12 +187,7 @@ function renderInsights() {
 const teamLogo = t => { const ini = esc(((t && t.name) || '?').split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase()); return t && t.logo ? `<img class="tlg" src="${esc(t.logo)}" alt="" data-ini="${ini}" data-cls="tlg ini">` : `<span class="tlg ini" aria-hidden="true">${ini}</span>`; };
 function renderLeague() {
   const d = S;
-  if (!d.league) { setH($('league'), ''); setH($('standings'), ''); return; }
-  setH($('league'), `<div class="h"><span>League scoreboard</span><span class="sm hsub" title="${esc(PROJ_TIP)}">score · projected · select a matchup to view it</span></div><table>${d.league.map(m => {
-    const mine = m.h.id === d.myId || m.a.id === d.myId;
-    const r = (t, o) => `<div class="lgr"><span class="tnm ${t.live > o.live ? '' : 'mut'}">${teamLogo(t)}<span class="ell">${esc(t.name)}</span></span><span class="nw"><b>${f1(t.act)}</b> <span class="mut">projected ${f1(t.live)}</span></span></div>`;
-    return `<tr class="${mine ? 'me-row' : ''} clk2" ${RB} data-mu="${esc(mine ? d.myId : m.h.id)}"><td>${r(m.h, m.a)}${r(m.a, m.h)}</td></tr>`;
-  }).join('')}</table>`);
+  if (!d.league) { setH($('standings'), ''); return; }
   const byId = {}; for (const m of d.league) { byId[m.h.id] = m.h; byId[m.a.id] = m.a; }
   if (d.standingsOff) { setH($('standings'), `<div class="h"><span>Standings if this week plays out</span></div><div class="mut">Regular season is over. See the Season tab for the playoff picture.</div>`); return; }
   // records as W-L, with -T only when there is a tie
@@ -307,7 +296,9 @@ function pairs(a, b, slots) {
 function renderH2H() {
   const el = $('h2h');
   if (!S.me) { setH(el, ''); return; }
-  setH(el, `<div class="h"><span>Lineups</span><span class="sm hsub">live box score from ESPN · select a player for the player page</span></div>` + h2hTable(S.me, S.op, showBench) + `<div style="text-align:center;margin-top:8px"><button class="seg" id="tBench">${showBench ? 'Hide bench' : 'Show bench'}</button></div>`);
+  // lineup advice (a starter on bye or out, a better start, an injury tag) is about my lineup only and comes first: it must be seen
+  const al = !viewingOther(S) && !matchupDone(S) ? (Array.isArray(S.alerts) ? S.alerts : []).map(alertH).join('') : '';
+  setH(el, (al ? `<div class="lnal ins">${al}</div>` : '') + `<div class="h"><span>Lineups</span><span class="sm hsub">live box score from ESPN · select a player for the player page</span></div>` + h2hTable(S.me, S.op, showBench) + `<div style="text-align:center;margin-top:8px"><button class="seg" id="tBench">${showBench ? 'Hide bench' : 'Show bench'}</button></div>`);
   $('tBench').onclick = () => { showBench = !showBench; renderH2H(); };
 }
 function h2hTable(me, op, bench) {
@@ -436,6 +427,18 @@ export function initMatchup() {
   // checked on every scroll event (one rectangle read; no frame callback, which a window in the background may hold back)
   const sbCheck = () => { try { stickHero(); } catch (e) { logOnce('sticky', e); } };
   window.addEventListener('scroll', sbCheck, { passive: true }); window.addEventListener('resize', sbCheck);
+  // Command center (styles.css, body.cmd): three columns that scroll on their own, from 1800 CSS px of window width (a maximised
+  // 2560 or 3440 monitor after the preload's zoom) or from 1500 in full screen (a 1920 screen). Decided here, not in a media query,
+  // because full screen counts.
+  const cmdCheck = () => {
+    const fs = (window.matchMedia && window.matchMedia('(display-mode: fullscreen)').matches) || (window.screen && window.innerHeight >= window.screen.height - 1 && window.innerWidth >= window.screen.width - 1);
+    const on = window.innerWidth >= 1800 || (fs && window.innerWidth >= 1500);
+    if (document.body.classList.contains('cmd') === on) return;
+    document.body.classList.toggle('cmd', on);
+    document.body.classList.remove('sbstuck');
+    if (S) { try { render(); } catch (e) { logOnce('cmd', e); } }
+  };
+  window.addEventListener('resize', cmdCheck); cmdCheck();
   window.addEventListener('scroll', () => { if (Date.now() < secLock) { secLock = Date.now() + 250; return; } if (!secRaf) secRaf = requestAnimationFrame(spySections); }, { passive: true });
 }
 
@@ -470,7 +473,7 @@ function renderStrip() {
     const row = (t, lead) => `<span class="mc-r${lead ? ' lead' : ''}"><span class="mc-n">${t.id === S.myId ? '<i class="mc-you">YOU</i>' : ''}<span class="ell">${esc(shown(t))}</span></span><b>${sc(t)}</b></span>`;
     const lead1 = t1.act >= t2.act;
     const label = `${t1.name} ${sc(t1)}, ${t2.name} ${sc(t2)}, ${stTxt}${w1 != null ? `, win chance ${pc(w1)} percent for ${t1.name}` : ''}${mine ? ', your matchup' : ''}`;
-    return `<button class="mc${on ? ' on' : ''}${mine ? ' mine' : ''}" data-mu="${esc(mine ? S.myId : m.h.id)}" aria-pressed="${on}" aria-label="${esc(label)}" title="${esc(`${t1.name} ${sc(t1)}, ${t2.name} ${sc(t2)} (${stTxt}): view this matchup${w1 != null ? ` · win chance ${t1.name} ${pc(w1)}%` : ''}`)}"><span class="mc-st ${st}" role="img" aria-label="${stTxt}"></span><span class="mc-tms">${row(t1, lead1)}${row(t2, !lead1)}</span>${w1 != null ? `<span class="mc-wp" aria-hidden="true"><i style="width:${pc(w1)}%"></i></span>` : ''}</button>`;
+    return `<button class="mc${on ? ' on' : ''}${mine ? ' mine' : ''}" data-mu="${esc(mine ? S.myId : m.h.id)}" aria-pressed="${on}" aria-label="${esc(label)}" title="${esc(`${t1.name} ${sc(t1)}, ${t2.name} ${sc(t2)} (${stTxt})${t1.live != null && t2.live != null ? ` · projected ${f1(t1.live)} to ${f1(t2.live)}` : ''}: view this matchup${w1 != null ? ` · win chance ${t1.name} ${pc(w1)}%` : ''}`)}"><span class="mc-st ${st}" role="img" aria-label="${stTxt}"></span><span class="mc-tms">${row(t1, lead1)}${row(t2, !lead1)}</span>${w1 != null ? `<span class="mc-wp" aria-hidden="true"><i style="width:${pc(w1)}%"></i></span>` : ''}</button>`;
   };
   const legend = `<span class="mc-leg" aria-hidden="true"><span><i class="mc-st live"></i>live</span><span><i class="mc-st done"></i>final</span><span><i class="mc-st pre"></i>upcoming</span></span>`;
   // the way back from someone else's matchup: one small button at the start of the strip (my chip, marked YOU, does the same)

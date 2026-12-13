@@ -102,8 +102,10 @@ Main process (repo root):
 Renderer (`index.html` loads `theme.js`, `morphdom.js` and one ES-module entry, `src/renderer/main.js`):
 - `core.js` (`setH`, `$`, `esc`, formatters), `state.js` (shared state: `S`, `view`, selections; other modules read the live bindings
   and change them through setters), `main.js` (entry: snapshot wiring, document-level listeners, init order).
-- Features: `matchup.js` (render loop, scorebug hero of about 132 px with a one-line copy that stays under the header once it scrolls away,
-  win chart, strip, insights, 44 px lineup rows, league widgets), `games.js` (sidebar game cards, SVG field),
+- Features: `matchup.js` (render loop, scorebug hero of about 160 px with the win-chance bar (ESPN's number, the app's model `snap.wp` as a tick)
+  and a one-line copy that stays under the header once it scrolls away, win chart, strip, lineup alerts on top of the Lineups card,
+  insights, 44 px lineup rows, standings; `body.cmd` = the three-column command center from 1800 CSS px or in full screen from 1500,
+  where the columns scroll and the page does not), `games.js` (sidebar game cards, SVG field),
   `gamecast.js` + `gcengine.js` (animated canvas field: Sky Cam / Cartridge mode, choreographed from play-by-play, not tracking data;
   it animates only the newest play or a clicked one and its frame loop rests when nothing moves) + `gcplay.js` (pure play reading:
   `kind()`, yard-line and direction helpers, `test/gcplay.test.js`),

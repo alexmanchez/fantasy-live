@@ -28,11 +28,11 @@ function cleanLayout(L) {
   }
   return out;
 }
-// 'fl.layout2': the default order of the Matchup page changed in 1.2.3 (standings above "What you need"), so an arrangement saved
-// before that starts over once; the old key is removed.
-const LAY = 'fl.layout2';
+// 'fl.layout3': the default order of the Matchup page changed again in 1.3 ("What you need" directly under the lineups, the league
+// scoreboard card gone, the three-column command center), so an arrangement saved before that starts over once; old keys are removed.
+const LAY = 'fl.layout3';
 function applyLayout() {
-  lsDrop('fl.layout');
+  lsDrop('fl.layout'); lsDrop('fl.layout2');
   const raw = lsGet(LAY); if (raw == null) return;
   const L = cleanLayout(raw);
   if (!L || !Object.keys(L).length) { lsDrop(LAY); return; }

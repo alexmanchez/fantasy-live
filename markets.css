@@ -25,6 +25,10 @@
 .mk .src.impl{line-height:1.15;white-space:normal}
 .mk .src.impl.stale{color:var(--dim)}
 .mk .mcap{font-size:12px;color:var(--dim);text-align:right}
+/* the implied spread and total: one line under the win-chance rows */
+.mk .mline{text-align:left;color:var(--mut);margin-top:2px}
+.mk .mline b{color:var(--tx);font-variant-numeric:tabular-nums}
+.mk .mline.stale b{color:var(--mut)}
 .age{font-size:12px;color:var(--dim);font-weight:500;margin-left:4px}
 /* a market number that has stopped refreshing: dimmed, with a "delayed" tag (never an age) */
 :not(tr).stl,:not(tr).stl *{color:var(--dim) !important}

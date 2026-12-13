@@ -210,9 +210,11 @@ test('FT-05: a rostered D/ST opened from the Free agents list shows the model an
 test('BR-02: lineup alerts are written from data and escaped', () => {
   const res = run([
     { send: 'snapshot-live.json', mut: `s.me.leftN = 1; s.me.S[0].g = { ...s.me.S[0].g, state: 'PRE' }; s.alerts = [{ lvl: 'red', kind: 'out', n: 'P. <img id=xssal src=x>', slot: '<b id=xssb>WR</b>' }, { lvl: 'warn"><img id=xsslvl src=x>', kind: 'swap', n: 'B. Bench', pts: 11, over: 'R. Back', overPts: 4, slot: 'FLEX', d: 7 }, { lvl: 'warn', kind: 'inj', n: 'T. End', inj: 'QUESTIONABLE' }, { lvl: 'warn', html: '<img id=xsshtml src=x>' }];` },
-    { text: { sel: '#insights', includes: ['is OUT and in your lineup', 'Start B. Bench (11.0) over R. Back (4.0) at FLEX: +7.0', 'T. End is listed questionable', '<img id=xssal'] } },
+    { text: { sel: '#h2h .lnal', includes: ['is OUT and in your lineup', 'Start B. Bench (11.0) over R. Back (4.0) at FLEX: +7.0', 'T. End is listed questionable', '<img id=xssal'] } },
     { absent: '#xssal' }, { absent: '#xssb' }, { absent: '#xsslvl' }, { absent: '#xsshtml' },
-    { count: { sel: '#insights .al.red', min: 1 } }
+    { count: { sel: '#h2h .lnal .al.red', min: 1 } },
+    { absent: '#insights .al.red' },   // lineup advice is at the top of the Lineups card, not under "What you need"
+    { eval: `document.querySelector('#h2h .lnal').getBoundingClientRect().top < document.querySelector('#h2h table').getBoundingClientRect().top` }
   ]);
   expectClean(res);
 });
@@ -575,7 +577,7 @@ test('SW-05: a team\'s projected total is one number everywhere, and ESPN\'s is 
     { text: { sel: '#hero', includes: ['Projected 111.1'] } },
     { eval: `/ESPN 99\\.9/.test(document.querySelector('#hero .sb-pjl').dataset.pop)` },   // ESPN's own number, under ESPN's name, behind "Projected"
     { text: { sel: '#h2h tr.tot', includes: ['Projected 111.1'] } },
-    { text: { sel: '#league', includes: ['projected 111.1'] } },
+    { absent: '#league' }, { eval: `/projected 111\\.1 to /.test(document.querySelector('#strip .mc.mine').title) || document.querySelector('#strip .mc.mine').title` },
     { text: { sel: '#hero', re: 'Projected', notRe: 'time-weighted|Projected 99\\.9' } }
   ]);
   expectClean(res);
@@ -868,7 +870,7 @@ test('hero: between game windows the matchup is IN PROGRESS, not UPCOMING', () =
   const res = run([
     { send: 'snapshot-final.json', mut: `s.me.S[0].g.state = 'PRE'; s.me.leftN = 1;` },
     { text: { sel: '#hero .pill', includes: ['IN PROGRESS'] } },
-    { text: { sel: '#insights', includes: ['What you need', 'Players left'] } },
+    { text: { sel: '#insights', includes: ['What you need'], notRe: 'Players left' } },   // what is left is in the scorebug
     { send: 'snapshot-final.json', mut: `for (const x of [...s.me.S, ...s.op.S]) x.g.state = 'PRE';` },
     { text: { sel: '#hero .pill', includes: ['UPCOMING'] } }
   ]);
@@ -930,12 +932,13 @@ const HEADER_WHOLE = `(() => { const c = document.getElementById('crumb'), a = d
     && [...document.querySelectorAll('.top .actions > *')].filter(e => e.getClientRects().length).every(e => e.getBoundingClientRect().right <= innerWidth); })()`;
 const SECNAV_FLUSH = `(() => { const n = document.querySelector('.secnav'), m = document.querySelector('#hero .sbmini'), bg = getComputedStyle(n).backgroundColor;
   return Math.abs(n.getBoundingClientRect().top - m.getBoundingClientRect().bottom) <= 1 && (/^rgb\\(/.test(bg) || /, ?1\\)$/.test(bg)); })()`;
-test('DS-01 / DS-02 / DS-11: at 1280x720 the scorebug is about 132 px, lineup rows are 44 px, most starters are on the first screen and the header is whole', () => {
+test('DS-01 / DS-02 / DS-11: at 1280x720 the scorebug is about 160 px, lineup rows are 44 px, most starters are on the first screen and the header is whole', () => {
   const res = run([
     { eval: `(localStorage.setItem('fl.tour', '1'), true)` },
     { size: '1280x720' },
     { send: 'd-four-live.json', mut: FEED_MINE },
-    { eval: `(() => { const h = document.getElementById('hero').offsetHeight; return h >= 110 && h <= 140; })()` },
+    { eval: `(() => { const h = document.getElementById('hero').offsetHeight; return h >= 140 && h <= 172; })()` },
+    { exists: '#hero .sb-wp #tWP .wpbar i' },   // the win chance is a bar across the scorebug
     { text: { sel: '#hero', includes: ['4 playing', '2 playing', 'Projected 107.2', 'Win chance', '31%', 'ESPN', 'Scorer A', 'Q2 4:12', 'Week 12'], notRe: 'TRAIL BY|LEAD BY' } },
     { absent: '#hero .sb-mg' },   // no margin pill between the scores
     { eval: `document.querySelector('#hero .sb-mid [role=status].vh').textContent === 'Trailing by 17.9'` },   // the words stay for screen readers
@@ -967,7 +970,7 @@ test('DS-02: the scorebug row of the last change is absent until something happe
   expectClean(res);
 });
 
-test('DS-10: large windows scale the page (1920 by 1.15, 2560 by 1.4), the header is still whole and the lineups stay one column', () => {
+test('DS-10: large windows scale the page (1920 by 1.15, 2560 by 1.4), the header is still whole; 1920 keeps one main column, 2560 is the command center', () => {
   const res = run([
     { size: '1920x1080' },
     { send: 'd-four-live.json' },
@@ -976,8 +979,9 @@ test('DS-10: large windows scale the page (1920 by 1.15, 2560 by 1.4), the heade
     { eval: `document.getElementById('w-h2h').getBoundingClientRect().width >= 900` },
     { size: '2560x1440' },
     { eval: `Math.abs(innerWidth - 1829) <= 1` },
-    { eval: `(() => { const h = document.getElementById('hero').offsetHeight; return h >= 110 && h <= 140; })()` },
-    { eval: `document.getElementById('w-h2h').getBoundingClientRect().width >= 900 && ${ROWS}.every(r => Math.abs(r.offsetHeight - 44) <= 1)` },
+    { eval: `(() => { const h = document.getElementById('hero').offsetHeight; return h >= 140 && h <= 172; })()` },
+    { exists: 'body.cmd' },   // from 1800 CSS px the Matchup page is the three-column command center: the lineups column is narrower, rows keep their height
+    { eval: `document.getElementById('w-h2h').getBoundingClientRect().width >= 540 && ${ROWS}.every(r => Math.abs(r.offsetHeight - 44) <= 1)` },
     { eval: HEADER_WHOLE },
     { eval: `Math.abs(document.querySelector('.top .brand').getBoundingClientRect().left - document.getElementById('hero').getBoundingClientRect().left) <= 2` }
   ]);
@@ -988,7 +992,7 @@ test('DS-12 / SW-14: every game card uses one grid, labels stay on one line, and
   const res = run([
     { send: 'd-four-live.json', mut: `for (const g of s.games) if (g.state === 'in') (g.kalshi = g.kalshi || { away: { p: 0.4, src: 'mid' }, home: { p: 0.6, src: 'mid' }, asOf: now }).lines = { margin: -3.5, away: 20.5, home: 24, asOf: now };` },
     { click: '#gMulti' }, { absent: 'body.multi' },          // full cards: these carry the market rows
-    { count: { sel: '#games .gc .mk .src.impl', min: 4 } },
+    { count: { sel: '#games .gc .mk .mline', min: 4 } }, { text: { sel: '#games .gc .mk .mline', re: 'Spread [A-Z]{2,3} −3\\.5', notRe: 'IMPLIED' } },
     { eval: `new Set([...document.querySelectorAll('#games .gc .mk')].map(m => getComputedStyle(m).gridTemplateColumns.split(' ')[0])).size === 1 && [...document.querySelectorAll('#games .mk .src')].every(e => e.offsetHeight <= 20 && e.scrollWidth <= e.clientWidth)` },
     { size: '1280x720' },
     { click: '#gMulti' }, { exists: 'body.multi' },
@@ -1227,18 +1231,33 @@ test('the projection popovers are small tables (ESPN / Market / Likely range), n
   assert.ok(res.ok, res.msg);
 });
 
-test('Matchup page: lineups, game, props, standings, then "What you need"; nothing is squeezed or overlaps at 1280, 1920 and 2560', () => {
+test('Matchup page: lineups, what you need, game, props, standings; nothing is squeezed or overlaps at 1280 and 1920; 2560 is the command center', () => {
   const OK = `(() => {
-    const r = id => document.getElementById(id).getBoundingClientRect(), main = document.querySelector('.col-main').getBoundingClientRect(), side = document.getElementById('c-side').getBoundingClientRect();
+    const r = id => document.getElementById(id).getBoundingClientRect(), cmd = document.body.classList.contains('cmd'), side = document.getElementById('c-side').getBoundingClientRect();
     const bad = [];
-    for (const id of ['h2h', 'market', 'league', 'standings', 'insights', 'swings']) { const b = r(id); if (!b.width) continue; if (b.width < 300) bad.push(id + ' is ' + Math.round(b.width) + ' px wide'); if (b.right > main.right + 1 || (side.left > main.left && b.right > side.left)) bad.push(id + ' runs out of the main column'); }
+    const ids = ['h2h', 'market', 'standings', 'insights', 'swings', 'props'];
+    for (const id of ids) { const b = r(id); if (!b.width) continue; if (b.width < 300) bad.push(id + ' is ' + Math.round(b.width) + ' px wide'); if (b.right > side.left + 1) bad.push(id + ' runs under the games column'); }
     const t = document.querySelector('#standings table.stw'); if (t && t.getBoundingClientRect().right > r('standings').right) bad.push('standings table overflows its card');
-    const pairs = [['league', 'standings'], ['insights', 'swings']];
-    for (const [a, b] of pairs) { const A = r(a), B = r(b); if (A.width && B.width && A.left < B.right - 1 && B.left < A.right - 1 && A.top < B.bottom - 1 && B.top < A.bottom - 1) bad.push(a + ' overlaps ' + b); }
-    const y = id => r(id).top; if (!(y('w-h2h') < y('w-lg') && y('w-lg') < y('w-ins'))) bad.push('order: lineups, standings, what you need');
-    if (!(y('w-h2h') < y('w-market') && y('w-market') < y('w-lg'))) bad.push('order: the game sits between lineups and standings');
+    { const A = r('insights'), B = r('swings'); if (A.width && B.width && A.left < B.right - 1 && B.left < A.right - 1 && A.top < B.bottom - 1 && B.top < A.bottom - 1) bad.push('insights overlaps swings'); }
+    const y = id => r(id).top;
+    if (document.getElementById('league')) bad.push('the league scoreboard card is back');
+    if (!cmd) {
+      if (!(y('w-h2h') < y('w-ins') && y('w-ins') < y('w-market') && y('w-market') < y('w-props') && y('w-props') < y('w-lg'))) bad.push('order: lineups, what you need, game, props, standings');
+      if (innerWidth >= 1800) bad.push('no command center at ' + innerWidth);
+    } else {
+      const L = document.getElementById('c-left').getBoundingClientRect(), R = document.getElementById('c-right').getBoundingClientRect(), H = r('hero');
+      if (!(L.right <= R.left + 1 && R.right <= side.left + 1)) bad.push('the three columns overlap');
+      if (!(H.left >= L.left - 1 && H.right <= L.right + 8 && H.bottom <= L.top + 1)) bad.push('the scorebug is not on top of the first column');
+      if (document.documentElement.scrollHeight > innerHeight + 1) bad.push('the page scrolls (' + document.documentElement.scrollHeight + ' > ' + innerHeight + ')');
+      for (const c of [L, R, side]) if (c.bottom > innerHeight - 40) bad.push('a column runs under the ticker');
+      if (!(y('w-h2h') < y('w-ins') && y('w-ins') < y('w-lg') && y('w-market') < y('w-props'))) bad.push('order inside the columns');
+      if (side.right > innerWidth + 1 || L.left < 0) bad.push('columns leave the window');
+      if (getComputedStyle(document.getElementById('secnav')).display !== 'none') bad.push('section nav still shown');
+    }
     return bad.length ? innerWidth + ' px: ' + bad.join('; ') : true; })()`;
   const steps = [{ eval: `(localStorage.setItem('fl.tour', '1'), true)` }];
-  for (const size of ['1280x720', '1920x1080', '2560x1440']) for (const fx of ['snapshot-full.json', 'd-four-live.json']) steps.push({ size }, { send: fx }, { eval: OK });
+  for (const size of ['1280x720', '1920x1080', '2560x1440', '3440x1440']) for (const fx of ['snapshot-full.json', 'd-four-live.json']) steps.push({ size }, { send: fx }, { eval: OK }, { eval: `document.body.classList.contains('cmd') === (innerWidth >= 1800)` });
+  // the other tabs still scroll in the command center
+  steps.push({ exists: 'body.cmd' }, { click: '#nSeason' }, { eval: `(() => { const c = document.getElementById('content'); return c.scrollHeight > c.clientHeight ? getComputedStyle(c).overflowY === 'auto' : true; })()` }, { click: '#nMatch' });
   expectClean(run(steps));
 });
