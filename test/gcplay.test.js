@@ -131,3 +131,25 @@ test('kind: sacks, interceptions, punts and kick returns', async () => {
   assert.strictEqual(k('T.Bass kicks 60 yards from BUF 35 to MIA 5. D.Achane for 95 yards, TOUCHDOWN.' + XP), 'kick', 'kick return touchdown with no play type');
   assert.strictEqual(k('T.Bass kicks onside 12 yards from BUF 35 to BUF 47. RECOVERED by BUF-D.Dawkins.', 'Kickoff'), 'kick', 'onside kick');
 });
+
+test('ezLayout: a name is centred on its ink, fits the span, and a short one is not spread without limit', async () => {
+  const { ezLayout, EZ_SPAN, EZ_GAP } = await load();
+  // uneven advances and bearings (an "I", a "W", a letter whose ink overhangs its origin)
+  const G = { I: { adv: 1.6, l: .3, r: 1.3 }, W: { adv: 5.2, l: .1, r: 5.1 }, J: { adv: 3, l: -.2, r: 2.6 }, E: { adv: 3.4, l: .4, r: 3.1 } };
+  for (const name of ['JEW', 'WE', 'IEEJ', 'WEWEWEWEWEWEWEW', 'EIEIEIEIEI', 'WEWEWEWE', 'I']) {
+    const g = Array.from(name).map(ch => G[ch]), L = ezLayout(g, EZ_SPAN, EZ_GAP), n = g.length;
+    const left = L.at[0] - g[0].adv * L.sx / 2 + g[0].l * L.sx, right = L.at[n - 1] - g[n - 1].adv * L.sx / 2 + g[n - 1].r * L.sx;
+    assert.ok(Math.abs(left + right) < 1e-9, name + ': ink is centred');
+    assert.ok(Math.abs(right - left - L.w) < 1e-9, name + ': w is the ink width');
+    assert.ok(L.w <= EZ_SPAN + 1e-9, name + ': fits the span');
+    assert.ok(L.sx > 0 && L.sx <= 1.5, name + ': letters are widened by at most 1.5x');
+    for (let i = 1; i < n; i++) {
+      const gap = (L.at[i] - g[i].adv * L.sx / 2) - (L.at[i - 1] + g[i - 1].adv * L.sx / 2);
+      assert.ok(gap > -1e-9 && gap <= EZ_GAP + 1e-9, name + ': letter spacing within the limit');
+    }
+  }
+  assert.ok(Math.abs(ezLayout(Array.from('WEWEWEWEWEWEWEW').map(ch => G[ch]), EZ_SPAN, EZ_GAP).w - EZ_SPAN) < 1e-9, 'a long name is condensed to exactly the span');
+  assert.ok(Math.abs(ezLayout(Array.from('WEWEWEWE').map(ch => G[ch]), EZ_SPAN, EZ_GAP).w - EZ_SPAN) < 1e-9, 'a medium name is spaced out to the span');
+  assert.ok(ezLayout([G.J, G.E], EZ_SPAN, EZ_GAP).w < EZ_SPAN, 'a short name stays short');
+  assert.deepStrictEqual(ezLayout([], EZ_SPAN, EZ_GAP), { sx: 1, w: 0, at: [] });
+});
