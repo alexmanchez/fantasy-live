@@ -130,7 +130,8 @@ Renderer (`index.html` loads `theme.js`, `morphdom.js` and one ES-module entry, 
   KXNFLTD, KXNFLRECYDS, KXNFLRSHYDS, KXNFLPASSYDS, KXNFLREC, KXNFLPASSTDS, KXNFLFFPTS (fantasy points on Sleeper full-PPR scoring, not the
   league's: always labelled as such); spread/total `KXNFLSPREAD`, `KXNFLTOTAL`; D/ST model `KXNFLTEAMTOTAL` (per-team ladder), `KXNFLDSTTD` (one market per game, either team); candlesticks `series/{S}/markets/{T}/candlesticks`;
   live game data `milestones?related_event_ticker=…` → `live_data/football_game/milestone/{id}`. Team codes: JAX→JAC, WSH→WAS.
-- Polymarket Gamma (public): `gamma-api.polymarket.com/events?slug=nfl-{away}-{home}-{YYYY-MM-DD}` (+ `-player-props`); history `clob.polymarket.com/prices-history`.
+- Polymarket Gamma (public): `gamma-api.polymarket.com/events?slug=nfl-{away}-{home}-{YYYY-MM-DD}` (+ `-player-props`); history `data-api.polymarket.com/v2/prices-history?token_id=…` (`start`/`end` epoch seconds at most 15 days apart, or `interval=max`; `bucket_seconds`; the CLOB endpoint was retired, HTTP 410).
+  The game chart (`marketHistory` in main.js) joins an hourly reading since the market opened with a minute-by-minute one for the last hours, for both venues (`MPR.joinHist`); ranges 1H / 3H / 1D / 1W / ALL.
 
 ## Conventions (non-negotiable)
 - The tick stays fast: nothing slow is awaited in `tick`/`buildSnapshot`. New sources get a background loop or a `*Cached` wrapper.

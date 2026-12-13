@@ -355,3 +355,14 @@ test('SH-12/SH-13/SH-14: touchdown props wait for settlement, a "D. St..." playe
   assert.deepStrictEqual(M.marketsOf(dst, { full: 'Chiefs D/ST', pos: 'D/ST', g: { ab: 'KC' } }).map(m => m.seg), ['KCDST']);
   assert.strictEqual(M.norm('José Ramírez'), 'joseramirez'); assert.strictEqual(M.norm('Jose Ramirez Jr.'), 'joseramirez');
 });
+
+test('pmHist: data-api v2 rows become [ms, p], oldest first; broken rows are dropped', () => {
+  const d = { data: [{ timestamp: 200, price: 0.4, resolution_seconds: 3600 }, { timestamp: 100, price: '0.3' }, { timestamp: 300, price: null }, { timestamp: 'x', price: 0.5 }, { timestamp: 400, price: 1.4 }, null] };
+  assert.deepStrictEqual(M.pmHist(d), [[100000, 0.3], [200000, 0.4]]);
+  assert.deepStrictEqual(M.pmHist(null), []); assert.deepStrictEqual(M.pmHist({ history: [] }), []);
+});
+test('joinHist: the long reading up to where the fine one begins, then the fine one', () => {
+  const long = [[1, 0.1], [5, 0.2], [9, 0.3]], fine = [[5, 0.25], [6, 0.26]];
+  assert.deepStrictEqual(M.joinHist(long, fine), [[1, 0.1], [5, 0.25], [6, 0.26]]);
+  assert.deepStrictEqual(M.joinHist(long, []), long); assert.deepStrictEqual(M.joinHist(null, fine), fine); assert.deepStrictEqual(M.joinHist(), []);
+});

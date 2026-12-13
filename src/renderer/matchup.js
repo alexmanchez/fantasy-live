@@ -339,14 +339,17 @@ function drawWP() {
   let h = (S.hist || []).filter(p => p.wp != null);
   const now = Date.now(), mine = !viewingOther(S);
   if (S.me.winProb != null) h = h.concat([{ t: now, wp: S.me.winProb, me: S.me.act, op: S.op.act }]);
-  if (wpRange !== 'ALL') { const c = now - { '1H': 3.6e6, '3H': 3 * 3.6e6 }[wpRange]; const b4 = h.filter(p => p.t < c).pop(); h = (b4 ? [{ ...b4, t: c }] : []).concat(h.filter(p => p.t >= c)); }
+  if (wpRange !== 'ALL') { const c = now - { '1H': 3.6e6, '3H': 3 * 3.6e6, '1D': 24 * 3.6e6 }[wpRange]; const b4 = h.filter(p => p.t < c).pop(); h = (b4 ? [{ ...b4, t: c }] : []).concat(h.filter(p => p.t >= c)); }
   const W = Math.max(300, wrap.clientWidth || 800), H = 150, pl = 38, pr = 128, pt = 10, pb = 24, iw = W - pl - pr, ih = H - pt - pb;
   const t0 = h.length ? h[0].t : now - 60000, t1 = Math.max(now, t0 + 60000);
   const X = t => pl + iw * (t - t0) / (t1 - t0), Y = p => pt + ih * (1 - p);
   wpGeo = { W, pl, iw, t0, t1 };
-  // a real gap (sleep, app closed) breaks the line instead of drawing a flat stretch across it
+  // a real gap (sleep, app closed): ESPN keeps no history of this number, so the last reading is carried across it as a thinner
+  // dashed stretch. The line stays in one piece and still shows which part was read and which was not.
   const brk = wpBreaks(h);
   const step = f => h.map((p, i) => brk[i] ? `M${X(p.t)},${Y(f(p))}h.1` : `H${X(p.t)}V${Y(f(p))}`).join('');
+  const carry = f => h.map((p, i) => i && brk[i] ? `M${X(h[i - 1].t)},${Y(f(h[i - 1]))}H${X(p.t)}V${Y(f(p))}` : '').join('');
+  const gapP = (f, col) => { const d = carry(f); return d ? `<path class="wpgap" d="${d}" fill="none" stroke="${col}" stroke-width="1.6" stroke-dasharray="5 4" opacity=".7"/>` : ''; };
   const grid = [0, .5, 1].map(p => `<line x1="${pl}" x2="${pl + iw}" y1="${Y(p)}" y2="${Y(p)}" ${p === .5 ? `stroke="${C('axis2')}"` : `stroke="${C('grid')}" stroke-dasharray="2 4"`}/><text x="${pl - 5}" y="${Y(p) + 4}" text-anchor="end" font-size="12" fill="${C('axis')}">${p * 100}%</text>`).join('');
   // over most of a day the axis names the day: "Thu 8 PM", not a row of clock times that look out of order
   const days = t1 - t0 > WP_DAY_SPAN, tickLbl = t => days ? new Date(t).toLocaleString([], { weekday: 'short', hour: 'numeric' }).replace(',', '') : new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -368,9 +371,9 @@ function drawWP() {
     const pos = x / W > 0.6 ? `right:${((1 - x / W) * 100).toFixed(2)}%;margin-right:12px` : `left:${(x / W * 100).toFixed(2)}%;margin-left:12px`;
     tip = `<div class="ctip" style="${pos};top:10px"><div class="mut">${esc(new Date(t).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }))}</div>${rows.map(r => `<div><i style="background:${r[1]}"></i>${esc(r[0])} <b>${Math.round(r[2] * 100)}%</b></div>`).join('')}${q && q.me != null ? `<div class="mut">Score ${f1(q.me)} – ${f1(q.op)}</div>` : ''}</div>`;
   }
-  setH(wrap, `<div class="segs wpr-segs">${['1H', '3H', 'ALL'].map(r => `<button class="seg wpr ${r === wpRange ? 'on' : ''}" data-r="${r}"${SEG(r === wpRange)}>${r}</button>`).join('')}</div>
+  setH(wrap, `<div class="segs wpr-segs">${['1H', '3H', '1D', 'ALL'].map(r => `<button class="seg wpr ${r === wpRange ? 'on' : ''}" data-r="${r}"${SEG(r === wpRange)}>${r}</button>`).join('')}</div>
     <div id="wpsvg" class="wpsvg"><svg class="chart-svg" style="height:${H}px" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Win chance over time for both teams">${grid}${ticks}
-    <path d="${step(p => 1 - p.wp)}" fill="none" stroke="${C('opp')}" stroke-width="2" stroke-linecap="round"/><path d="${step(p => p.wp)}" fill="none" stroke="${C('me')}" stroke-width="2.6" stroke-linecap="round"/>
+    <path d="${step(p => 1 - p.wp)}" fill="none" stroke="${C('opp')}" stroke-width="2" stroke-linecap="round"/><path d="${step(p => p.wp)}" fill="none" stroke="${C('me')}" stroke-width="2.6" stroke-linecap="round"/>${gapP(p => 1 - p.wp, C('opp'))}${gapP(p => p.wp, C('me'))}
     ${h.length ? `<circle cx="${X(t1)}" cy="${Y(h[h.length - 1].wp)}" r="4.5" fill="${C('me')}"/>` : ''}${ends}
     ${h.length < 3 ? `<text x="${pl + iw / 2}" y="${pt + 16}" text-anchor="middle" font-size="12" fill="${C('axis')}">Builds up while the app is open (ESPN updates its odds every few seconds)</text>` : ''}${cross}</svg>${tip}</div>`);
 }
