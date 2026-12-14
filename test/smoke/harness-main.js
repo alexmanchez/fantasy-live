@@ -86,7 +86,10 @@ async function step(win, st) {
   if (st.calls) { const got = calls[st.calls.ch] || 0; return got === st.calls.n ? null : `${st.calls.ch}: ${got} calls, wanted ${st.calls.n}`; }
   if (st.size) {   // resize the window's content area to "WxH" (the page zoom of large windows follows, see preload.js)
     const [w, h] = st.size.split('x').map(Number); win.setContentSize(w, h); await sleep(500);
-    const got = await js(win, `[Math.round(innerWidth * (window.devicePixelRatio || 1)), Math.round(innerHeight * (window.devicePixelRatio || 1))]`);
+    // a slow runner can take longer than that to apply the new size: wait for it instead of reading once
+    const read = () => js(win, `[Math.round(innerWidth * (window.devicePixelRatio || 1)), Math.round(innerHeight * (window.devicePixelRatio || 1))]`);
+    let got = await read();
+    await poll(async () => Math.abs((got = await read())[0] - w) <= 20);
     return Math.abs(got[0] - w) <= 20 ? null : `size: wanted ${st.size}, got ${got.join('x')}`;
   }
   if (st.theme) {
