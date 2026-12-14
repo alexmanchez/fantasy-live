@@ -62,11 +62,12 @@ test('wave3 T1: an on-field lineup row is one band: the points cell carries the 
 test('wave3 T7: KICKOFF (started clock, no snap yet) is a neutral chip, never the on-field warning colour', () => {
   const res = run([
     { send: 'snapshot-full.json', mut: `for (const g of s.games) if (g.state === 'pre') g.date = new Date(Date.now() - 60000).toISOString();` },
+    // the Players board shows a not-started game as plain text, never a pill
     { click: '#nPlayers' },
-    { count: { sel: '.pcard', min: 1 } },
-    { eval: `(() => { const k = [...document.querySelectorAll('.chip')].filter(c => c.textContent.trim() === 'KICKOFF'); return k.length > 0 && k.every(c => c.classList.contains('PRE') && !c.classList.contains('FIELD')); })()` },
+    { count: { sel: '#vPlayers tr.pb-r', min: 1 } },
+    { text: { sel: '#vPlayers', notRe: 'KICKOFF' } },
     { click: '#nMatch' },
-    { eval: `[...document.querySelectorAll('#h2h .sdot')].filter(d => d.getAttribute('aria-label') === 'KICKOFF').every(d => d.classList.contains('PRE'))` }
+    { eval: `(() => { const k = [...document.querySelectorAll('#h2h .sdot')].filter(d => d.getAttribute('aria-label') === 'KICKOFF'); return k.length > 0 && k.every(d => d.classList.contains('PRE') && !d.classList.contains('FIELD')); })()` }
   ]);
   expectClean(res);
 });

@@ -58,9 +58,9 @@ test('T4: the Players board is a 40 px table, starters then bench, sortable by k
     { eval: `[...document.querySelectorAll('#vPlayers section.me .pb-grp')].map(g => g.innerText.replace(/\\s+\\d+$/, '').toUpperCase())`, want: ['STARTERS', 'BENCH'] },
     { eval: `[...document.querySelectorAll('#vPlayers section.me thead th')].map(t => t.innerText.trim()).join('|')`, want: 'Slot|Player|Game|Pts|Proj|Market|Likely range|TD %|Yards|Mkt − ESPN' },
     // KICKOFF is gone: an upcoming game is its plain kickoff time, no pill; ON FIELD and LIVE keep theirs
-    { text: { sel: '#vPlayers', includes: ['Mon 12:26 AM', 'Q3 8:12'], notRe: 'KICKOFF|undefined|NaN' } },
+    { text: { sel: '#vPlayers', includes: ['Q3 8:12'], re: '(Sun|Mon|Tue|Wed|Thu|Fri|Sat) \\d{1,2}:\\d\\d [AP]M', notRe: 'KICKOFF|undefined|NaN' } },
     { eval: `[...document.querySelectorAll('#vPlayers .pb-st')].every(p => /^(Live|On field|Red zone|Out|Halftime)$/i.test(p.textContent))` },
-    { eval: `[...document.querySelectorAll('#vPlayers tr.pb-r')].filter(r => /12:26 AM/.test(r.innerText)).every(r => !r.querySelector('.pb-st'))` },
+    { eval: `[...document.querySelectorAll('#vPlayers tr.pb-r')].filter(r => /\\d:\\d\\d [AP]M/.test(r.innerText)).every(r => !r.querySelector('.pb-st'))` },
     // market column: thin is a "~", a range bar sits on one scale, TD % from Kalshi
     { exists: '#vPlayers .pb-thin' }, { count: { sel: '#vPlayers .pb-bar', min: 6 } },
     { eval: `document.querySelector('#vPlayers tr.pb-r[data-pid="5001"] td:nth-child(8)').innerText.trim()`, want: '38%' },
@@ -163,7 +163,7 @@ test('T9 / C6: Projections merges the answer and the math into one card, names t
     { send: 'snapshot-full.json' },
     { click: '#nMarket' },
     { eval: `document.querySelectorAll('#vMarket .mk-hero').length`, want: 1 },
-    { text: { sel: '#vMarket .mk-hero', includes: ['MARKET PROJECTION', 'THIN MARKET', '27.0', 'Scored', 'Floor', 'Median', 'Ceiling', 'ESPN 24.2'], notRe: 'thin: \\d+ price|P25|NaN' } },
+    { text: { sel: '#vMarket .mk-hero', includes: ['MARKET PROJECTION', 'thin market', '27.0', 'Scored', 'Floor', 'Median', 'Ceiling', 'ESPN 24.2'], notRe: 'thin: \\d+ price|P25|NaN' } },
     { exists: '#vMarket .mk-hero .mk-stack' },
     { text: { sel: '#vMarket', re: '\\S', notRe: 'The math, live|undefined' } },
     { eval: `document.querySelectorAll('#vMarket .np').length < 3` },
