@@ -1,0 +1,114 @@
+/* Pure helpers of the Players, Season, Free agents and Projections tabs: sorting, the cells read from props, which Free agents columns
+   have data, the "Your path" rows of the Season tab and the grouping of the Projections tab's skip reasons. No DOM and no state:
+   tested by test/tabs.test.js. */
+
+const fin = x => typeof x === 'number' && isFinite(x);
+
+/* Sort rows by key(row). dir 'desc' (default) or 'asc'. A row whose key is null or not a number (strings compare as text) goes last
+   in both directions; ties keep the original order (stable). Returns a new array. */
+export function sortRows(rows, key, dir = 'desc') {
+  const sg = dir === 'asc' ? 1 : -1;
+  const val = x => { const v = key(x); return v == null || (typeof v === 'number' && !isFinite(v)) ? null : v; };
+  return rows.map((x, i) => [x, i, val(x)]).sort((a, b) => {
+    if (a[2] == null || b[2] == null) return (a[2] == null) - (b[2] == null) || a[1] - b[1];
+    const c = typeof a[2] === 'string' || typeof b[2] === 'string' ? String(a[2]).localeCompare(String(b[2])) : a[2] - b[2];
+    return c * sg || a[1] - b[1];
+  }).map(a => a[0]);
+}
+
+/* The next sort state when a header is chosen: a new column starts in its natural direction (numbers high to low, text A to Z);
+   the same column flips once, then a third press returns to the default order (null). */
+export function nextSort(cur, key, textKeys = []) {
+  const first = textKeys.includes(key) ? 'asc' : 'desc';
+  if (!cur || cur.key !== key) return { key, dir: first };
+  if (cur.dir === first) return { key, dir: first === 'asc' ? 'desc' : 'asc' };
+  return null;
+}
+/* aria-sort for a header */
+export const ariaSort = (cur, key) => (cur && cur.key === key ? (cur.dir === 'asc' ? 'ascending' : 'descending') : 'none');
+
+/* The fair price of a rung: p when present, the old last-trade field otherwise (markets.js fairOf, without the DOM). */
+const fairP = r => { const p = r && (r.p !== undefined ? r.p : r.last); return fin(p) ? p : null; };
+
+/* Chance of at least one touchdown from a player's prop items: the Kalshi "1+" rung of the TD ladder (strike 0.5), else the main rung
+   when it is the 1+ line. Returns the rung (with its fair price) or null. A settled rung (hit) counts as 1. */
+export function tdRung(items) {
+  const it = (items || []).find(i => i && i.label === 'TD' && i.ser !== 'KXNFLFFPTS');
+  if (!it) return null;
+  const lad = it.ladder || [];
+  const r = lad.find(x => x.strike === 0.5 && x.venue !== 'Polymarket') || lad.find(x => x.strike === 0.5) || (it.main && /^1\+/.test(it.main.line || '') ? it.main : null);
+  if (!r) return null;
+  if (r.hit) return { ...r, p: 1 };
+  return fairP(r) == null ? null : r;
+}
+/* The main yards line of a player: the first yards prop (pass, rush or receiving) with its line closest to 50%. */
+export function yardsItem(items) {
+  const it = (items || []).find(i => i && /yds/i.test(i.label || '') && i.main);
+  return it ? { label: it.label, line: it.main.line, rung: it.main } : null;
+}
+
+/* The likely range (P10 to P90) of a projection: { lo, hi, mean } or null. */
+export function bandOf(m) {
+  if (!m) return null;
+  const lo = m.p10 ?? m.floor, hi = m.p90 ?? m.ceil;
+  return fin(lo) && fin(hi) ? { lo, hi, mean: fin(m.mean) ? m.mean : null } : null;
+}
+/* Positions in percent of a shared scale 0..max for a range bar: { l, w, m } (m null without a mean). */
+export function barPos(b, max) {
+  if (!b || !(max > 0)) return null;
+  const c = v => Math.max(0, Math.min(100, v / max * 100));
+  return { l: +c(b.lo).toFixed(1), w: +Math.max(0, c(b.hi) - c(b.lo)).toFixed(1), m: b.mean == null ? null : +c(b.mean).toFixed(1) };
+}
+
+/* Game state of a board row, in words: a pill only while the game is on (ON FIELD when the player's team has the ball, LIVE otherwise),
+   plain dim text before kickoff (the kickoff time), after it (Final) and on a bye.
+   x: the roster player (x.g.state, x.g.kick, x.g.ab, x.pos, x.out); g: the game as games.js mg() reads it (state, sit.poss, home/away ids), or null. */
+export function gameWord(x, g) {
+  const st = x && x.g && x.g.state;
+  if (st === 'BYE') return { t: 'Bye', cls: 'dim' };
+  if (st === 'FINAL') return { t: 'Final', cls: 'dim' };
+  if (st === 'PRE') return x.out ? { t: 'Out', cls: 'out', pill: true } : { t: x.g.kick || '', cls: 'dim' };
+  if (st !== 'LIVE') return { t: '', cls: 'dim' };
+  if (g && g.state === 'in' && !g.half && x.pos !== 'K') {
+    const tid = g.home && g.home.ab === x.g.ab ? g.home.id : g.away && g.away.id, has = g.sit && g.sit.poss != null && g.sit.poss !== '';
+    if (has) {
+      const off = String(g.sit.poss) === String(tid);
+      if (x.pos === 'D/ST' ? !off : off) return { t: g.sit.red && x.pos !== 'D/ST' ? 'Red zone' : 'On field', cls: g.sit.red && x.pos !== 'D/ST' ? 'rz' : 'field', pill: true };
+    }
+  }
+  return { t: g && g.half ? 'Halftime' : 'Live', cls: 'live', pill: true };
+}
+
+/* Free agents: which optional columns have a value in at least one row on screen. cols: { name: row => value }. */
+export function colsWithData(rows, cols) {
+  const out = {};
+  for (const [k, f] of Object.entries(cols)) out[k] = rows.some(r => { const v = f(r); return v != null && v !== '' && !(typeof v === 'number' && !isFinite(v)); });
+  return out;
+}
+/* Roster share and its change this week as dim text: "43% (−8)", "43%" without a change, "–" without a share. */
+export function ownTxt(own, chg) {
+  if (!fin(own)) return '–';
+  const c = fin(chg) ? Math.round(chg) : 0;
+  return `${Math.round(own)}%${c ? ` (${c > 0 ? '+' : '−'}${Math.abs(c)})` : ''}`;
+}
+
+/* Season "Your path": my remaining regular-season games from the simulated schedule (weeks: { wk: [ { h, a, hm, am, p } ] },
+   p = home win chance), each with the opponent, both projections and my win chance, in week order. */
+export function myPath(weeks, myId, names = {}) {
+  if (myId == null || !weeks) return [];
+  return Object.keys(weeks).map(Number).sort((a, b) => a - b).flatMap(w => (weeks[w] || []).filter(f => f.h === myId || f.a === myId).map(f => {
+    const home = f.h === myId;
+    return { wk: w, opp: home ? f.a : f.h, oppName: names[home ? f.a : f.h] || '?', me: home ? f.hm : f.am, them: home ? f.am : f.hm, p: home ? f.p : 1 - f.p, act: home ? f.hact : f.aact, oppAct: home ? f.aact : f.hact };
+  }));
+}
+
+/* Points for as a whole number with thousands separators ("1,480"), "–" when missing. */
+export const pfInt = n => (fin(n) ? Math.round(n).toLocaleString('en-US') : '–');
+
+/* Projections tab, "Not projected from markets": players grouped by their one reason, in first-seen order:
+   [{ reason, names: [...], items: [the entries], labels: [every prop label of the group, once] }]. */
+export function groupSkips(list) {
+  const by = new Map();
+  for (const x of list) { const r = x.reason || 'Too few Kalshi prices to project.'; if (!by.has(r)) by.set(r, []); by.get(r).push(x); }
+  return [...by].map(([reason, items]) => ({ reason, names: items.map(x => x.n), items, labels: [...new Set(items.flatMap(x => x.labels || []))] }));
+}

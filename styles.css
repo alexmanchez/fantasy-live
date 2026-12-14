@@ -451,17 +451,9 @@ tr.clk2:hover td{background:var(--row-hov)}
 .hit{color:var(--up-mark);font-weight:700}
 
 /* players */
-.pview{padding:16px 20px 30px;max-width:1500px;margin:0 auto}
 .pfbar{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:0 2px 4px}
 .pfbar .segs .seg{border:1px solid var(--ctl)}
 .pfbar input{flex:1 1 220px;max-width:340px;background:var(--card);border:1px solid var(--ctl);color:var(--tx);border-radius:8px;padding:6px 10px;font:13px Inter,sans-serif;min-height:30px}
-.pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(420px,100%),1fr));gap:10px}
-.pcard{display:flex;gap:12px;align-items:flex-start;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;cursor:pointer}
-.pcard:hover{border-color:var(--hov-line);background:var(--card2)}
-.pcard img,.pcard .ph2{width:56px;height:56px;border-radius:50%;object-fit:cover;background:var(--card2);flex:none}
-.pcb{flex:1;min-width:0}
-.pcp{text-align:right;min-width:60px}
-.sm2{font-size:12px;padding:3px 7px}
 .bio-top{display:flex;align-items:center;gap:18px}
 .bhs{width:120px;height:120px;border-radius:50%;object-fit:cover;background:var(--card2)}
 .bio-logo{width:72px;height:72px;margin-left:auto}

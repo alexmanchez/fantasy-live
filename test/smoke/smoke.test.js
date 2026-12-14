@@ -36,7 +36,7 @@ function expectClean(res) {
 
 const TABS = [
   { click: '#nMatch' }, { exists: '#hero' },
-  { click: '#nPlayers' }, { count: { sel: '.pcard', min: 1 } },
+  { click: '#nPlayers' }, { count: { sel: '#vPlayers tr.pb-r', min: 1 } },
   { click: '#nMarket' }, { text: { sel: '#vMarket', re: '\\S', notRe: 'error|failed|undefined|NaN' } },
   { click: '#nSeason' }, { count: { sel: '#vSeason table.stbl tbody tr', min: 1 } },
   { click: '#nFA' }, { text: { sel: '#vFA', re: '\\S', notRe: 'error|failed|undefined|NaN' } }
@@ -60,8 +60,8 @@ test('live: players tab lists cards and a player page shows the game log', () =>
   const res = run([
     { send: 'snapshot-live.json' },
     { click: '#nPlayers' },
-    { count: { sel: '.pcard', min: 1 } },
-    { click: '.pcard' },
+    { count: { sel: '#vPlayers tr.pb-r', min: 1 } },
+    { click: '#vPlayers tr.pb-r' },
     { exists: '#glog table.glog' },
     { text: { sel: '#glog', includes: ['WK'] } }
   ]);
@@ -82,7 +82,7 @@ test('live: free agents tab ranks available players and labels each number', () 
     { send: 'snapshot-live.json' },
     { click: '#nFA' },
     { count: { sel: '#vFA tr.fa-r', min: 8 } },
-    { text: { sel: '#vFA', includes: ['Player A', 'Vs my starter', 'WOULD START FOR YOU', 'BENCH DEPTH', 'ALREADY PLAYED OR ON BYE'], re: 'market[\\s\\S]*ESPN', notRe: 'undefined|NaN|null' } },
+    { text: { sel: '#vFA', includes: ['Player A', 'Vs my starter', 'WOULD START FOR YOU', 'BENCH DEPTH', 'ALREADY PLAYED OR ON BYE'], re: 'Mkt[\\s\\S]*ESPN', notRe: 'undefined|NaN|null' } },
     // DS-04: compact rows, headers aligned like their cells, sort buttons that fill the header, no focusable source tag in a row
     { eval: `[...document.querySelectorAll('#vFA tr.fa-r')].every(r => r.getBoundingClientRect().height <= 46)` },
     { eval: `[...document.querySelectorAll('#vFA .fa-th')].every(b => b.getBoundingClientRect().height >= 32)` },
@@ -181,7 +181,7 @@ test('FT-11: leaving a free agent\'s page through another tab closes it (the mai
     { click: '#nMatch' },
     { eval: 'window.__faopen', want: null },   // the harness records the last faopen argument
     { click: '#nPlayers' },
-    { count: { sel: '#vPlayers .pcard', min: 1 } },
+    { count: { sel: '#vPlayers tr.pb-r', min: 1 } },
     { text: { sel: '#vPlayers', re: '\\S', notRe: 'Market vs ESPN|Loading player|no longer' } },
     // and opening a rostered player straight from a free agent's page closes it too
     { click: '#nFA' }, { click: '#vFA [data-fa="101"]' }, { eval: 'window.__faopen', want: 101 },
@@ -405,7 +405,7 @@ test('SH-11: a player page says how much each prop line has traded, and tags a l
   const res = run([
     { send: 'snapshot-full.json' },
     { click: '#nPlayers' },
-    { click: `.pcard[data-pid="${p.id}"]` },
+    { click: `#vPlayers tr.pb-r[data-pid="${p.id}"]` },
     { text: { sel: '#vPlayers', includes: ['540 contracts', 'NO TRADES YET'] } }
   ]);
   expectClean(res);
@@ -1049,7 +1049,7 @@ test('colour: Season paints only my matchup in my / opponent colours; stale mark
     { click: '#nSeason' },
     { count: { sel: '#vSeason .schtbl .wpt', min: 2 } },
     { eval: `[...document.querySelectorAll('#vSeason .schtbl tr')].every(r => r.classList.contains('me-row') === !r.querySelector('.wpt.neu'))` },
-    { eval: `document.getElementById('strip').classList.contains('hid')` },
+    { eval: `(() => { const s = document.getElementById('strip'); return s.classList.contains('idle') && getComputedStyle(s).visibility === 'hidden' && s.hasAttribute('inert'); })()` },
     { click: '#nMatch' },
     { eval: `(() => { const d = document.createElement('span'), e = document.createElement('span'); d.className = 'dim'; e.className = 'stl'; document.body.append(d, e); const r = getComputedStyle(e).opacity + ' ' + (getComputedStyle(e).color === getComputedStyle(d).color); d.remove(); e.remove(); return r; })()`, want: '1 true' }
   ]);
@@ -1197,7 +1197,7 @@ test('player page: a failed bio or game log shows a plain line, no Retry button,
   const res = run([
     { fail: ['gamelog', 'player'] },
     { send: 'snapshot-live.json' },
-    { click: '#nPlayers' }, { click: '.pcard' },
+    { click: '#nPlayers' }, { click: '#vPlayers tr.pb-r' },
     { exists: '#glog [data-fail="log"]' }, { exists: '[data-fail="bio"]' },
     { text: { sel: '#vPlayers', includes: ['The game log is not available right now', 'The bio is not available right now'], notRe: 'Retry|Refresh|HTTP 503' } },
     { absent: '#vPlayers button.retry' },
