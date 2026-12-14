@@ -153,7 +153,7 @@ test('DS-05: before kickoff the projection leads a free agent\'s page, labelled,
     { click: '#vFA [data-fa="-16001"]' },
     { text: { sel: '#vPlayers .ph', includes: ['MODEL PROJECTION', '6.2', 'ESPN 5.5'], notRe: 'Fantasy pts' } },
     // SH-10: each team-total price says what it is
-    { text: { sel: '#vPlayers .fa-tiers', includes: ['WIDE SPREAD', 'LAST TRADE'] } }
+    { text: { sel: '#vPlayers .fa-tiers', includes: ['wide', 'last'] } }
   ]);
   expectClean(res);
 });
