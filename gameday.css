@@ -1,0 +1,86 @@
+/* Game-day features of wave 5: the bench check on the Lineups card (bench.js), the start / sit compare dialog (startsit.js) and couch
+   mode (couch.js, body.couch). Colours are the theme tokens of styles.css only; both themes. */
+
+/* ---------- points left on the bench ---------- */
+.bnr{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 12px;margin-bottom:12px;padding:9px 12px;border-radius:var(--r-m);background:var(--card2);border:1px solid var(--line2);border-left:4px solid var(--warn);font-size:var(--fs-1);color:var(--tx)}
+.bnr.ok{border-left-color:var(--live)}
+.bnr-h{font-size:var(--fs-over);font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--mut)}
+.bnr-left{font-family:var(--num);font-size:var(--num-s);color:var(--warn)}
+.bnr-sws{display:flex;flex-wrap:wrap;gap:4px 14px;flex-basis:100%;color:var(--tx2)}
+.bnr-sw .up{background:none;box-shadow:none;color:var(--up-mark)}
+
+/* ---------- start / sit compare ---------- */
+#tCmp{margin-left:var(--sp-2)}
+.ss .ss-pks{border:0;margin:6px 0 14px;padding:0;display:flex;flex-wrap:wrap;gap:6px}
+.ss .ss-pks legend{font-size:var(--fs-2);color:var(--mut);margin-bottom:6px;padding:0}
+.ss .ss-pk{display:inline-flex;align-items:center;gap:6px;margin:0;padding:6px 10px;border:1px solid var(--line2);border-radius:var(--r-pill);font-size:var(--fs-1);color:var(--tx);cursor:pointer;background:var(--card2)}
+.ss .ss-pk input{width:auto;margin:0}
+.ss .ss-pk.on{border-color:var(--me);background:var(--me-bg)}
+.ss .ss-pk.off{opacity:.6;cursor:default}
+.ss-rows{display:flex;flex-direction:column;gap:12px}
+.ss-row{padding:10px 12px;border:1px solid var(--line);border-radius:var(--r-m);background:var(--card2)}
+.ss-who{font-size:var(--fs-h);margin-bottom:6px}
+.ss-who .mut{font-size:var(--fs-1)}
+.ss-nums{display:flex;flex-wrap:wrap;gap:4px 18px;font-size:var(--fs-1);color:var(--tx2)}
+.ss-nums b{font-family:var(--num);font-size:var(--num-s)}
+.ss-l{font-size:var(--fs-2);color:var(--mut)}
+.ss-nums .up{background:none;box-shadow:none;color:var(--up-mark)}
+.ss-bar{position:relative;height:14px;margin:10px 0 4px;border-radius:var(--r-pill);background:var(--bar)}
+.ss-rg{position:absolute;top:0;bottom:0;border-radius:var(--r-pill);background:var(--mkt-bg);border:1px solid var(--mkt)}
+.ss-mk{position:absolute;top:-3px;bottom:-3px;width:4px;margin-left:-2px;border-radius:2px;background:var(--mkt)}
+.ss-es{position:absolute;top:-5px;bottom:-5px;width:3px;margin-left:-1px;border-radius:2px;background:var(--tx-strong);box-shadow:0 0 0 1px var(--card2)}
+.ss-ax{display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:var(--fs-2);color:var(--mut)}
+.ss-key{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:center}
+.ss-key .ss-rg,.ss-key .ss-mk,.ss-key .ss-es{position:relative;display:inline-block;top:auto;bottom:auto;margin:0;height:10px}
+.ss-key .ss-rg{width:22px} .ss-key .ss-mk{width:4px;height:14px} .ss-key .ss-es{width:3px;height:16px}
+.ss-g{margin-top:6px;font-size:var(--fs-2);color:var(--tx2)}
+.ss-src{font-size:var(--fs-over);font-weight:700;letter-spacing:.08em;color:var(--mut);margin-right:4px}
+.ss-v{margin-top:14px;padding:10px 12px;border-radius:var(--r-m);background:var(--mkt-bg);border:1px solid var(--line2);font-size:var(--fs-1);color:var(--tx)}
+.ss-v .ss-src{color:var(--mkt)}
+.ss-v.mut{background:var(--card2);color:var(--mut)}
+
+/* ---------- couch mode ---------- */
+body.couch{overflow:hidden}
+/* the page stays as it is underneath (nothing re-laid out); touchdown celebrations still show on top of the layer */
+body.couch > :not(#couch):not(#modal):not(.celeb):not(.celeb-toast){visibility:hidden}
+.couch-l{position:fixed;inset:0;z-index:45;background:var(--bg);color:var(--tx);overflow:hidden;outline:none}
+.cz{height:100%;box-sizing:border-box;display:flex;flex-direction:column;gap:clamp(8px,1.8vh,26px);padding:clamp(14px,2.6vh,40px) clamp(24px,4vw,80px)}
+.cz-top{display:flex;align-items:center;gap:24px;font-size:clamp(20px,2.6vh,30px);font-weight:700;letter-spacing:.06em;color:var(--tx2)}
+.cz-st{display:inline-flex;align-items:center;gap:12px;padding:6px 18px;border-radius:var(--r-pill);background:var(--card2);color:var(--mut)}
+.cz-st i{width:14px;height:14px;border-radius:50%;background:var(--dim)}
+.cz-st.live{background:var(--live-bg);color:var(--live)} .cz-st.live i{background:var(--live);animation:pulse 1.4s infinite}
+.cz-sc{display:grid;grid-template-columns:1fr auto 1fr;align-items:end;gap:clamp(16px,3vw,60px)}
+.cz-tm{min-width:0} .cz-tm.r{text-align:right}
+.cz-nm{font-size:clamp(28px,4.2vh,52px);font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cz-n{font-family:var(--num);font-weight:800;line-height:.95;font-size:clamp(76px,13vh,200px);color:var(--trail);font-variant-numeric:tabular-nums}
+.cz-n.lead{color:var(--tx-strong)}
+.cz-vs{font-family:var(--num);font-size:clamp(48px,8vh,96px);color:var(--dim);padding-bottom:clamp(10px,2vh,24px)}
+.cz-wp{display:flex;flex-direction:column;gap:10px}
+.cz-wpn{display:flex;justify-content:space-between;align-items:baseline;font-size:clamp(24px,3.4vh,40px)}
+.cz-wpn b{font-family:var(--num);font-size:clamp(36px,5.6vh,64px)}
+.cz-src{font-size:clamp(18px,2.2vh,26px);font-weight:700;letter-spacing:.06em;color:var(--mut)}
+.cz-mdl{color:var(--tx2)} .cz-mdl b{font-size:clamp(28px,4vh,46px)}
+.cz-bar{position:relative;height:clamp(20px,3vh,34px);border-radius:var(--r-pill);background:var(--opp)}
+.cz-bar i{position:absolute;left:0;top:0;bottom:0;border-radius:var(--r-pill) 0 0 var(--r-pill);background:var(--me);box-shadow:3px 0 0 var(--bg);transition:width .6s ease}
+.cz-bar u{position:absolute;top:-8px;bottom:-8px;width:6px;margin-left:-3px;border-radius:3px;background:var(--tx-strong);box-shadow:0 0 0 3px var(--bg);transition:left .6s ease}
+.cz-rzs{display:flex;flex-direction:column;gap:8px}
+.cz-rz{display:flex;align-items:baseline;gap:20px;padding:10px 20px;border-radius:var(--r-m);background:var(--rz-bg);border-left:8px solid var(--rz);font-size:clamp(22px,3.2vh,36px);white-space:nowrap;overflow:hidden}
+.cz-rz.mine{border-left-color:var(--me)} .cz-rz.opp{border-left-color:var(--opp)}
+.cz-rzt{font-weight:800;letter-spacing:.08em;color:var(--rz)}
+.cz-cols{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:minmax(0,1fr);gap:clamp(20px,4vw,80px);min-height:0;flex:1 1 auto;overflow:hidden}
+.cz-col{min-width:0;min-height:0;overflow:hidden;display:flex;flex-direction:column;gap:clamp(4px,1vh,12px)}
+.cz-h{font-size:clamp(20px,2.6vh,30px);font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--mut)}
+.cz-p{display:flex;align-items:baseline;gap:16px;font-size:clamp(24px,3.3vh,42px);padding:2px 0;border-bottom:1px solid var(--line)}
+.cz-pn{flex:1 1 auto;min-width:0;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cz-pc{flex:none;color:var(--mut);font-size:.8em}
+.cz-pp{flex:none;font-family:var(--num);font-size:1.25em;min-width:2.6em;text-align:right}
+.cz-idle,.cz-more{font-size:clamp(22px,3vh,34px);color:var(--mut)}
+.cz-feed{display:flex;flex-direction:column;gap:clamp(4px,.8vh,10px)}
+.cz-f{display:flex;align-items:baseline;gap:20px;font-size:clamp(22px,3vh,36px);white-space:nowrap;overflow:hidden}
+.cz-fd{flex:none;font-family:var(--num);font-size:1.2em;min-width:3.2em}
+.cz-fd.up{background:none;box-shadow:none;color:var(--up-mark)}
+.cz-fn{flex:none}
+.cz-ft{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--tx2)}
+.cz-fc{flex:none;color:var(--mut)}
+.cz-exit{margin-top:auto;text-align:center;font-size:clamp(18px,2.2vh,24px);color:var(--mut)}
+.cz-empty{margin:30vh auto 0;text-align:center;font-size:clamp(28px,4vh,44px);color:var(--tx2)}

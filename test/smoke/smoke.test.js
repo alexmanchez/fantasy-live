@@ -36,7 +36,7 @@ function expectClean(res) {
 
 const TABS = [
   { click: '#nMatch' }, { exists: '#hero' },
-  { click: '#nPlayers' }, { count: { sel: '.pcard', min: 1 } },
+  { click: '#nPlayers' }, { count: { sel: '#vPlayers tr.pb-r', min: 1 } },
   { click: '#nMarket' }, { text: { sel: '#vMarket', re: '\\S', notRe: 'error|failed|undefined|NaN' } },
   { click: '#nSeason' }, { count: { sel: '#vSeason table.stbl tbody tr', min: 1 } },
   { click: '#nFA' }, { text: { sel: '#vFA', re: '\\S', notRe: 'error|failed|undefined|NaN' } }
@@ -60,8 +60,8 @@ test('live: players tab lists cards and a player page shows the game log', () =>
   const res = run([
     { send: 'snapshot-live.json' },
     { click: '#nPlayers' },
-    { count: { sel: '.pcard', min: 1 } },
-    { click: '.pcard' },
+    { count: { sel: '#vPlayers tr.pb-r', min: 1 } },
+    { click: '#vPlayers tr.pb-r' },
     { exists: '#glog table.glog' },
     { text: { sel: '#glog', includes: ['WK'] } }
   ]);
@@ -82,7 +82,7 @@ test('live: free agents tab ranks available players and labels each number', () 
     { send: 'snapshot-live.json' },
     { click: '#nFA' },
     { count: { sel: '#vFA tr.fa-r', min: 8 } },
-    { text: { sel: '#vFA', includes: ['Player A', 'Vs my starter', 'WOULD START FOR YOU', 'BENCH DEPTH', 'ALREADY PLAYED OR ON BYE'], re: 'market[\\s\\S]*ESPN', notRe: 'undefined|NaN|null' } },
+    { text: { sel: '#vFA', includes: ['Player A', 'Vs my starter', 'WOULD START FOR YOU', 'BENCH DEPTH', 'ALREADY PLAYED OR ON BYE'], re: 'Mkt[\\s\\S]*ESPN', notRe: 'undefined|NaN|null' } },
     // DS-04: compact rows, headers aligned like their cells, sort buttons that fill the header, no focusable source tag in a row
     { eval: `[...document.querySelectorAll('#vFA tr.fa-r')].every(r => r.getBoundingClientRect().height <= 46)` },
     { eval: `[...document.querySelectorAll('#vFA .fa-th')].every(b => b.getBoundingClientRect().height >= 32)` },
@@ -153,7 +153,7 @@ test('DS-05: before kickoff the projection leads a free agent\'s page, labelled,
     { click: '#vFA [data-fa="-16001"]' },
     { text: { sel: '#vPlayers .ph', includes: ['MODEL PROJECTION', '6.2', 'ESPN 5.5'], notRe: 'Fantasy pts' } },
     // SH-10: each team-total price says what it is
-    { text: { sel: '#vPlayers .fa-tiers', includes: ['WIDE SPREAD', 'LAST TRADE'] } }
+    { text: { sel: '#vPlayers .fa-tiers', includes: ['wide', 'last'] } }
   ]);
   expectClean(res);
 });
@@ -181,7 +181,7 @@ test('FT-11: leaving a free agent\'s page through another tab closes it (the mai
     { click: '#nMatch' },
     { eval: 'window.__faopen', want: null },   // the harness records the last faopen argument
     { click: '#nPlayers' },
-    { count: { sel: '#vPlayers .pcard', min: 1 } },
+    { count: { sel: '#vPlayers tr.pb-r', min: 1 } },
     { text: { sel: '#vPlayers', re: '\\S', notRe: 'Market vs ESPN|Loading player|no longer' } },
     // and opening a rostered player straight from a free agent's page closes it too
     { click: '#nFA' }, { click: '#vFA [data-fa="101"]' }, { eval: 'window.__faopen', want: 101 },
@@ -405,7 +405,7 @@ test('SH-11: a player page says how much each prop line has traded, and tags a l
   const res = run([
     { send: 'snapshot-full.json' },
     { click: '#nPlayers' },
-    { click: `.pcard[data-pid="${p.id}"]` },
+    { click: `#vPlayers tr.pb-r[data-pid="${p.id}"]` },
     { text: { sel: '#vPlayers', includes: ['540 contracts', 'NO TRADES YET'] } }
   ]);
   expectClean(res);
@@ -596,7 +596,9 @@ test('SH-03: a market price that has stopped refreshing is dimmed and tagged "de
   const res = run([
     { send: 'd-four-live.json', set: { 'games.1.kalshi': K_SIDES, 'games.1.kalshi.asOf': '$now-600000', 'games.1.pm.asOf': '$now-600000' } },
     { click: '#gMulti' }, { absent: 'body.multi' },          // full cards (four live games are compact by default): the market rows
-    { text: { sel: '#games .gc', re: 'KALSHI\\s*DELAYED[\\s\\S]*POLY\\s*DELAYED', notRe: '\\d+ ?(s|min|h) (old|ago)' } },
+    // said once per card, in sentence case, not beside every number (C2)
+    { text: { sel: '#games .gc', re: 'Kalshi and Polymarket prices paused, refreshing', notRe: '\\d+ ?(s|min|h) (old|ago)|DELAYED' } },
+    { eval: `[...document.querySelectorAll('#games .gc')].filter(c => c.querySelector('.px.stl')).every(c => c.querySelectorAll('.age.delayed').length === 1)` },
     { count: { sel: '#games .gc .px.stl', min: 4 } },
     // fresh again: the tag and the dimming go away on their own
     { send: 'd-four-live.json', set: { 'games.1.kalshi': K_SIDES, 'games.1.kalshi.asOf': '$now-1000', 'games.1.pm.asOf': '$now-1000' } },
@@ -1047,7 +1049,7 @@ test('colour: Season paints only my matchup in my / opponent colours; stale mark
     { click: '#nSeason' },
     { count: { sel: '#vSeason .schtbl .wpt', min: 2 } },
     { eval: `[...document.querySelectorAll('#vSeason .schtbl tr')].every(r => r.classList.contains('me-row') === !r.querySelector('.wpt.neu'))` },
-    { eval: `document.getElementById('strip').classList.contains('hid')` },
+    { eval: `(() => { const s = document.getElementById('strip'); return s.classList.contains('idle') && getComputedStyle(s).visibility === 'hidden' && s.hasAttribute('inert'); })()` },
     { click: '#nMatch' },
     { eval: `(() => { const d = document.createElement('span'), e = document.createElement('span'); d.className = 'dim'; e.className = 'stl'; document.body.append(d, e); const r = getComputedStyle(e).opacity + ' ' + (getComputedStyle(e).color === getComputedStyle(d).color); d.remove(); e.remove(); return r; })()`, want: '1 true' }
   ]);
@@ -1195,7 +1197,7 @@ test('player page: a failed bio or game log shows a plain line, no Retry button,
   const res = run([
     { fail: ['gamelog', 'player'] },
     { send: 'snapshot-live.json' },
-    { click: '#nPlayers' }, { click: '.pcard' },
+    { click: '#nPlayers' }, { click: '#vPlayers tr.pb-r' },
     { exists: '#glog [data-fail="log"]' }, { exists: '[data-fail="bio"]' },
     { text: { sel: '#vPlayers', includes: ['The game log is not available right now', 'The bio is not available right now'], notRe: 'Retry|Refresh|HTTP 503' } },
     { absent: '#vPlayers button.retry' },
@@ -1286,7 +1288,7 @@ test('game day: who swings it, the red-zone strip, the win-chance move on a feed
     { text: { sel: '#feed .fwp', re: 'WIN\\s*50% → 58%' } },
     { eval: `/ESPN's win chance for you before and after/.test(document.querySelector('#feed .fwp').title)` },
     // both markets live and two-sided: one headline row, each venue still on its own row
-    { text: { sel: '#games .gc.live .mk', includes: ['MARKETS', 'KALSHI', 'POLY', 'ESPN'] } },
+    { text: { sel: '#games .gc.live .mk', includes: ['Markets', 'Kalshi', 'Polymarket', 'ESPN'] } },
     { eval: `/average of Kalshi's and Polymarket's fair prices/.test(document.querySelector('#games .gc.live .mk .src.cns').dataset.pop)` },
     // without the red zone the strip is gone; a delayed venue means no consensus
     { send: 'snapshot-full.json' },

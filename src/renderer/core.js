@@ -29,9 +29,12 @@ export const PR = on => ` aria-pressed="${on ? 'true' : 'false'}"`;
 // PR for a button in a .segs group: only the pressed one is a Tab stop, the arrow keys move between them (a11y.js; DS-07)
 export const SEG = on => PR(on) + (on ? '' : ' tabindex="-1"');
 /* the one "projected" rule (liveproj.js in the main process), in words */
-export const PROJ_TIP = "Fantasy Live's projection: points scored so far plus ESPN's projection for the game time left (a defense in progress uses the live D/ST model). Every team and player number called Projected follows this rule; ESPN's own live number is shown separately as ESPN's.";
-export const liveTip = p => (p && p.liveSrc === 'model' ? "Fantasy Live's live D/ST model, not ESPN's number: the points banked so far, the points-allowed tier expected from the score now and the time left, plus ESPN's projected sacks and takeaways for the time left."
-  : "Fantasy Live's estimate, not ESPN's live number: points scored plus ESPN's projection scaled by the game time left.");
+export const PROJ_TIP = "Points so far + ESPN's projection for the time left (a live defense: the D/ST model). ESPN's own number is labelled ESPN.";
+export const liveTip = p => (p && p.liveSrc === 'model' ? 'Live D/ST model: points so far + the expected rest. Not ESPN\'s number.'
+  : 'Points so far + ESPN\'s projection for the time left. Not ESPN\'s live number.');
+/* the one wording of a thin market projection, and of a market-vs-ESPN gap that is not flagged for the same reason (C3: one constant each) */
+export const THIN_TIP = 'Few or wide market prices behind this projection';
+export const DIS_THIN_TIP = 'Too few or too wide prices behind the market number to flag this difference';
 export const pc = p => Math.round((p || 0) * 100);
 /* THE percent rule for every chance and price the app prints (markets, model chances, win chances):
    - the value is first rounded to 0.1% (0.575 * 100 is 57.4999..., so plain rounding printed 57% where 0.585 printed 59%);
@@ -59,8 +62,11 @@ export function chgRound(chg) {
    A delayed value is dimmed and tagged "delayed"; the app never prints how old it is. */
 const DELAY = { kalshi: [30000, 120000], pm: [150000, 150000], lines: [90000, 480000], props: [120000, 480000] };
 export const isDelayed = (asOf, now, kind, live) => typeof asOf === 'number' && isFinite(asOf) && typeof now === 'number' && now - asOf > (DELAY[kind] || DELAY.props)[live ? 0 : 1];
-export const DELAYED_TIP = 'This price has stopped updating for now, so it may be out of date. It refreshes on its own.';
-export const delayedH = on => (on ? `<span class="age delayed" title="${DELAYED_TIP}">delayed</span>` : '');
+export const DELAYED_TIP = 'Not updating right now; refreshes on its own.';
+export const delayedH = (on, txt = 'delayed') => (on ? `<span class="age delayed" title="${DELAYED_TIP}">${esc(txt)}</span>` : '');
+// The one tag of a block (a game card, the Markets card) whose venues have stopped refreshing: said once in sentence case, never per number
+// or per row (C2); the numbers themselves are dimmed (.stl). names: the venues that are paused, e.g. ['Kalshi', 'Polymarket'].
+export const pausedH = names => { const n = (names || []).filter(Boolean); return n.length ? delayedH(true, `${n.join(' and ')} prices paused, refreshing`) : ''; };
 export const arrow = d => d > 0 ? `<span class="chg up">▲${Math.abs(d)}</span>` : d < 0 ? `<span class="chg dn">▼${Math.abs(d)}</span>` : `<span class="chg mut">–</span>`;
 
 export const BALL = (x, y, s = 1) => `<g transform="translate(${x},${y}) scale(${s})"><ellipse cx="0" cy="5.5" rx="7" ry="1.6" fill="rgba(0,0,0,.35)"/><ellipse rx="7.2" ry="4.4" fill="#8b4a1c" stroke="#4a2408" stroke-width=".8"/><path d="M-4.6 -2.2 A7 4 0 0 1 -4.6 2.2 M4.6 -2.2 A7 4 0 0 0 4.6 2.2" stroke="#f2e6d8" stroke-width=".6" fill="none"/><line x1="-2.6" x2="2.6" y1="0" y2="0" stroke="#fff" stroke-width=".8"/><path d="M-1.6 -1.1v2.2M0 -1.1v2.2M1.6 -1.1v2.2" stroke="#fff" stroke-width=".6"/></g>`;

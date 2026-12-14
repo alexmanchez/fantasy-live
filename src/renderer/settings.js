@@ -9,9 +9,10 @@ import { openDialog } from './dialog.js';
 import { motionPref, setMotionPref } from './motion.js';
 import { tickerOn, setTickerOn } from './feed.js';
 import { parseLeague, nflSeason } from './leagueid.js';
+import { setCouch } from './couch.js';
 
-// the switch is on when Daylight is on; the visible name beside it says which theme is showing
-const themeLbl = () => { const light = document.documentElement.dataset.theme === 'light'; $('thFlip').setAttribute('aria-checked', light ? 'true' : 'false'); $('thName').textContent = light ? 'Daylight' : 'Primetime'; };
+// the switch is on when Daylight is on (its moon and sun say which theme is which; no word beside it)
+const themeLbl = () => { const light = document.documentElement.dataset.theme === 'light'; $('thFlip').setAttribute('aria-checked', light ? 'true' : 'false'); };
 
 const layHtml = confirm => confirm
   ? `<span>Reset the widget layout? The page reloads.</span><button id="sLayYes" class="danger">Yes, reset</button><button id="sLayNo">Keep my layout</button>`
@@ -58,7 +59,8 @@ export async function openSettings(focusId) {
       <label for="sCeleb">Touchdown celebrations</label><select id="sCeleb">${cOpt('all', 'All plays')}${cOpt('mine', 'My players only')}${cOpt('off', 'Off')}</select>
       <div class="ck"><input type="checkbox" id="sMotion"${motionPref() ? ' checked' : ''}><label for="sMotion">Reduce motion: no scrolling ticker, no animations</label></div>
       <div class="ck"><input type="checkbox" id="sTicker"${tickerOn() ? ' checked' : ''}><label for="sTicker">Show the Big Plays ticker</label></div>
-      <div class="srow" id="sLayRow" style="margin-top:10px">${layHtml(false)}</div></section>
+      <div class="srow" id="sLayRow" style="margin-top:10px">${layHtml(false)}</div>
+      <div class="srow"><button id="sCouch">Couch mode</button><span class="hint">A big-screen view of your matchup for a TV. F9 turns it on and off, Esc leaves it.</span></div></section>
     <section class="sg" aria-labelledby="sgV"><h3 id="sgV">About</h3><div class="srow" id="sVer"><span>Fantasy Live ${esc(c.version || '')}</span><span class="hint">${updLine(upd)}</span></div></section>
     <div id="sErr" class="hint bad" role="alert"></div>
     <div class="btns"><button id="sCancel">Cancel</button><button class="primary" id="sSave">Save</button></div></div>`, { labelledBy: 'sTitle', focus: typeof focusId === 'string' ? focusId : 'sLeague' });
@@ -97,6 +99,7 @@ export async function openSettings(focusId) {
     else if (b.id === 'sLayNo') { setH($('sLayRow'), layHtml(false)); $('sLay').focus(); }
     else if (b.id === 'sLayYes') { try { localStorage.removeItem('fl.layout'); localStorage.removeItem('fl.layout2'); localStorage.removeItem('fl.gameOrder'); } catch {} location.reload(); }
     else if (b.id === 'sTour') { close(); startTour(); }
+    else if (b.id === 'sCouch') { close(); setCouch(true); }
     else if (b.id === 'sCel') { close(); const p = (S && S.me && S.me.S.find(x => x.head)) || {}; celebrate({ n: p.n || 'Your player', pos: p.pos || 'WR', ab: (p.g && p.g.ab) || '', head: p.head, d: 6.0, play: `${p.full || p.n || 'Player'} 34 Yd pass reception, TOUCHDOWN`, team: S && S.me ? S.me.name : '', tot: S && S.me ? S.me.act : 0, oppTot: S && S.op ? S.op.act : 0, oppName: S && S.op ? S.op.name : '', kind: 'TOUCHDOWN!' }); }
   };
 }

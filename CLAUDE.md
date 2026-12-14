@@ -124,6 +124,20 @@ Renderer (`index.html` loads `theme.js`, `morphdom.js` and one ES-module entry, 
   `pop.js` (click/focus popovers for term explanations; `tableH` for one that is a small table, as behind "proj" in the lineups and "Projected" in the scorebug), `a11y.js` (keyboard: Enter/Space on role=button, arrow keys on the view tablist
   (roving tabindex) and inside `.segs` toggle groups (one Tab stop each, `core.js` `SEG`), the skip link), `motion.js` (reduced motion).
   `index.html` has one `<main id="content">` holding the five view panels (`role="tabpanel"`).
+- Wave 3 to 5 of the December UI plan: `core.js` `pausedH(names)` writes the one "prices paused, refreshing" tag of a block (game card, Markets card);
+  stale numbers are dimmed with `.stl`, never tagged per number; `THIN_TIP` / `DIS_THIN_TIP` are the one wording of a thin market. `props.js`: a chip
+  shows its change arrow only for a move of more than `CHIP_MOVE` (3) points, the baseline stated once in the card header; Kalshi's Sleeper line is
+  "Fantasy pts*" with one footnote under the card. `status.js`: dots only, a source's name shows only while it is failing.
+  `boards.js` — pure helpers of the Players, Season, Free agents and Projections tabs (sorting, TD % and yards from props, `gameWord`, columns with data,
+  `myPath`, `groupSkips`), `test/tabs.test.js`. `tabs.css` — the Players board (a sortable table per team), the one Season standings table and "Your path",
+  the player page, the Free agents rail and the Projections hero; every tab uses the 1840 px frame (full width in `body.cmd`), and the strip turns `idle`
+  (kept height, invisible) on Season and Free agents.
+  `bench.js` — the Bench check at the top of the Lineups card: `gameday.js` `bestLineup` (exact best lineup from final points through `player.el`, the
+  league's starting slots each player may fill), shown only once every starter and bench player is final. `startsit.js` — the start/sit compare dialog
+  ("Compare players" on the Lineups card): two or three of my players who have not kicked off, with ESPN, market, likely range on one scale, market minus
+  ESPN and Kalshi lines; its verdict (`gameday.js` `startSit`) is labelled market view and model, and stays silent when a market is thin or the call is close.
+  `couch.js` (+ `gameday.css`) — couch mode, F9 or Settings, Esc leaves: `body.couch` and a `#couch` layer drawn from the same snapshot.
+  In `styles.css` the light-only rules live in one DAYLIGHT block at the end (elevation `--elev`, header fill `--thead`, zebra `--zebra`, white-on-solid `--on-fill`).
 - Styles: `styles.css` (theme variables for Primetime dark / Daylight light, size tokens: five-step type scale `--fs-*`, numbers `--num-*`,
   spacing `--sp-*`, radii `--r-*`; base and widgets; its PALETTE ROLES comment gives each
   colour token one meaning, and every text token passes WCAG AA in both themes, pinned by a smoke test), `onboarding.css`, `markets.css`.

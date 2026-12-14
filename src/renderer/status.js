@@ -1,4 +1,4 @@
-/* Source-status indicator in the header: four dots (ESPN, NFL, Kalshi, Polymarket), a popover with plain-English detail, and the "Not updating" state when snapshots stop arriving.
+/* Source-status indicator in the header: four dots (ESPN, NFL, Kalshi, Polymarket; a name only beside a source that is failing), a popover with plain-English detail, and the "Not updating" state when snapshots stop arriving.
    It says what state each source is in, never how old its data is: the app reconnects by itself. */
 
 import { setH, $, esc } from './core.js';
@@ -38,7 +38,7 @@ export function renderStatus() {
   if (!src) { setH(el, ''); return; }
   const rows = SRC.map(([k, lbl, long]) => { const s = src[k], st = stateOf(s); return { k, lbl, long, s, st, d: detail(s, st) }; });
   const worst = rows.some(r => r.st === 'bad') ? 'bad' : rows.some(r => r.st === 'warn') ? 'warn' : 'ok';
-  setH(el, `<button class="srcs ${worst}" id="srcBtn" aria-expanded="${open}" aria-controls="srcPop" aria-label="Data sources: ${worst === 'ok' ? 'all up to date' : worst === 'warn' ? 'some are slow' : 'some are reconnecting'}. Click for details.">${rows.map(r => `<span class="sd ${r.st}" title="${esc(r.lbl)}: ${esc(r.d)}"><i></i><span class="sdl">${r.lbl}</span></span>`).join('')}</button>`
+  setH(el, `<button class="srcs ${worst}" id="srcBtn" aria-expanded="${open}" aria-controls="srcPop" aria-label="Data sources: ${worst === 'ok' ? 'all up to date' : worst === 'warn' ? 'some are slow' : 'some are reconnecting'}. Click for details.">${rows.map(r => `<span class="sd ${r.st}" title="${esc(r.lbl)}: ${esc(r.d)}"><i></i>${r.st === 'bad' ? `<span class="sdl">${esc(r.lbl)} reconnecting</span>` : ''}</span>`).join('')}</button>`
     + (open ? `<div class="srcpop" id="srcPop" role="dialog" aria-label="Data sources"><div class="srcpop-h">Data sources</div>${rows.map(r => `<div class="srcrow"><span class="sd ${r.st}"><i></i></span><div><b>${esc(r.long)}</b><div class="sm ${r.st === 'bad' ? 'dn' : 'mut'}">${esc(r.d)}</div></div></div>`).join('')}</div>` : ''));
 }
 

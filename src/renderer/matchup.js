@@ -1,6 +1,6 @@
 /* Matchup page: render(), hero, ESPN win-probability chart, matchup strip, insights, league and standings widgets, head-to-head lineups. */
 
-import { setH, $, C, esc, f1, fmt0, fmt1, pc, logOnce, RB, PR, SEG, PROJ_TIP, clockQ } from './core.js';
+import { setH, $, C, esc, f1, fmt0, fmt1, pc, logOnce, RB, PR, SEG, PROJ_TIP, THIN_TIP, clockQ } from './core.js';
 import { S, view, setView, setSelGame, viewingOther } from './state.js';
 import { renderGames, mg } from './games.js';
 import { renderMarket, refreshModal } from './markets.js';
@@ -15,6 +15,9 @@ import { renderFA } from './freeagents.js';
 import { renderFeed, renderTicker, feedNote } from './feed.js';
 import { renderChrome, emptyHero } from './onboarding.js';
 import { reduced } from './motion.js';
+import { benchH } from './bench.js';
+import { compareBtnH, refreshCompare } from './startsit.js';
+import { renderCouch } from './couch.js';
 
 let showBench = false;
 // the win-chance chart is collapsed by default (the scorebug carries the number and a sparkline that opens it)
@@ -33,7 +36,8 @@ export function render() {
     ['players', () => { if (view === 'players') renderPlayers(); }],
     ['marketTab', () => { if (view === 'market' && window.mktView) window.mktView.render(); }],
     ['season', () => { if (view === 'season') renderSeason(); }],
-    ['freeAgents', () => { if (view === 'fa') renderFA(); }]
+    ['freeAgents', () => { if (view === 'fa') renderFA(); }],
+    ['compare', refreshCompare], ['couch', renderCouch]
   ];
   let ok = true;
   for (const [name, fn] of steps) { try { fn(); } catch (e) { ok = false; logOnce(name, e); } }
@@ -201,7 +205,7 @@ function renderLeague() {
   if (d.standingsOff) { setH($('standings'), `<div class="h"><span>Standings if this week plays out</span></div><div class="mut">Regular season is over. See the Season tab for the playoff picture.</div>`); return; }
   // records as W-L, with -T only when there is a tie
   const rec = (w, l, t) => w == null ? '–' : `${w}-${l}${t > 0 ? '-' + t : ''}`;
-  setH($('standings'), `<div class="h"><span>Standings if this week plays out</span><span class="sm hsub">${d.playoff ? `top ${d.playoff} make it · ` : ''}ties broken by points for</span></div><table class="stbl stw"><colgroup><col class="c-n"><col><col class="c-r"><col class="c-r"><col class="c-p"><col class="c-p"></colgroup><thead><tr><th>#</th><th>Team</th><th class="r"${mpOf(d) > 1 ? ` title="Record after matchup ${mpOf(d) - 1}"` : ''}>Now</th><th class="r" title="${mpOf(d) ? `Record if matchup ${mpOf(d)} ends as projected` : 'Projected record'}">Proj</th><th class="r" title="Projected points for: season points for, with this week's projection added">PF</th><th class="r" title="Projected points against: season points against, with this week's opponent's projection added">PA</th></tr></thead><tbody>${d.standings.map((r, i) => `<tr class="${r.id === d.myId ? 'me-row' : ''} ${i === d.playoff - 1 ? 'cut' : ''}"><td>${i + 1}</td><td><span class="tnm">${teamLogo(byId[r.id] || r)}<span class="ell">${esc(r.name)}</span></span></td><td class="r mut nw">${rec(r.w, r.l, r.t)}</td><td class="r nw"><b>${rec(r.pw, r.pl, r.pt)}</b></td><td class="r">${fmt0(r.pf)}</td><td class="r mut">${fmt0(r.pa)}</td></tr>`).join('')}</tbody></table>`);
+  setH($('standings'), `<div class="h"><span>Standings if this week plays out</span><span class="sm hsub">${d.playoff ? `top ${d.playoff} make it · ` : ''}ties broken by points for</span></div><table class="stbl stw"><colgroup><col class="c-n"><col><col class="c-r"><col class="c-r"><col class="c-p"><col class="c-p"></colgroup><thead><tr><th>#</th><th>Team</th><th class="r"${mpOf(d) > 1 ? ` title="Record after matchup ${mpOf(d) - 1}"` : ''}>Now</th><th class="r" title="${mpOf(d) ? `Record if matchup ${mpOf(d)} ends as projected` : 'Projected record'}">Proj</th><th class="r" title="PF with this week's projection added">PF</th><th class="r" title="PA with this week's projection added">PA</th></tr></thead><tbody>${d.standings.map((r, i) => `<tr class="${r.id === d.myId ? 'me-row' : ''} ${i === d.playoff - 1 ? 'cut' : ''}"><td>${i + 1}</td><td><span class="tnm">${teamLogo(byId[r.id] || r)}<span class="ell">${esc(r.name)}</span></span></td><td class="r mut nw">${rec(r.w, r.l, r.t)}</td><td class="r nw"><b>${rec(r.pw, r.pl, r.pt)}</b></td><td class="r">${fmt0(r.pf)}</td><td class="r mut">${fmt0(r.pa)}</td></tr>`).join('')}</tbody></table>`);
 }
 
 /* ---------- head-to-head lineup ---------- */
@@ -210,12 +214,12 @@ const SLOT_ORD = ['QB', 'TQB', 'RB', 'RB/WR', 'WR', 'WR/TE', 'TE', 'FLEX', 'OP',
 const slotOrder = (a, b) => [...SLOT_ORD, ...[...new Set([...a, ...b].map(x => x.slotName))].filter(n => !SLOT_ORD.includes(n))];
 export function mktTip(m) {
   const from = Array.isArray(m.coverage) ? m.coverage.filter(c => c.src === 'market').map(c => c.label) : m.cov || [];
-  return `Market-implied from Kalshi props (${from.join(', ')}); everything else from ESPN. P10–P90 is the range 80% of simulated outcomes fall in.`;
+  return `Kalshi props: ${from.join(', ') || 'none'}. Rest ESPN.`;
 }
 const BAND_TIP = 'P10–P90: 80% of simulated outcomes fall in this range';
 function mktLine(x) {
   const m = x.mkt; if (!m) return '';
-  return `<div class="sm cmk mkl" ${RB} data-mkp="${esc(x.id)}" title="${esc(mktTip(m))} Select for the breakdown.">Market ${f1(m.mean)}${m.quality === 'thin' ? '<i class="mtag thin" title="Few or wide market prices behind this projection">thin market</i>' : ''}</div><div class="sm dim">${termH('likely range', BAND_TIP, '', '', false)} ${f1(m.p10 ?? m.floor)}–${f1(m.p90 ?? m.ceil)}</div>`;
+  return `<div class="sm cmk mkl" ${RB} data-mkp="${esc(x.id)}" title="${esc(mktTip(m))} Click for math.">Market ${f1(m.mean)}${m.quality === 'thin' ? `<i class="mtag thin" title="${THIN_TIP}">thin market</i>` : ''}</div><div class="sm dim">${termH('likely range', BAND_TIP, '', '', false)} ${f1(m.p10 ?? m.floor)}–${f1(m.p90 ?? m.ceil)}</div>`;
 }
 export function pts(x) {
   if (x.g.state === 'PRE') return `<span class="pts dim">–</span><div class="mut sm">Projected ${f1(x.proj)}</div>${mktLine(x)}`;
@@ -241,7 +245,7 @@ function phase(x) {
     return off ? (g.sit.red ? { t: 'RED ZONE', c: 'RZ' } : { t: 'ON FIELD', c: 'FIELD' }) : { t: 'SIDELINE', c: 'LIVE' };
   }
   const m = (new Date(g.date).getTime() - Date.now()) / 60000;
-  if (m <= 0) return { t: 'KICKOFF', c: 'FIELD' };
+  if (m <= 0) return { t: 'KICKOFF', c: 'PRE' };   // not started yet: neutral, never the on-field warning colour
   if (m <= 8) return { t: 'ANTHEM', c: 'PRE' };
   if (m <= 60) return { t: 'WARMING UP', c: 'PRE' };
   if (m <= 90) return { t: 'LOCKER ROOM', c: 'PRE' };
@@ -307,7 +311,8 @@ function renderH2H() {
   if (!S.me) { setH(el, ''); return; }
   // lineup advice (a starter on bye or out, a better start, an injury tag) is about my lineup only and comes first: it must be seen
   const al = !viewingOther(S) && !matchupDone(S) ? (Array.isArray(S.alerts) ? S.alerts : []).map(alertH).join('') : '';
-  setH(el, (al ? `<div class="lnal ins">${al}</div>` : '') + `<div class="h"><span>Lineups</span><span class="sm hsub">live box score from ESPN · select a player for the player page</span></div>` + h2hTable(S.me, S.op, showBench) + `<div style="text-align:center;margin-top:8px"><button class="seg" id="tBench">${showBench ? 'Hide bench' : 'Show bench'}</button></div>`);
+  const bnr = benchH(S);   // points left on the bench, once every player of this team is final (bench.js)
+  setH(el, bnr + (al ? `<div class="lnal ins">${al}</div>` : '') + `<div class="h"><span>Lineups</span></div>` + h2hTable(S.me, S.op, showBench) + `<div style="text-align:center;margin-top:8px"><button class="seg" id="tBench">${showBench ? 'Hide bench' : 'Show bench'}</button>${compareBtnH(S)}</div>`);
   $('tBench').onclick = () => { showBench = !showBench; renderH2H(); };
 }
 function h2hTable(me, op, bench) {

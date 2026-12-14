@@ -9,19 +9,20 @@
 <link rel="stylesheet" href="styles.css">
 <link rel="stylesheet" href="onboarding.css">
 <link rel="stylesheet" href="markets.css">
+<link rel="stylesheet" href="tabs.css">
+<link rel="stylesheet" href="gameday.css">
 <script src="theme.js"></script>
 </head>
 <body>
 <a class="skip" href="#content" data-skip="1">Skip to content</a>
 <header class="top">
-  <div class="brand"><span class="ball-ic" aria-hidden="true"></span><b>FANTASY LIVE</b><span class="sep" aria-hidden="true">/</span><span id="crumb" class="mut">Loading…</span><span id="youChip" class="you-chip" title="Your team in this league. To change it, open Settings and pick a team under League."></span><nav class="nav" role="tablist" aria-label="Views"><button id="nMatch" class="seg on" role="tab" aria-selected="true" aria-controls="vMatch" tabindex="0">Matchup</button><button id="nPlayers" class="seg" role="tab" aria-selected="false" aria-controls="vPlayers" tabindex="-1">Players</button><button id="nMarket" class="seg" role="tab" aria-selected="false" aria-controls="vMarket" tabindex="-1">Projections</button><button id="nFA" class="seg" role="tab" aria-selected="false" aria-controls="vFA" tabindex="-1">Free agents</button><button id="nSeason" class="seg" role="tab" aria-selected="false" aria-controls="vSeason" tabindex="-1">Season</button></nav></div>
+  <div class="brand"><span class="ball-ic" aria-hidden="true"></span><b>FANTASY LIVE</b><span class="sep" aria-hidden="true">/</span><span id="crumb" class="mut">Loading…</span><span id="youChip" class="you-chip" title="Your team. Change it in Settings."></span><nav class="nav" role="tablist" aria-label="Views"><button id="nMatch" class="seg on" role="tab" aria-selected="true" aria-controls="vMatch" tabindex="0">Matchup</button><button id="nPlayers" class="seg" role="tab" aria-selected="false" aria-controls="vPlayers" tabindex="-1">Players</button><button id="nMarket" class="seg" role="tab" aria-selected="false" aria-controls="vMarket" tabindex="-1">Projections</button><button id="nFA" class="seg" role="tab" aria-selected="false" aria-controls="vFA" tabindex="-1">Free agents</button><button id="nSeason" class="seg" role="tab" aria-selected="false" aria-controls="vSeason" tabindex="-1">Season</button></nav></div>
   <div class="actions">
     <span id="upd" class="mut sm"></span>
     <span id="newVer"></span>
     <span id="srcStatus" class="srcs-wrap"></span>
     <button id="bLogin" class="primary">Sign in to ESPN</button>
-    <span class="thname" id="thName" aria-hidden="true">Primetime</span>
-    <button id="thFlip" class="thflip" role="switch" aria-checked="false" aria-label="Daylight theme" title="Theme: Primetime (dark) or Daylight (light). Daylight is on when the switch is to the right."><span class="thk" aria-hidden="true"></span><span class="tho tho-d"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M20.5 14.6A8.5 8.5 0 0 1 9.4 3.5a8.5 8.5 0 1 0 11.1 11.1z" fill="currentColor"/></svg></span><span class="tho tho-l"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><circle cx="12" cy="12" r="4.2" fill="currentColor"/><g stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6"/></g></svg></span></button>
+    <button id="thFlip" class="thflip" role="switch" aria-checked="false" aria-label="Daylight theme" title="Dark / light theme"><span class="thk" aria-hidden="true"></span><span class="tho tho-d"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M20.5 14.6A8.5 8.5 0 0 1 9.4 3.5a8.5 8.5 0 1 0 11.1 11.1z" fill="currentColor"/></svg></span><span class="tho tho-l"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><circle cx="12" cy="12" r="4.2" fill="currentColor"/><g stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6"/></g></svg></span></button>
     <button id="bFs" title="Full screen (F11)">Full screen</button>
     <button id="bSet" title="Settings">Settings</button>
   </div>

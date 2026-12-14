@@ -5,6 +5,11 @@
 .mkp.mlast{color:var(--mut);font-weight:600}
 .mtag{display:inline-block;font-style:normal;font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;line-height:1;padding:2px 4px;margin-left:4px;border-radius:4px;vertical-align:1px;background:var(--card2);color:var(--mut);border:1px solid var(--ctl);cursor:help}
 .mtag.mwide,.mtag.thin{background:var(--warn-bg);color:var(--warn);border-color:transparent}
+/* "thin market": a quiet sentence-case word in the caution colour, not a caps pill */
+.mtag.thin{text-transform:none;letter-spacing:0;font-size:12px;font-weight:500;background:transparent;padding:0;margin-left:6px;vertical-align:0}
+/* "wide" / "last" / "ask" / "bid" after a chance: a lowercase dim word, not a pill; it keeps its popover (C1) */
+.msfx{font-style:normal;font-size:12px;font-weight:500;color:var(--dim);margin-left:3px;white-space:nowrap}
+.msfx.term{border-bottom-color:var(--dim)}
 .chip.venue{font-size:12px;background:var(--card2);color:var(--mut);border:1px solid var(--ctl);text-transform:none;letter-spacing:0;font-weight:600}
 
 /* change arrows carry their baseline: tiny suffix where there is room */
@@ -32,7 +37,11 @@
 .age{font-size:12px;color:var(--dim);font-weight:500;margin-left:4px}
 /* a market number that has stopped refreshing: dimmed, with a "delayed" tag (never an age) */
 :not(tr).stl,:not(tr).stl *{color:var(--dim) !important}
-.age.delayed{font-style:normal;text-transform:uppercase;letter-spacing:.04em;font-size:11px;font-weight:700;color:var(--warn)}
+.age.delayed{font-style:normal;font-size:12px;font-weight:500;color:var(--warn)}
+/* the one "prices paused" line of a block (game card, Markets card): sentence case, quiet, left-aligned under the numbers it is about */
+.mk .mdel{text-align:left;margin-top:2px}
+.mk .mdel .age.delayed{margin-left:0}
+
 tr.stl td.ct,tr.stl td.ct *,tr.stl td.sm,tr.stl td.sm *{color:var(--dim) !important}
 .stl .age.delayed{color:var(--warn) !important}
 
@@ -129,3 +138,6 @@ tr.stl td.ct,tr.stl td.ct *,tr.stl td.sm,tr.stl td.sm *{color:var(--dim) !import
 /* the two markets' average, when both are live: the headline row of a game card's odds */
 .mk .src.cns{color:var(--tx);font-weight:800}
 .mk .px.cns b{font-weight:800}
+
+/* the Props card's one footnote (the asterisk on "Fantasy pts*") */
+.pfoot{margin-top:10px;padding-top:8px;border-top:1px solid var(--line)}

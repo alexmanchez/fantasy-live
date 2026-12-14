@@ -7,8 +7,9 @@ import { S, view } from './state.js';
 import { allPlayers } from './players.js';
 import { emptyMsg } from './onboarding.js';
 import { fairOf, chanceTxt, isSleeper, itemLabel, SLEEPER_LBL, SLEEPER_TIP, skipLine } from './markets.js';
-import { termH } from './pop.js';
+import { termH, tableH } from './pop.js';
 import { disChip, disLine, disOrder, accH, DIS_TIP } from './dis.js';
+import { groupSkips } from './boards.js';
 
 const PVH = `<div class="pv-h"><h1>Projections</h1><span class="mut">Betting-market point forecasts for the players in this matchup.</span></div>`;
 const BAND = 'likely range', BAND_TIP = 'P10–P90: the 10th to 90th percentile. 80% of simulated outcomes fall in this range';
@@ -52,7 +53,7 @@ function mktHist(det, mean, espn, avg) {
 
 function mktLineChart(h, avg) {
   const W = 560, H = 150, P = 26;
-  if (!h || h.length < 2) return `<div class="dim sm nodata">Starts when prices move. A point is added each time a Kalshi price or ESPN stat changes this projection.</div>`;
+  if (!h || h.length < 2) return `<div class="dim sm nodata">Starts when prices move.</div>`;
   const t0 = h[0].t, t1 = Math.max(S.t || 0, h[h.length - 1].t2 || h[h.length - 1].t, t0 + 1);
   const vals = h.flatMap(p => [p.floor, p.ceil, p.espn]).concat(avg != null ? [avg] : []).filter(v => v != null);
   const lo = Math.floor(Math.min(...vals) - 1), hi = Math.ceil(Math.max(...vals) + 1);
@@ -64,7 +65,7 @@ function mktLineChart(h, avg) {
   const yt = [lo, (lo + hi) / 2, hi].map(v => `<text x="${W - 2}" y="${Y(v) + 3}" fill="var(--dim)" font-size="12" text-anchor="end">${f1(v)}</text>`).join('');
   return `<svg viewBox="0 0 ${W} ${H}" width="100%" style="display:block"><path d="${band}" fill="var(--mkt-bg)"/><path d="${step('espn')}" fill="none" stroke="var(--mut)" stroke-width="1.5" stroke-dasharray="4 3"/><path d="${step('mean')}" fill="none" stroke="var(--mkt)" stroke-width="2"/>${avg != null ? `<line x1="${P}" x2="${W - P}" y1="${Y(avg).toFixed(1)}" y2="${Y(avg).toFixed(1)}" stroke="var(--tx2)" stroke-width="1.5" stroke-dasharray="2 3"/>` : ''}${yt}
     <text x="${P}" y="${H - 6}" fill="var(--dim)" font-size="12">${tm(t0)}</text><text x="${W - P}" y="${H - 6}" fill="var(--dim)" font-size="12" text-anchor="end">${tm(t1)}</text></svg>
-    <div class="sm mut" style="display:flex;gap:14px;margin-top:4px"><span class="cmk">━ market</span><span>┅ ESPN live proj</span>${avg != null ? `<span class="tx2">┄ season avg ${f1(avg)}</span>` : ''}<span><span style="display:inline-block;width:10px;height:10px;background:var(--mkt-bg);vertical-align:-1px"></span> likely range</span></div>`;
+    <div class="sm mut" style="display:flex;gap:14px;margin-top:4px"><span class="cmk">━ market</span><span>┅ ESPN</span>${avg != null ? `<span class="tx2">┄ season avg ${f1(avg)}</span>` : ''}<span><span style="display:inline-block;width:10px;height:10px;background:var(--mkt-bg);vertical-align:-1px"></span> likely range</span></div>`;
 }
 
 function mktLadder(s) {
@@ -118,14 +119,14 @@ function mktEquation(p, m, d, espn, avg) {
   const tr = 'transition:width .6s ease,left .6s ease';
   let x = 0;
   const segs = terms.filter(t => t.v > 0).map(t => { const seg = `<div title="${esc(t.lab)}: ${f1(t.v)}" style="position:absolute;top:0;bottom:0;left:${pc(x)};width:${pc(t.v)};background:${t.col};${tr};border-right:2px solid var(--card)"></div>`; x += t.v; return seg; }).join('');
-  const eq = terms.map((t, i) => `${i ? `<span class="mut" style="font-size:22px;padding:0 2px">${t.v < 0 ? '−' : '+'}</span>` : ''}<div style="text-align:center;min-width:64px"><div class="pts" style="font-size:26px;color:${t.col}">${f1(i ? Math.abs(t.v) : t.v)}</div><div class="sm"><b>${esc(t.lab)}</b></div><div class="sm dim">${esc(t.sub)}</div></div>`).join('');
-  return `<div class="card">
-    <div class="h"><span>The math, live</span><span class="sm hsub">${live ? 'points scored + market-implied rest of game' : 'each stat: market-expected amount × your league points'}</span></div>
-    <div style="display:flex;align-items:flex-start;gap:6px;flex-wrap:wrap">${eq}<span class="mut" style="font-size:22px;padding:0 4px">=</span>
-      <div style="text-align:center;min-width:80px"><div class="pts cmk" style="font-size:34px">${f1(m.mean)}</div><div class="sm"><b>Market projected</b></div><div class="sm ${dl > 0 ? 'up' : dl < 0 ? 'dn' : 'dim'}">${dl ? (dl > 0 ? '▲ ' : '▼ ') + f1(Math.abs(dl)) + ' last move' : 'no change yet'}</div></div></div>
-    <div style="position:relative;height:18px;margin:16px 0 4px;background:var(--line);border-radius:4px;overflow:hidden">${segs}</div>
-    ${mktBand(m, espn, avg, pc, tr)}
-  </div>`;
+  const eq = terms.map((t, i) => `${i ? `<span class="mk-op">${t.v < 0 ? '−' : '+'}</span>` : ''}<span class="mk-t" title="${esc(t.sub)}"><b class="pts" style="color:${t.col}">${f1(i ? Math.abs(t.v) : t.v)}</b> <span class="sm">${esc(t.lab)}</span>${t.sub ? ` <span class="sm dim">${esc(t.sub)}</span>` : ''}</span>`).join('');
+  // T9: one card. The answer on the left, how it adds up as its sub-line, the stacked bar with the P10 / ESPN / season-average marks
+  // across the full width (the caller places these pieces in the hero card)
+  return {
+    dl,
+    eq: `<div class="mk-eq" aria-label="${esc(live ? 'Points scored plus the market-implied rest of the game' : 'Each stat: market-expected amount times your league points')}">${eq}<span class="mk-op">=</span><b class="pts cmk">${f1(m.mean)}</b></div>`,
+    bars: `<div class="mk-stack" style="position:relative;height:18px;margin:14px 0 4px;background:var(--line);border-radius:4px;overflow:hidden">${segs}</div>${mktBand(m, espn, avg, pc, tr)}`
+  };
 }
 
 // Which stats came from the markets and which stayed with ESPN.
@@ -146,7 +147,7 @@ function qualityH(m) {
   // a projection priced on touchdowns only (or mostly resting on ESPN's remainder) says so, not just "thin"
   const mostlyEspn = m.tdOnly || (m.mktShare != null && m.mktShare < 0.5);
   const why = m.tdOnly ? 'Only touchdown prices: yards and catches are ESPN\'s projection, so most of this number is not from the market. ' : mostlyEspn ? 'The market prices under half of the points still to come; the rest is ESPN\'s projection. ' : thin ? 'Few or wide market prices behind this projection. ' : '';
-  return ` <span class="mtag${thin ? ' thin' : ''}" title="${esc(`${why}Price points per stat: ${each}`)}">${m.tdOnly ? 'thin: TD prices only' : mostlyEspn ? 'thin: mostly ESPN' : `${thin ? 'thin' : 'good'}${lo != null ? `: ${lo} price point${lo === 1 ? '' : 's'}` : ''}`}</span>`;
+  return ` <span class="mtag${thin || mostlyEspn ? ' thin' : ''}" title="${esc(`${why}Price points per stat: ${each}${m.tdOnly ? '. Touchdown prices only.' : mostlyEspn ? '. Mostly ESPN.' : ''}`)}">${thin || mostlyEspn ? 'thin market' : 'good market'}</span>`;
 }
 
 // Kalshi's own fantasy-points line (KXNFLFFPTS) as a cross-check. Different scoring (Sleeper full PPR), so not blended in.
@@ -202,7 +203,7 @@ function mktLogChart(rows, avg, m, wk) {
     const x = P + i * bw;
     if (!r.played) return `<text x="${x + bw / 2}" y="${H - 24}" fill="var(--dim)" font-size="11" text-anchor="middle">${r.opp === 'BYE' ? 'bye' : 'dnp'}</text><text x="${x + bw / 2}" y="${H - 6}" fill="var(--dim)" font-size="11" text-anchor="middle">${esc(r.wk)}</text>`;
     const v = r.fpts || 0, col = avg != null && v >= avg ? 'var(--up-mark)' : 'var(--dn)';
-    return `<rect x="${(x + 2).toFixed(1)}" y="${Y(v).toFixed(1)}" width="${(bw - 4).toFixed(1)}" height="${(H - 20 - Y(v)).toFixed(1)}" rx="2" fill="${col}" opacity=".8"><title>Wk ${esc(r.wk)} ${esc(r.opp)}: ${f1(v)} pts${r.proj != null ? ` (ESPN proj ${f1(r.proj)})` : ''}</title></rect>
+    return `<rect x="${(x + 2).toFixed(1)}" y="${Y(v).toFixed(1)}" width="${(bw - 4).toFixed(1)}" height="${(H - 20 - Y(v)).toFixed(1)}" rx="2" fill="${col}" opacity=".8"><title>Wk ${esc(r.wk)} ${esc(r.opp)}: ${f1(v)} pts${r.proj != null ? ` (ESPN ${f1(r.proj)})` : ''}</title></rect>
       ${r.proj != null ? `<line x1="${(x + 2).toFixed(1)}" x2="${(x + bw - 2).toFixed(1)}" y1="${Y(r.proj).toFixed(1)}" y2="${Y(r.proj).toFixed(1)}" stroke="var(--tx)" stroke-width="1.5" opacity=".55"/>` : ''}
       <text x="${x + bw / 2}" y="${H - 6}" fill="var(--dim)" font-size="11" text-anchor="middle">${esc(r.wk)}</text>`;
   }).join('');
@@ -211,7 +212,7 @@ function mktLogChart(rows, avg, m, wk) {
     <line x1="${(x + 2).toFixed(1)}" x2="${(x + bw - 2).toFixed(1)}" y1="${Y(m.mean).toFixed(1)}" y2="${Y(m.mean).toFixed(1)}" stroke="var(--mkt)" stroke-width="2.5"/><text x="${x + bw / 2}" y="${H - 6}" fill="var(--mkt)" font-size="11" text-anchor="middle">${wk}</text>`;
   const avgL = avg != null ? `<line x1="${P}" x2="${W - P}" y1="${Y(avg).toFixed(1)}" y2="${Y(avg).toFixed(1)}" stroke="var(--tx2)" stroke-width="1.5" stroke-dasharray="2 3"/><text x="${W - P + 2}" y="${Y(avg) + 3}" fill="var(--tx2)" font-size="12">${f1(avg)}</text>` : '';
   return `<svg viewBox="0 0 ${W + 10} ${H}" width="100%" style="display:block">${bars}${now}${avgL}</svg>
-    <div class="sm mut" style="display:flex;gap:14px;flex-wrap:wrap;margin-top:4px"><span><span class="upm">■</span>/<span class="dn">■</span> above / below season avg</span><span>─ ESPN proj that week</span><span class="tx2">┄ season avg</span><span class="cmk">▭ this week: market likely range, line = projection</span></div>`;
+    <div class="sm mut" style="display:flex;gap:14px;flex-wrap:wrap;margin-top:4px"><span><span class="upm">■</span>/<span class="dn">■</span> above / below season avg</span><span>─ ESPN that week</span><span class="tx2">┄ season avg</span><span class="cmk">▭ this week: market likely range, line = projection</span></div>`;
 }
 
 function mktPlayerInfo(p, m, av) {
@@ -249,7 +250,7 @@ function mktPlayerInfo(p, m, av) {
         ${g ? (played.length ? mktLogChart(rows, av && av.v, m, wk) : '<div class="dim sm">No games played this season yet.</div>') : '<div class="dim sm">Loading game log…</div>'}
       </div>
     </div>
-    ${played.length ? `<div style="overflow-x:auto;margin-top:12px"><table class="sm" style="width:100%;border-collapse:collapse;white-space:nowrap"><thead><tr class="mut"><th style="text-align:left;font-weight:500">Wk</th><th style="text-align:left;font-weight:500">Opp</th><th style="text-align:right;font-weight:500">Pts</th><th style="text-align:right;font-weight:500">ESPN proj</th>${cols.map(c => `<th style="text-align:right;font-weight:500">${c[0]}</th>`).join('')}</tr></thead><tbody>
+    ${played.length ? `<div style="overflow-x:auto;margin-top:12px"><table class="sm" style="width:100%;border-collapse:collapse;white-space:nowrap"><thead><tr class="mut"><th style="text-align:left;font-weight:500">Wk</th><th style="text-align:left;font-weight:500">Opp</th><th style="text-align:right;font-weight:500">Pts</th><th style="text-align:right;font-weight:500">ESPN</th>${cols.map(c => `<th style="text-align:right;font-weight:500">${c[0]}</th>`).join('')}</tr></thead><tbody>
       ${rows.filter(r => r.wk < wk || r.played).slice().reverse().map(r => `<tr style="border-top:1px solid var(--line)${r.played ? '' : ';color:var(--dim)'}"><td style="padding:5px 0">${esc(r.wk)}</td><td>${esc(r.opp)}</td><td style="text-align:right"><b class="${!r.played ? '' : av && r.fpts >= av.v ? 'up' : 'dn'}">${r.played ? f1(r.fpts) : r.opp === 'BYE' ? 'bye' : 'dnp'}</b></td><td style="text-align:right" class="mut">${r.proj != null ? f1(r.proj) : '–'}</td>${cols.map(c => `<td style="text-align:right">${r.played ? v(c[1](r)) : ''}</td>`).join('')}</tr>`).join('')}
     </tbody></table></div>` : ''}
   </div>`;
@@ -263,12 +264,23 @@ function agePart(p, m) {
   return `${pre ? 'Kalshi pre-game prices' : 'Kalshi prices'}${delayedH(isDelayed(m.asOf, S.t, 'props', live))}`;
 }
 
-// Players with Kalshi prices but no market projection, each with the reason when the main process gave one.
+// Players with Kalshi prices but no market projection: one line of names per reason (C6), each name opening his own detail on click.
 function notProjected() {
   const xs = allPlayers().filter(x => x.who !== 'lg' && !x.mkt && ((Array.isArray(x.mktSkip) && x.mktSkip.length) || ((S.propsById || {})[x.id] || []).some(i => (i.ladder || []).length)));
   if (!xs.length) return '';
-  const row = x => `<div class="np"><b>${esc(x.n)}</b> <span class="mut sm">${esc(x.bench ? 'BN' : x.slotName)} · ${esc(x.g.ab)}</span>${skipLine(x) || `<div class="sm mut mskip">Kalshi lists ${esc(((S.propsById || {})[x.id] || []).map(itemLabel).join(', '))}: ${x.pos === 'K' || x.pos === 'D/ST' ? 'kickers and defenses are not projected from props' : 'too few usable prices to project from'}</div>`}</div>`;
-  return `<div class="side-h" style="margin:10px 10px 4px">Not projected from markets</div>${xs.map(row).join('')}`;
+  const ent = x => {
+    const sk = Array.isArray(x.mktSkip) ? x.mktSkip.filter(k => k && (k.label || k.line)) : [];
+    if (sk.length) {
+      const rs = [...new Set(sk.map(k => k.reason).filter(Boolean))];
+      return { n: x.n, reason: `not used${rs.length ? ` (${rs.join('; ')})` : ''}.`, labels: [...new Set(sk.map(k => k.label).filter(Boolean))],
+        detail: `${x.n} (${x.bench ? 'BN' : x.slotName}, ${x.g.ab}): ` + sk.map(k => `${[k.label, k.line].filter(Boolean).join(' ')}${typeof k.p === 'number' ? ' at ' + pct(k.p) : ''}${k.reason ? ` (${k.reason})` : ''}`).join(', ') + ': not used.' };
+    }
+    const its = (S.propsById || {})[x.id] || [], kd = x.pos === 'K' || x.pos === 'D/ST';
+    const reason = kd ? 'kickers and defenses are not projected from props.' : 'too few usable prices to project.';
+    return { n: x.n, reason, labels: its.map(itemLabel), detail: `${x.n} (${x.bench ? 'BN' : x.slotName}, ${x.g.ab}): Kalshi lists ${its.map(itemLabel).join(', ')}; ${reason}` };
+  };
+  const groups = groupSkips(xs.map(ent));
+  return `<div class="side-h" style="margin:10px 10px 4px">Not projected from markets</div>${groups.map(g => `<div class="np"><div class="np-n">${g.items.map(i => termH(i.n, i.detail, '', '', false)).join('<span class="dim">, </span>')}</div><div class="sm mut mskip">Kalshi lists ${esc(g.labels.join(', ') || 'props')}: ${esc(g.reason)}</div></div>`).join('')}`;
 }
 
 function renderMkt() {
@@ -296,7 +308,7 @@ function renderMkt() {
       <span class="mut sm">${f1(e)}</span><b class="cmk" style="min-width:34px;text-align:right">${f1(x.mkt.mean)}</b><span class="sm ${dl >= 0 ? 'up' : 'dn'}" style="min-width:36px;text-align:right">${sgn(dl)}</span></div>`; };
   const list = who => { const xs = disOrder(P.filter(x => x.who === who)); return xs.length ? `<div class="side-h" style="margin:10px 10px 4px">${esc(who === 'me' ? S.me.name : who === 'fa' ? 'Free agent' : S.op.name)}</div>${xs.map(row).join('')}` : ''; };
 
-  const total = d.stats.reduce((a, s) => a + s.pts, 0) + d.rest.pts;
+  const total = d.stats.reduce((a, s) => a + s.pts, 0) + d.rest.pts, eqn = mktEquation(p, m, d, espn, av && av.v);
   const restTxt = d.rest.noDetail ? 'ESPN sent no per-stat projection, so nothing else is added'
     : `${f1(d.rest.act)} scored so far${d.rest.proj ? ` + ${f1(d.rest.proj)} projected × ${Math.round(d.rest.frac * 100)}% of game left` : ''}`;
 
@@ -306,23 +318,24 @@ function renderMkt() {
       ${list('me')}${list('op')}${list('fa')}${notProjected()}${accH(S.acc)}
     </div>
     <div style="display:grid;gap:14px">
-      <div class="card">
-        <div style="display:flex;align-items:flex-end;gap:28px;flex-wrap:wrap">
-          <div><div class="mut sm">${esc(p.pos)} · ${esc(p.g.ab)} ${esc(p.g.vs || '')} · ${esc(p.g.state === 'LIVE' ? clockQ(p.g.clock || 'live') : p.g.kick || '')}</div><h1 style="margin:2px 0 0;font-size:28px">${esc(p.full || p.n)}</h1></div>
-          <div><div class="mut sm">Market projected${qualityH(m)}</div><div class="pts cmk" style="font-size:44px">${f1(m.mean)}</div><div class="sm dim">${termH(BAND, BAND_TIP)} ${f1(m.p10 ?? m.floor)}–${f1(m.p90 ?? m.ceil)}</div></div>
-          <div><div class="mut sm">${p.g.state === 'LIVE' ? 'ESPN live projected' : 'ESPN projected'}</div><div class="pts" style="font-size:30px">${f1(espn)}</div><div class="sm ${m.mean - espn >= 0 ? 'up' : 'dn'}">${sgn(m.mean - espn)} vs ESPN</div></div>
-          <div><div class="mut sm">Season avg</div><div class="pts tx2" style="font-size:30px">${av ? f1(av.v) : '–'}</div><div class="sm dim">${av ? `${av.n ? av.n + ' games · ' : ''}your scoring` : 'loading…'}</div></div>
-          <div class="sm" style="display:grid;grid-template-columns:auto auto;gap:2px 12px"><span class="mut" title="${BAND_TIP}">P10</span><b>${f1(m.p10 ?? m.floor)}</b><span class="mut">P25</span><b>${f1(d.p.p25)}</b><span class="mut">Median</span><b>${f1(d.p.p50)}</b><span class="mut">P75</span><b>${f1(d.p.p75)}</b><span class="mut" title="${BAND_TIP}">P90</span><b>${f1(m.p90 ?? m.ceil)}</b></div>
-          ${p.g.state === 'LIVE' ? `<div><div class="mut sm">Live: scored + market rest of game</div><div class="pts" style="font-size:30px">${f1(p.act)} <span class="mut" style="font-size:20px">+</span> <span class="cmk">${f1(Math.max(0, m.mean - p.act))}</span></div><div class="sm dim">${Math.round((1 - (d.rest.frac ?? 1)) * 100)}% of game played</div></div>` : p.act ? `<div><div class="mut sm">Scored so far</div><div class="pts" style="font-size:30px">${f1(p.act)}</div></div>` : ''}
+      <div class="card mk-hero">
+        <div class="mk-top"><div><div class="mut sm">${esc(p.pos)} · ${esc(p.g.ab)} ${esc(p.g.vs || '')} · ${esc(p.g.state === 'LIVE' ? clockQ(p.g.clock || 'live') : p.g.kick || '')}</div><h1>${esc(p.full || p.n)}</h1></div>
+          <div class="sm mut how"><span class="dim">${agePart(p, m)}</span> <button class="seg" data-mhow="1" aria-expanded="${mktHow}">How is this computed?</button></div></div>
+        <div class="mk-main">
+          <div class="mk-ans"><div class="ph-ovl">Market projection${qualityH(m)}</div><div class="pts cmk mk-big">${f1(m.mean)}</div><div class="sm ${eqn.dl > 0 ? 'up' : eqn.dl < 0 ? 'dn' : 'dim'}">${eqn.dl ? (eqn.dl > 0 ? '▲ ' : '▼ ') + f1(Math.abs(eqn.dl)) + ' last move' : 'no change yet'}</div></div>
+          <div class="mk-side2">
+            ${eqn.eq}
+            <div class="mk-nums"><span>ESPN <b>${f1(espn)}</b> <span class="${m.mean - espn >= 0 ? 'up' : 'dn'}">${sgn(m.mean - espn)}</span></span><span class="tx2">Season avg <b>${av ? f1(av.v) : '–'}</b>${av && av.n ? ` <span class="dim">${av.n} games</span>` : ''}</span>
+              <span>${tableH('Floor', { cols: ['Points'], rows: [{ l: 'P10', c: [f1(m.p10 ?? m.floor)] }, { l: 'P25', c: [f1(d.p.p25)] }, { l: 'Median', c: [f1(d.p.p50)] }, { l: 'P75', c: [f1(d.p.p75)] }, { l: 'P90', c: [f1(m.p90 ?? m.ceil)] }], notes: [BAND_TIP + '.', 'Floor is P10, ceiling is P90.'] })} <b>${f1(m.p10 ?? m.floor)}</b> · Median <b>${f1(d.p.p50)}</b> · Ceiling <b>${f1(m.p90 ?? m.ceil)}</b></span>
+              ${p.g.state === 'LIVE' ? `<span>Live: <b>${f1(p.act)}</b> scored + <b class="cmk">${f1(Math.max(0, m.mean - p.act))}</b> rest of game <span class="dim">(${Math.round((1 - (d.rest.frac ?? 1)) * 100)}% played)</span></span>` : p.act ? `<span>Scored so far <b>${f1(p.act)}</b></span>` : ''}</div>
+          </div>
         </div>
-        <div class="sm mut how"><button class="seg" data-mhow="1" aria-expanded="${mktHow}">How is this computed?</button>
-          <span class="dim">${agePart(p, m)}</span></div>
+        ${eqn.bars}
         ${disLine(p.dis)}
         ${mktHow ? `<ol class="sm mut howl"><li>Read the Kalshi prices for this player's stats.</li><li>Clean them into fair odds: lines that contradict each other are fixed.</li><li>Fit a distribution to each stat.</li><li>Simulate ${d.sims.toLocaleString()} games.</li><li>Score each game with your league's rules.</li></ol>` : ''}
+        ${mktCoverage(m, d)}${skipLine(p)}
       </div>
 
-      ${mktCoverage(m, d)}${skipLine(p)}
-      ${mktEquation(p, m, d, espn, av && av.v)}
       ${mktFfCheck(p)}
       <div class="two" style="display:grid;grid-template-columns:1fr 1fr;gap:14px">
         <div class="card"><div class="h"><span>Points distribution</span><span class="sm hsub">${d.sims.toLocaleString()} simulated games · faded = outside ${BAND}</span></div>${mktHist({ ...d, floor: m.floor, ceil: m.ceil }, m.mean, espn, av && av.v)}</div>

@@ -17,9 +17,12 @@ export function setView(v) {
   // a free agent's page lives on the Players and Projections tabs: leaving them closes it
   if (v !== 'players' && v !== 'market' && faSel != null) { if (selPlayer === faSel) selPlayer = null; closeFa(); }
   view = v;
-  for (const [k, n, b] of TABS) { const nb = $(n), vb = $(b); if (vb) vb.classList.toggle('hid', v !== k); if (nb) { nb.classList.toggle('on', v === k); nb.setAttribute('aria-selected', v === k ? 'true' : 'false'); nb.tabIndex = v === k ? 0 : -1; } }
-  // the league matchup strip picks the matchup on screen: it belongs to the views that show one, not over Season or Free agents (DS2-18)
-  { const st = $('strip'); if (st) st.classList.toggle('hid', v === 'season' || v === 'fa'); }
+  // a free agent's page is shown in the Players panel, but the tab he was opened from (Free agents) stays the highlighted one (T6)
+  const hl = v === 'players' && faSel != null && selPlayer === faSel ? 'fa' : v;
+  for (const [k, n, b] of TABS) { const nb = $(n), vb = $(b); if (vb) vb.classList.toggle('hid', v !== k); if (nb) { nb.classList.toggle('on', hl === k); nb.setAttribute('aria-selected', hl === k ? 'true' : 'false'); nb.tabIndex = hl === k ? 0 : -1; } }
+  // the league matchup strip picks the matchup on screen: it belongs to the views that show one, not over Season or Free agents (DS2-18).
+  // There it keeps its height but shows nothing (class idle, tabs.css), so the page below does not jump when the tab changes (T2).
+  { const st = $('strip'); if (st) { const idle = v === 'season' || v === 'fa'; st.classList.toggle('idle', idle); st.toggleAttribute('inert', idle); if (idle) st.setAttribute('aria-hidden', 'true'); else st.removeAttribute('aria-hidden'); } }
   if (v === 'market' && S && window.mktView) window.mktView.render();
   if (v === 'players' && S) renderPlayers();
   if (v === 'season' && S) renderSeason();

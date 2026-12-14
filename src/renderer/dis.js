@@ -68,3 +68,12 @@ export function disOrder(xs) {
   const rank = x => (x.dis && x.dis.flag ? 0 : x.dis && !x.dis.thin ? 1 : 2);
   return xs.map((x, i) => [x, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || (rank(a[0]) < 2 ? Math.abs(b[0].dis.d) - Math.abs(a[0].dis.d) : 0) || a[1] - b[1]).map(a => a[0]);
 }
+
+// Market minus ESPN as one table cell (Players board, Free agents list): the number, in a chip when the gap is flagged, muted when it is
+// not, faint with a reason when too few or too wide prices are behind it; a dash without a gap.
+export function disNum(dis) {
+  if (!dis || !Number.isFinite(dis.d)) return '<span class="dim">–</span>';
+  const v = s1(dis.d);
+  if (dis.flag) return `<span class="dchip${dis.big ? ' big' : ''}" title="${esc(DIS_TIP)}"><span aria-hidden="true">${dis.flag === 'up' ? '▲' : '▼'}</span> ${v}</span>`;
+  return `<span class="${dis.thin ? 'dim' : 'mut'}"${dis.thin ? ' title="Too few or too wide prices behind the market number to flag this difference"' : ''}>${v}</span>`;
+}

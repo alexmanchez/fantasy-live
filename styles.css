@@ -36,25 +36,28 @@
   color-scheme:dark;
 }
 :root[data-theme="light"]{
-  --bg:#eef0ec; --card:#ffffff; --card2:#f2f4f0; --line:#cdd3c9; --line2:#b9c0b4; --ctl:#7b867a; --hov:#eaede7; --hov-line:#8f998c;
-  --tx:#14191b; --tx-strong:#000000; --tx2:#2c3437; --mut:#56606a; --dim:#5f6972; --trail:#4a535b;
-  --me:#0c6781; --me2:#0a5a72; --on-me:#ffffff; --me-bg:rgba(12,103,129,.16);
-  --opp:#9b4408; --opp-bg:rgba(155,68,8,.15);
-  --live:#066d3d; --live-bg:rgba(6,109,61,.15);
-  --up:#14191b; --up-bg:#cdebd9; --up-mark:#13804f;
-  --dn:#b3202a; --dn-bg:rgba(179,32,42,.14);
-  --mkt:#6d28d9; --mkt-bg:rgba(109,40,217,.14);
-  --pre:#56606a; --pre-bg:rgba(86,96,106,.14);
-  --alert:#c0262d; --alert-tx:#b3202a; --alert-bg:rgba(192,38,45,.13); --alert-box:#fdeceb; --alert-box-line:#f1b9b6; --alert-box-tx:#7a1a1f;
-  --warn:#8f5606; --warn-bg:rgba(143,86,6,.16); --gold:#8f5606; --warn-box:#fdf6e3; --warn-box-line:#ecd9a0; --warn-box-tx:#6b4705;
-  --good-box:#e8f5ee; --good-box-line:#b5dcc6; --good-box-tx:#0b5a3a;
-  --rz:#c0262d; --rz-bg:rgba(192,38,45,.12);
-  --bar:#c3cabf; --ini-bg:#e3e7e0; --ini-tx:#2c3437;
-  --chart-a:#1d4ed8; --chart-b:#56606a; --neutral-a:#1d4ed8; --neutral-b:#a3ab9f; --grid:#e1e5de; --axis:#5f6972; --axis2:#8f998c; --ring:#ffffff;
-  --s1:#1d4ed8; --s2:#7c3aed; --s3:#475569; --s4:#0d6b63; --s5:#b03a0a; --s6:#be185d;
-  --veil:rgba(238,240,236,.92); --veil2:rgba(255,255,255,.97); --tip:rgba(255,255,255,.98); --scrim:rgba(20,25,27,.45); --shadow:rgba(20,25,27,.18); --row-hov:rgba(0,0,0,.03);
-  --tkh-a:#ffffff; --tkh-b:#eef0ec;
+  /* Daylight: a cool neutral page, white cards lifted by a soft shadow and hairline borders, amber (not brown) for caution */
+  --bg:#f3f5f8; --card:#ffffff; --card2:#f5f7fa; --line:#e3e6eb; --line2:#d5dae1; --ctl:#808a99; --hov:#eef1f5; --hov-line:#a9b1bd;
+  --tx:#111827; --tx-strong:#000000; --tx2:#2f3a4a; --mut:#556072; --dim:#5c6779; --trail:#4b5563;
+  --me:#0c6781; --me2:#0a5a72; --on-me:#ffffff; --me-bg:rgba(12,103,129,.12);
+  --opp:#9b4408; --opp-bg:rgba(155,68,8,.12);
+  --live:#067042; --live-bg:rgba(6,112,66,.12);
+  --up:#111827; --up-bg:#d3eedf; --up-mark:#13804f;
+  --dn:#b3202a; --dn-bg:rgba(179,32,42,.1);
+  --mkt:#6d28d9; --mkt-bg:rgba(109,40,217,.1);
+  --pre:#556072; --pre-bg:rgba(85,96,114,.1);
+  --alert:#c0262d; --alert-tx:#b3202a; --alert-bg:rgba(192,38,45,.1); --alert-box:#fdeeee; --alert-box-line:#f3c4c1; --alert-box-tx:#7a1a1f;
+  --warn:#ad4e07; --warn-bg:rgba(173,78,7,.09); --gold:#ad4e07; --warn-box:#fff7e8; --warn-box-line:#f4ddb0; --warn-box-tx:#6b4005;
+  --good-box:#eaf6ef; --good-box-line:#bfe2cd; --good-box-tx:#0b5a3a;
+  --rz:#c0262d; --rz-bg:rgba(192,38,45,.09);
+  --bar:#dde2e9; --ini-bg:#e8ecf1; --ini-tx:#2f3a4a;
+  --chart-a:#3b6fe0; --chart-b:#5c6779; --neutral-a:#3b6fe0; --neutral-b:#b4bcc8; --grid:#e6e9ee; --axis:#5c6779; --axis2:#a9b1bd; --ring:#ffffff;
+  --s1:#3b6fe0; --s2:#7c3aed; --s3:#475569; --s4:#0d6b63; --s5:#b03a0a; --s6:#be185d;
+  --veil:rgba(255,255,255,.96); --veil2:rgba(255,255,255,.97); --tip:rgba(255,255,255,.99); --scrim:rgba(17,24,39,.4); --shadow:rgba(16,24,40,.16); --row-hov:rgba(16,24,40,.035);
+  --tkh-a:#ffffff; --tkh-b:#f3f5f8;
   --focus:#0b57d0;
+  /* Daylight only: card elevation, the faint fill under table headers and on every other row of a long table, white text on a solid pill */
+  --elev:0 1px 2px rgba(16,24,40,.06),0 2px 6px rgba(16,24,40,.06); --thead:#f7f8fa; --zebra:#f6f8fa; --on-fill:#ffffff;
   color-scheme:light;
 }
 /* SIZES (five-step type scale, numbers, spacing, radii). Text: 11 px only for all-caps overlines, 12 secondary, 13 body, 14 card titles,
@@ -100,12 +103,11 @@ button.seg.on{background:var(--card2);border-color:var(--ctl);color:var(--tx)}
 /* the header names the week only and has no "You:" chip (the strip marks my matchup YOU): nothing in it is cut off */
 .top .you-chip{display:none}
 #crumb{flex:none}
-@media (max-width:1450px){.sdl,.thname{display:none}.srcs{gap:8px}.nav{margin-left:6px}}
+@media (max-width:1450px){.nav{margin-left:6px}}
 @media (max-width:1100px){.top{flex-wrap:wrap;row-gap:6px}.brand{flex:1 1 auto}.actions{flex-wrap:wrap;margin-left:auto}}
 .brand b{letter-spacing:.14em;font-size:13px}
 .sep{color:var(--dim)}
 .actions{display:flex;align-items:center;gap:8px;flex:none}
-.thname{min-width:62px;text-align:right;font-size:12px;color:var(--mut)}
 .nav{display:inline-flex;gap:4px;margin-left:14px}
 .nav .seg{border:1px solid transparent;font-size:13px;padding:5px 12px;min-height:32px}
 .nav .seg.on{border-color:var(--ctl)}
@@ -290,10 +292,13 @@ td.r,th.r{text-align:right}
 .h2h .pp.lt{text-align:left}
 .h2h tr.lv td{background:color-mix(in srgb,var(--live) 5%,transparent)}
 .h2h .tot td{border-top:2px solid var(--line2);background:var(--card2)}
-.h2h td.of{box-shadow:inset 4px 0 0 var(--warn);background:color-mix(in srgb,var(--warn) 6%,transparent)}
-.h2h td.rz{box-shadow:inset 4px 0 0 var(--rz);background:color-mix(in srgb,var(--rz) 8%,transparent)}
+.h2h tr td.of{box-shadow:inset 4px 0 0 var(--warn);background:color-mix(in srgb,var(--warn) 6%,transparent)}
+.h2h tr td.rz{box-shadow:inset 4px 0 0 var(--rz);background:color-mix(in srgb,var(--rz) 8%,transparent)}
 .h2h td.rt.of{box-shadow:inset -4px 0 0 var(--warn)}
 .h2h td.rt.rz{box-shadow:inset -4px 0 0 var(--rz)}
+/* the on-field / red-zone tint covers that player's points cell too, so the row reads as one band and not as patches */
+.h2h td.of+td.pp,.h2h td.pp:has(+td.of){background:color-mix(in srgb,var(--warn) 6%,transparent)}
+.h2h td.rz+td.pp,.h2h td.pp:has(+td.rz){background:color-mix(in srgb,var(--rz) 8%,transparent)}
 .big2{font-size:24px}
 .cell{display:flex;align-items:center;gap:10px}
 .cell.r{flex-direction:row-reverse;text-align:right}
@@ -373,7 +378,7 @@ td.r,th.r{text-align:right}
 .gap8{height:8px}
 .field{width:100%;height:auto;display:block;border-radius:8px}
 .mk{display:grid;grid-template-columns:112px minmax(0,1fr) minmax(0,1fr);gap:4px 10px;margin-top:10px;font-size:12px;align-items:center}
-.mk .src{font-size:11px;font-weight:700;letter-spacing:.04em;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mk .src{font-size:12px;font-weight:600;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mk .px{display:flex;justify-content:space-between;align-items:center;background:var(--card2);border-radius:7px;padding:5px 8px;font-variant-numeric:tabular-nums}
 .mk .px b{font-size:13px}
 #games .mk .src.impl{white-space:nowrap;line-height:inherit}
@@ -446,17 +451,9 @@ tr.clk2:hover td{background:var(--row-hov)}
 .hit{color:var(--up-mark);font-weight:700}
 
 /* players */
-.pview{padding:16px 20px 30px;max-width:1500px;margin:0 auto}
 .pfbar{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:0 2px 4px}
 .pfbar .segs .seg{border:1px solid var(--ctl)}
 .pfbar input{flex:1 1 220px;max-width:340px;background:var(--card);border:1px solid var(--ctl);color:var(--tx);border-radius:8px;padding:6px 10px;font:13px Inter,sans-serif;min-height:30px}
-.pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(420px,100%),1fr));gap:10px}
-.pcard{display:flex;gap:12px;align-items:flex-start;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;cursor:pointer}
-.pcard:hover{border-color:var(--hov-line);background:var(--card2)}
-.pcard img,.pcard .ph2{width:56px;height:56px;border-radius:50%;object-fit:cover;background:var(--card2);flex:none}
-.pcb{flex:1;min-width:0}
-.pcp{text-align:right;min-width:60px}
-.sm2{font-size:12px;padding:3px 7px}
 .bio-top{display:flex;align-items:center;gap:18px}
 .bhs{width:120px;height:120px;border-radius:50%;object-fit:cover;background:var(--card2)}
 .bio-logo{width:72px;height:72px;margin-left:auto}
@@ -810,7 +807,7 @@ body.is-dragging,body.is-dragging *{user-select:none !important;-webkit-user-sel
 
 /* data sources: four dots with a popover. State is shape as well as colour: circle = fine, diamond = slow, square = not responding */
 .srcs-wrap{position:relative;display:inline-flex;align-items:center}
-.srcs{display:inline-flex;align-items:center;gap:10px;padding:4px 9px;border-radius:99px;background:transparent;border:1px solid var(--ctl);font-size:12px;color:var(--mut)}
+.srcs{display:inline-flex;align-items:center;gap:7px;min-height:30px;padding:4px 10px;border-radius:99px;background:transparent;border:1px solid var(--ctl);font-size:12px;color:var(--mut)}
 .srcs:hover{background:var(--hov)}
 .sd{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
 .sd i{width:8px;height:8px;border-radius:50%;background:var(--dim);flex:none}
@@ -904,3 +901,44 @@ body.is-dragging,body.is-dragging *{user-select:none !important;-webkit-user-sel
 .gss-s{display:flex;gap:10px;font:600 15px/1 var(--num);font-variant-numeric:tabular-nums;color:var(--mut)}
 .gss-s .on{color:var(--tx)}
 .gss-s b{font-size:19px}
+
+/* ---------- DAYLIGHT: the light theme's own rules (tokens above; everything here is scoped to the light theme) ---------- */
+/* surfaces: white cards lifted off the cool page by a soft shadow, a white top bar with a bottom shadow instead of the veil */
+:root[data-theme="light"] .card,:root[data-theme="light"] .gc,:root[data-theme="light"] .gfr,:root[data-theme="light"] .pcard,
+:root[data-theme="light"] .mc,:root[data-theme="light"] .tbar{box-shadow:var(--elev)}
+:root[data-theme="light"] .mc.mine{box-shadow:inset 3px 0 0 var(--me),var(--elev)}
+:root[data-theme="light"] .mc.on{box-shadow:inset 0 0 0 1px var(--tx2),var(--elev)}
+:root[data-theme="light"] .mc.mine.on{box-shadow:inset 3px 0 0 var(--me),inset 0 0 0 1px var(--tx2),var(--elev)}
+:root[data-theme="light"] .mc{border-color:var(--line)}
+:root[data-theme="light"] .top{background:var(--card);backdrop-filter:none;border-bottom-color:var(--line);box-shadow:0 1px 3px rgba(16,24,40,.07)}
+:root[data-theme="light"] .strip{border-bottom-color:transparent}
+:root[data-theme="light"] .secnav{background:var(--card);box-shadow:var(--elev)}
+:root[data-theme="light"] .nav .seg.on,:root[data-theme="light"] button.seg.on{background:var(--hov);border-color:transparent;font-weight:600}
+:root[data-theme="light"] .gc.live{border-color:var(--line);box-shadow:inset 0 3px 0 var(--live),var(--elev)}
+/* chips are filled, not outlined: the outline only comes with hover or focus */
+:root[data-theme="light"] .prop{background:var(--card2);border-color:transparent}
+:root[data-theme="light"] .prop.clk2:hover{border-color:var(--mkt);background:var(--card)}
+:root[data-theme="light"] .prop:focus-visible{border-color:var(--ctl)}
+:root[data-theme="light"] .pc{border-color:transparent}
+:root[data-theme="light"] .pc.op{border:1px dashed color-mix(in srgb,var(--opp) 45%,transparent)}
+:root[data-theme="light"] .mtag{border-color:transparent}
+/* LIVE and ON FIELD as solid pills with white text; upcoming / final stay quiet */
+:root[data-theme="light"] .chip.LIVE,:root[data-theme="light"] .pill:not(.off){background:var(--live);color:var(--on-fill)}
+:root[data-theme="light"] .pill:not(.off) i{background:var(--on-fill)}
+:root[data-theme="light"] .chip.FIELD{background:var(--warn);color:var(--on-fill)}
+:root[data-theme="light"] .chip.RZ{background:var(--rz);color:var(--on-fill)}
+:root[data-theme="light"] .ktag{background:var(--live);color:var(--on-fill)}
+/* tables: headers on a faint fill, every other row of a long table (standings, free agents, game log) shaded */
+:root[data-theme="light"] table:not(.popt):not(.ladt) thead th{background:var(--thead);padding-top:7px;padding-bottom:7px;border-bottom-color:var(--line)}
+:root[data-theme="light"] table:not(.popt) thead th:first-child{border-radius:var(--r-s) 0 0 var(--r-s)}
+:root[data-theme="light"] table:not(.popt) thead th:last-child{border-radius:0 var(--r-s) var(--r-s) 0}
+:root[data-theme="light"] .stbl tbody tr:not(.me-row):nth-child(even) td,:root[data-theme="light"] .glog tbody tr:not(.dim):nth-child(even) td,
+:root[data-theme="light"] .fa-tbl tr.fa-r:nth-child(even):not(.on){background:var(--zebra)}
+:root[data-theme="light"] .h2h .sl{background:var(--thead)}
+:root[data-theme="light"] .h2h .tot td{background:var(--thead)}
+/* charts and tracks: softer blue bars at 85%, grey tracks */
+:root[data-theme="light"] .pbar i,:root[data-theme="light"] .sbar i,:root[data-theme="light"] .sdist .in .sdb i{opacity:.85}
+:root[data-theme="light"] .wpt{box-shadow:none}
+:root[data-theme="light"] .srcs{border-color:var(--line)}
+:root[data-theme="light"] .thflip{border-color:var(--line2)}
+:root[data-theme="light"] .mk .px{background:var(--card2)}

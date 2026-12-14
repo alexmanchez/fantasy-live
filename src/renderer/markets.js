@@ -1,6 +1,6 @@
 /* Matchup market panel: Kalshi/Polymarket price history, the market chart, hover crosshair and the any-market modal. */
 
-import { setH, $, C, esc, f1, money, half, sgn, PR, SEG, pct, chgRound, isDelayed, delayedH, clockQ } from './core.js';
+import { setH, $, C, esc, f1, money, half, sgn, PR, SEG, pct, chgRound, isDelayed, delayedH, pausedH, clockQ } from './core.js';
 import { S, selGame, setSelGame, viewingOther } from './state.js';
 import { gamecast } from './gamecast.js';
 import { mg, renderGames } from './games.js';
@@ -12,9 +12,9 @@ const RANGES = ['1H', '3H', '1D', '1W', 'ALL'], RANGE_MS = { '1H': 3.6e6, '3H': 
 
 /* ---------- display helpers shared by the props, players, game-card and market-tab modules ---------- */
 const fin = x => typeof x === 'number' && isFinite(x);
-const TIP_WIDE = 'Bid and ask are more than 10¢ apart';
+const TIP_WIDE = 'Wide spread: bid and ask more than 10¢ apart';
 // A price that is not a midpoint says what it is: the last trade, or the best ask or bid when only one side is quoted (then it is that quote, not a trade).
-const SRC_TAG = { last: ['last trade', 'Last trade; no two-sided quote right now'], ask: ['ask', 'Best ask; no bid right now'], bid: ['bid', 'Best bid; no ask right now'] };
+const SRC_TAG = { last: ['last', 'Last trade, no quote'], ask: ['ask', 'Only an ask quoted'], bid: ['bid', 'Only a bid quoted'] };
 // The fair price of a price object: p when the snapshot has it, the old last-trade field only when p is undefined (older build).
 let shownSel;
 export function fairOf(o) {
@@ -22,15 +22,16 @@ export function fairOf(o) {
   const p = o.p !== undefined ? o.p : o.last;
   return { p: fin(p) ? p : null, src: o.src || null, wide: !!o.wide };
 }
-// A chance is always a percent (nothing when the book is too wide or empty): muted with a tag when it is a last trade, a best ask or bid, and a "wide spread" tag when bid and ask are far apart.
+// A chance is always a percent (nothing when the book is too wide or empty): muted with a dim suffix word when it is a last trade ("last"),
+// a best ask or bid, and "wide" when bid and ask are far apart; each word opens its explanation (pop.js).
 export function chanceH(o) {
   const q = fairOf(o);
   if (o && o.miss && o.src === 'box') return '<span class="mut">missed</span>';   // a finished game decided from the box score
   if (q.p == null) return '<span class="mut">–</span>';
   const tg = SRC_TAG[q.src];
-  return `<span class="mkp${tg ? ' mlast' : ''}"${tg ? ` title="${esc(tg[1])}"` : ''}>${pct(q.p)}</span>${tg ? termH(tg[0], tg[1], 'mtag', tg[1]) : ''}${q.wide ? termH('wide spread', TIP_WIDE, 'mtag mwide', TIP_WIDE) : ''}`;
+  return `<span class="mkp${tg ? ' mlast' : ''}"${tg ? ` title="${esc(tg[1])}"` : ''}>${pct(q.p)}</span>${tg ? termH(tg[0], tg[1], 'msfx', tg[1]) : ''}${q.wide ? termH('wide', TIP_WIDE, 'msfx mwide', TIP_WIDE) : ''}`;
 }
-export const chanceTxt = o => { const q = fairOf(o); return q.p == null ? '–' : pct(q.p) + (SRC_TAG[q.src] ? ` (${SRC_TAG[q.src][0]})` : '') + (q.wide ? ' (wide spread)' : ''); };
+export const chanceTxt = o => { const q = fairOf(o); return q.p == null ? '–' : pct(q.p) + (SRC_TAG[q.src] ? ` (${SRC_TAG[q.src][0] === 'last' ? 'last trade' : SRC_TAG[q.src][0]})` : '') + (q.wide ? ' (wide spread)' : ''); };
 // Change in points and its baseline: always the snapshot's chg (the one change rule, mktprice.change), never recomputed here, so a chip
 // and its ladder row can not disagree. Kalshi's baseline (chgBase 'prevClose') is its price of 24 hours ago. The chip's suffix is the short
 // baseline ("▲3 24h", it fits a game card column); its popover and the chip's title say it in full.
@@ -66,6 +67,8 @@ export function volH(o) {
   return (o.volUnit || 'contracts') === 'usd' ? money(v) : cnt(v) + ' contracts';
 }
 export const SLEEPER_LBL = 'Kalshi pts (Sleeper PPR)', SLEEPER_TIP = "Kalshi settles this on Sleeper full-PPR scoring, not your league's";
+// the short name of that line on a prop chip; the asterisk's footnote is under the Props card (props.js)
+export const SLEEPER_CHIP = 'Fantasy pts*', SLEEPER_NOTE = "* Kalshi's line, Sleeper PPR scoring, not your league's.";
 export const isSleeper = it => !!it && (it.scoring === 'sleeper-ppr' || it.ser === 'KXNFLFFPTS');   // the series itself is Sleeper-scored, whatever the snapshot's age
 export const itemLabel = it => isSleeper(it) ? SLEEPER_LBL : it.label;
 export const itemTitle = it => isSleeper(it) ? SLEEPER_TIP : '';
@@ -135,22 +138,24 @@ export function renderMarket() {
   const L = k.lines, now = S.t, live = g.state === 'in';
   // a venue that has stopped refreshing: its numbers are dimmed and tagged "delayed" (never an age)
   const kOld = isDelayed(k.asOf, now, 'kalshi', live), pOld = isDelayed(pm.asOf, now, 'pm', live), kS = kOld ? ' stl' : '', pS = pOld ? ' stl' : '';
-  const leg = (t, sd, col, pmS) => { const useK = sd && fairOf(sd).p != null, q = useK ? sd : pmS, old = useK ? kOld : pOld; return `<div class="it"><span class="k"><i style="background:${col}"></i>${esc(t.loc ? t.loc + ' ' : '')}${esc(t.name)}</span><span class="v${old ? ' stl' : ''}" style="color:${col}">${chanceH(q)}${useK ? '' : fairOf(q).p != null ? '<i class="mtag" title="Polymarket price: Kalshi has no usable price for this side right now">Polymarket</i>' : ''}${delayedH(old)}<span class="d">${sd ? chgH(sd, { sfx: 1 }) : ''}</span></span></div>`; };
-  const lineAge = L ? ageH(L.asOf, now, 'lines', live) : '';
-  const IMPL = 'Median of the Kalshi spread and total ladders, rounded to half a point. A market-implied number, not a posted line.';
+  const leg = (t, sd, col, pmS) => { const useK = sd && fairOf(sd).p != null, q = useK ? sd : pmS, old = useK ? kOld : pOld; return `<div class="it"><span class="k"><i style="background:${col}"></i>${esc(t.loc ? t.loc + ' ' : '')}${esc(t.name)}</span><span class="v${old ? ' stl' : ''}" style="color:${col}">${chanceH(q)}${useK ? '' : fairOf(q).p != null ? '<i class="msfx" title="Polymarket price: Kalshi has none for this side now">Polymarket</i>' : ''}<span class="d">${sd ? chgH(sd, { sfx: 1 }) : ''}</span></span></div>`; };
+  // one "paused" line for the card when a venue or Kalshi's spread and total has stopped refreshing; the numbers are dimmed (C2)
+  const lOld = !!L && isDelayed(L.asOf, now, 'lines', live), lS = lOld ? ' stl' : '';
+  const paused = pausedH([kOld || lOld ? 'Kalshi' : '', pOld ? 'Polymarket' : '']);
+  const IMPL = 'Median of the Kalshi spread and total ladders, to half a point. Not a posted line.';
   const pmRow = r => { if (!r || !Array.isArray(r.px)) return ''; const p0 = fin(r.p) ? r.p : fin(r.px[0]) ? r.px[0] : null; if (p0 == null) return ''; const p1 = fin(r.p) ? 1 - r.p : fin(r.px[1]) ? r.px[1] : null; const s0 = `${chanceTxt({ p: p0 })}`, s1 = p1 == null ? '–' : chanceTxt({ p: p1 });
-    return `<tr class="${pS.trim()}"><td><b>${esc(r.q)}</b> <span class="chip venue">Polymarket</span>${delayedH(pOld)}</td><td class="r ct"><span class="pct">${s0}</span></td><td></td><td></td><td></td><td class="r mut sm">${esc(r.outs[0] || '')} ${s0} · ${esc(r.outs[1] || '')} ${s1}</td><td class="r mut sm">${fin(r.vol) ? money(r.vol) : ''}</td></tr>`; };
+    return `<tr class="${pS.trim()}"><td><b>${esc(r.q)}</b> <span class="chip venue">Polymarket</span></td><td class="r ct"><span class="pct">${s0}</span></td><td></td><td></td><td></td><td class="r mut sm">${esc(r.outs[0] || '')} ${s0} · ${esc(r.outs[1] || '')} ${s1}</td><td class="r mut sm">${fin(r.vol) ? money(r.vol) : ''}</td></tr>`; };
   setH(el, `<div class="segs tabs">${tabs}</div>
     ${gamecast(g)}
     <div class="chart-head" id="mk-chart" style="margin-top:12px"><div class="leg">${leg(g.away, k.away, CA, pmSide('away'))}${leg(g.home, k.home, CH, pmSide('home'))}</div>
       <div class="segs">${RANGES.map(r => `<button class="seg rg ${r === range ? 'on' : ''}" data-r="${r}"${SEG(r === range)}>${r}</button>`).join('')}</div></div>
     <div id="cv" class="hvw"></div>
-    <div class="mut sm" style="display:flex;gap:14px;margin:2px 0 10px"><span>━ Kalshi</span><span>┅ Polymarket</span>${g.state === 'in' && g.sit.dd ? `<span style="margin-left:auto">${esc(g.sit.dd)}</span>` : ''}</div>
+    <div class="mut sm" style="display:flex;gap:14px;margin:2px 0 10px"><span>━ Kalshi</span><span>┅ Polymarket</span>${paused ? `${paused}` : ''}${g.state === 'in' && g.sit.dd ? `<span style="margin-left:auto">${esc(g.sit.dd)}</span>` : ''}</div>
     <table><thead><tr><th>Team</th><th class="r">${termH('Chance', 'Fair price: the midpoint of the bid and ask. Only a last trade when nobody quotes both sides (tagged last).')}</th><th class="r">${termH('Change', 'Kalshi: change vs 24 hours ago. Polymarket: change vs 1 hour ago.')} <span class="dim sm">vs 24h ago</span></th><th class="r" title="The price to buy Yes right now">Yes ask</th><th class="r" title="The price to buy No right now">No ask</th><th class="r">Polymarket <span class="dim sm">1h</span></th><th class="r" title="Kalshi volume is in contracts">Volume</th></tr></thead><tbody>
-    ${[['away', g.away, CA], ['home', g.home, CH]].map(([sd, t, col]) => { const x = k[sd]; const ps = pmSide(sd); return `<tr><td><img class="tav" src="${esc(t.logo)}" alt=""><b>${esc(t.name)}</b> <span class="mut sm">${esc(t.rec)}</span></td><td class="r ct"><span class="pct${kS}" style="color:${col}">${x ? chanceH(x) : '–'}</span>${x ? delayedH(kOld) : ''}</td><td class="r${kS}">${x ? chgH(x) : '–'}</td><td class="r${kS}">${yesH(x)}</td><td class="r${kS}">${noH(x)}</td><td class="r"><b class="${pS.trim()}">${chanceH(ps)}</b>${delayedH(pOld && fairOf(ps).p != null)}${closed ? ' <i class="mtag" title="This Polymarket market is closed">closed</i>' : ` <span class="sm">${chgH(pmChg(sd), { base: '1h', sfx: 1 })}</span>`}</td><td class="r mut">${volH(x)}</td></tr>`; }).join('')}
+    ${[['away', g.away, CA], ['home', g.home, CH]].map(([sd, t, col]) => { const x = k[sd]; const ps = pmSide(sd); return `<tr><td><img class="tav" src="${esc(t.logo)}" alt=""><b>${esc(t.name)}</b> <span class="mut sm">${esc(t.rec)}</span></td><td class="r ct"><span class="pct${kS}" style="color:${col}">${x ? chanceH(x) : '–'}</span></td><td class="r${kS}">${x ? chgH(x) : '–'}</td><td class="r${kS}">${yesH(x)}</td><td class="r${kS}">${noH(x)}</td><td class="r"><b class="${pS.trim()}">${chanceH(ps)}</b>${closed ? ' <i class="mtag" title="This Polymarket market is closed">closed</i>' : ` <span class="sm">${chgH(pmChg(sd), { base: '1h', sfx: 1 })}</span>`}</td><td class="r mut">${volH(x)}</td></tr>`; }).join('')}
     ${g.espnHomeWP != null ? `<tr class="espn-wp"><td><b>ESPN win chance</b> <span class="mut sm">ESPN's model, not a market</span></td><td class="r ct"><span class="pct">${pct(g.espnHomeWP >= .5 ? g.espnHomeWP : 1 - g.espnHomeWP)}</span></td><td></td><td></td><td></td><td class="r mut sm">${esc(g.away.ab)} ${pct(1 - g.espnHomeWP)} · ${esc(g.home.ab)} ${pct(g.espnHomeWP)}</td><td></td></tr>` : ''}
-    ${L && L.margin != null ? `<tr><td><b>Spread: ${esc(L.margin >= 0 ? g.home.name : g.away.name)} ${sgn(-Math.abs(L.margin))}</b> ${termH('Kalshi-implied median', IMPL, 'mut sm')} ${lineAge}</td><td></td><td></td><td></td><td></td><td class="r mut sm">${L.away != null ? `implied ${esc(g.away.ab)} ${half(L.away)} · ${esc(g.home.ab)} ${half(L.home)}${L.clamped ? ' (raised to the live score)' : ''}` : ''}</td><td></td></tr>` : ''}
-    ${L && L.total != null ? `<tr><td><b>Total points: O/U ${half(L.total)}</b> ${termH('Kalshi-implied median', IMPL, 'mut sm')} ${lineAge}</td><td></td><td></td><td></td><td></td><td></td><td></td></tr>` : ''}
+    ${L && L.margin != null ? `<tr class="${lS.trim()}"><td><b>Spread: ${esc(L.margin >= 0 ? g.home.name : g.away.name)} ${sgn(-Math.abs(L.margin))}</b> ${termH('Kalshi median', IMPL, 'mut sm')}</td><td></td><td></td><td></td><td></td><td class="r mut sm${lS}">${L.away != null ? `Kalshi score ${esc(g.away.ab)} ${half(L.away)} · ${esc(g.home.ab)} ${half(L.home)}${L.clamped ? ' (raised to the live score)' : ''}` : ''}</td><td></td></tr>` : ''}
+    ${L && L.total != null ? `<tr class="${lS.trim()}"><td><b>Total points: O/U ${half(L.total)}</b> ${termH('Kalshi median', IMPL, 'mut sm')}</td><td></td><td></td><td></td><td></td><td></td><td></td></tr>` : ''}
     ${pmRow(pm.spread)}${pmRow(pm.total)}
     </tbody></table>`);
   el.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { setSelGame(b.dataset.g); renderMarket(); });
