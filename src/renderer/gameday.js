@@ -81,3 +81,77 @@ export function redZone(games, byGame) {
   }
   return out;
 }
+
+/* Points left on the bench: the best lineup this team could have started, from points already scored, under the league's slot rules.
+   Only when it is true to say: every starter and every bench player is final (or on bye), and every one carries player.el (the starting
+   slot ids he may fill, from main.js FA.canPlay). Live, upcoming or projected points never count. The slots are the ones the starters
+   fill (an empty lineup slot is not seen). Exact: a search over slots, the most constrained first, memoised on who is used.
+   Returns null when it cannot be said; else { best, scored, left, swaps: [{ inN, inId, inPts, outN, outId, outPts, slot }] } with left = best - scored
+   and the swaps (at most `max`) that explain it: the players the best lineup adds, each against the starter it drops (largest gain first). */
+const DONE = s => s === 'FINAL' || s === 'BYE';
+export function bestLineup(S, bn, max = 2) {
+  const st = Array.isArray(S) ? S.filter(Boolean) : [], bench = Array.isArray(bn) ? bn.filter(Boolean) : [];
+  const all = [...st, ...bench];
+  if (!st.length || all.length > 30) return null;
+  if (!all.every(x => x.g && DONE(x.g.state) && Array.isArray(x.el) && fin(x.slot))) return null;
+  const val = x => (x.g.state === 'BYE' ? 0 : fin(x.act) ? x.act : 0);
+  const name = {}; for (const x of st) name[x.slot] = x.slotName || '';
+  const cand = sl => all.map((x, i) => (x.el.includes(sl) ? i : -1)).filter(i => i >= 0);
+  const slots = st.map(x => x.slot).map(sl => ({ sl, c: cand(sl) })).sort((a, b) => a.c.length - b.c.length);
+  // a starter keeps his place on a tie: a hair of credit for being in the lineup already, so no swap is shown that gains nothing
+  const starter = new Set(st.map(x => x.id)), v = all.map(x => val(x) + (starter.has(x.id) ? 1e-7 : 0));
+  const memo = new Map();
+  const go = (k, mask) => {
+    if (k === slots.length) return { t: 0, pick: [] };
+    const key = k * 1073741824 + mask;   // mask < 2^30
+    if (memo.has(key)) return memo.get(key);
+    let best = { t: -Infinity, pick: [] };
+    for (const i of slots[k].c) {
+      if (mask & (1 << i)) continue;
+      const r = go(k + 1, mask | (1 << i));
+      if (r.t + v[i] > best.t) best = { t: r.t + v[i], pick: [[slots[k].sl, i], ...r.pick] };
+    }
+    { const r = go(k + 1, mask); if (r.t > best.t) best = { t: r.t, pick: r.pick }; }   // a slot nobody can fill stays empty
+    memo.set(key, best);
+    return best;
+  };
+  const r = go(0, 0);
+  const chosen = new Map(r.pick.map(([sl, i]) => [all[i].id, sl]));
+  const best = r.pick.reduce((a, [, i]) => a + val(all[i]), 0), scored = st.reduce((a, x) => a + val(x), 0);
+  const ins = all.filter(x => chosen.has(x.id) && !starter.has(x.id)).sort((a, b) => val(b) - val(a));
+  const outs = st.filter(x => !chosen.has(x.id)).sort((a, b) => val(a) - val(b));
+  // each added player against a dropped starter whose slot he could have taken (the lowest scorer first); a flex shuffle falls back to any
+  const pool = [...outs], swaps = ins.map(x => {
+    let j = pool.findIndex(o => x.el.includes(o.slot)); if (j < 0) j = pool.length ? 0 : -1;
+    const o = j >= 0 ? pool.splice(j, 1)[0] : null;
+    return { inN: x.n, inId: x.id, inPts: val(x), outN: o ? o.n : '', outId: o ? o.id : null, outPts: o ? val(o) : 0, slot: (o && x.el.includes(o.slot) ? o.slotName : name[chosen.get(x.id)]) || '' };
+  }).filter(s => s.inPts - s.outPts > 0.05).sort((a, b) => (b.inPts - b.outPts) - (a.inPts - a.outPts)).slice(0, max);
+  const left = Math.max(0, best - scored);
+  return { best: Math.max(best, scored), scored, left: left < 0.05 ? 0 : left, swaps };
+}
+
+/* Start / sit compare: two or three players who have not kicked off, side by side. Each row: ESPN's projection, the market-implied one
+   (mkt.mean, P10..P90, thin), market minus ESPN. All rows share one scale (lo..hi) for the range bars.
+   The verdict is the market's view through the app's model and stays silent when the numbers do not carry it:
+   - kind 'nodata': any of them lacks a usable market projection (none, thin, touchdown-only, or no P10 / P90);
+   - kind 'close': the top two by market projection are within a coin flip (the leader outscores the next in under `edge` of cases);
+   - kind 'pick': { a, b, p }: a outscores b in about p of cases (each a normal curve with sd from his P10..P90, independent: a model).
+   Returns { rows, lo, hi, verdict }. */
+export function startSit(players, edge = 0.6) {
+  const ps = (players || []).filter(Boolean);
+  const okM = m => m && fin(m.mean) && fin(m.p10) && fin(m.p90) && m.p90 >= m.p10;
+  const rows = ps.map(x => {
+    const m = okM(x.mkt) ? x.mkt : null, espn = fin(x.proj) ? x.proj : null;
+    return { id: x.id, x, espn, mkt: m ? { mean: m.mean, p10: m.p10, p90: m.p90, thin: m.quality === 'thin' || !!m.tdOnly } : null, diff: m && espn != null ? m.mean - espn : null };
+  });
+  const xs = rows.flatMap(r => [r.espn, ...(r.mkt ? [r.mkt.p10, r.mkt.p90, r.mkt.mean] : [])]).filter(fin);
+  const lo = xs.length ? Math.max(0, Math.floor(Math.min(...xs) / 5) * 5) : 0, hi = xs.length ? Math.max(lo + 5, Math.ceil(Math.max(...xs) / 5) * 5) : 10;
+  let verdict = { kind: 'nodata' };
+  if (rows.length >= 2 && rows.every(r => r.mkt && !r.mkt.thin)) {
+    const by = [...rows].sort((a, b) => b.mkt.mean - a.mkt.mean), A = by[0], B = by[1];
+    const sd = r => Math.max(0.5, (r.mkt.p90 - r.mkt.p10) / (2 * Z80));
+    const p = Phi((A.mkt.mean - B.mkt.mean) / Math.hypot(sd(A), sd(B)));
+    verdict = p < edge ? { kind: 'close', p } : { kind: 'pick', a: A.id, b: B.id, p };
+  }
+  return { rows, lo, hi, verdict };
+}

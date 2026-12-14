@@ -910,6 +910,9 @@ function assembleFantasy(raw, ck, nflByAb) {
 
   const gameOf = proId => proGame(proId, nflByAb, sp, now);
   const pick = MP.pickStats;
+  // the league's starting slots (not bench 20, not IR 21): player.el lists the ones each player may fill (the renderer's best-lineup recap)
+  const lc = (st.settings && st.settings.rosterSettings && st.settings.rosterSettings.lineupSlotCounts) || {};
+  const startSlots = Object.keys(lc).map(Number).filter(k => k !== 20 && k !== 21 && Number(lc[k]) > 0);
   scoreW = MP.weightsFrom(st.settings);
   const dstW = DST.weights(st.settings && st.settings.scoringSettings && st.settings.scoringSettings.scoringItems);
   const pl = e => {
@@ -925,7 +928,7 @@ function assembleFantasy(raw, ck, nflByAb) {
     const brk = breakdown(POS[p.defaultPositionId], a);
     sxById[p.id] = { a: pick(a), pr: pick(pr) };
     if (Array.isArray(p.eligibleSlots)) eligById[p.id] = p.eligibleSlots;   // ESPN's own slot list: the lineup alerts match IDP slots through it
-    return { id: p.id, brk, n: short(p.fullName || '?'), full: p.fullName || '?', pid: p.defaultPositionId, pos: POS[p.defaultPositionId] || FA.posFromSlots(p.eligibleSlots), slot: e.lineupSlotId, slotName: FA.slotName(e.lineupSlotId), act, proj, live, liveSrc, ...(liveModel ? { liveModel } : {}), rem: Math.max(0, live - act), g, out, inj: p.injuryStatus || '', head: p.id > 0 ? `https://a.espncdn.com/i/headshots/nfl/players/full/${p.id}.png` : `https://a.espncdn.com/i/teamlogos/nfl/500/${(proMap[p.proTeamId] && proMap[p.proTeamId].ab || PRO[p.proTeamId] || '').toLowerCase()}.png` };
+    return { id: p.id, brk, n: short(p.fullName || '?'), full: p.fullName || '?', pid: p.defaultPositionId, pos: POS[p.defaultPositionId] || FA.posFromSlots(p.eligibleSlots), slot: e.lineupSlotId, slotName: FA.slotName(e.lineupSlotId), el: startSlots.filter(k => FA.canPlay(k, p.defaultPositionId, p.eligibleSlots)), act, proj, live, liveSrc, ...(liveModel ? { liveModel } : {}), rem: Math.max(0, live - act), g, out, inj: p.injuryStatus || '', head: p.id > 0 ? `https://a.espncdn.com/i/headshots/nfl/players/full/${p.id}.png` : `https://a.espncdn.com/i/teamlogos/nfl/500/${(proMap[p.proTeamId] && proMap[p.proTeamId].ab || PRO[p.proTeamId] || '').toLowerCase()}.png` };
   };
   const side = s => {
     if (!s) return null;
@@ -1442,6 +1445,8 @@ function resetLeagueData(why) {
 //              weeks of that matchup period; weeksLeft: how many come after this one (>0: the matchup is not over even when every starter
 //              is done; side.live and the win chance then include one week of ESPN's projection of the current starters per week left).
 //   player.slotName  from the one slot table (freeagents.js SLOTS): every ESPN slot has a label, an unknown id is "Slot N".
+//   player.el  (me/op rosters) the league's starting slot ids (lineupSlotCounts, not bench or IR) this player may fill (FA.canPlay): the
+//              renderer's "points left on the bench" recap (bench.js) finds the best lineup with it. [] when the league sends no slot counts.
 //   me/op rec  W-L, plus -T when the team has a tie. playoff: playoffTeamCount (0 = no playoffs).
 //   gamelog rows for a K or D/ST add brk { head, items:[{ l, n, pts, text }] } when the weekly entry has appliedStats.
 //   fa         free agents (freeagents.js): { t (ms the ESPN list was read, null while loading), week, loading, err (plain string | null),

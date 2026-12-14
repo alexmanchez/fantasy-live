@@ -17,6 +17,8 @@ import { renderStatus, initStatus, noteArrival } from './status.js';
 import { closeDialog } from './dialog.js';
 import { initA11y } from './a11y.js';
 import { initMotion } from './motion.js';
+import { initCouch } from './couch.js';
+import { openCompare, suggestedPair } from './startsit.js';
 
 // a team logo that fails to load becomes its initials; any other broken image is hidden
 document.addEventListener('error', e => {
@@ -63,6 +65,8 @@ $('nPlayers').onclick = () => { setSelPlayer(null); setView('players'); };
 $('nSeason').onclick = () => setView('season');
 $('nMarket').onclick = () => setView('market');
 $('nFA').onclick = () => setView('fa');
+// start / sit compare (startsit.js): the Lineups card's button, the lineup alerts' suggested swap as the first pair
+document.addEventListener('click', e => { if (e.target.closest && e.target.closest('#tCmp')) openCompare(suggestedPair(S)); });
 document.addEventListener('click', e => {
   const mu = e.target.closest('[data-mu]'); if (mu) { focusTeam(Number(mu.dataset.mu)); return; }
   const tk = e.target.closest('[data-tk]'); if (tk) { e.stopPropagation(); openMarket(tk.dataset.tk, tk.dataset.lbl || ''); return; }
@@ -91,3 +95,4 @@ initMktView();
 initFreeAgents();
 initMatchup();
 initStatus();
+initCouch();

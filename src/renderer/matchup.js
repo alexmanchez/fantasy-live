@@ -15,6 +15,9 @@ import { renderFA } from './freeagents.js';
 import { renderFeed, renderTicker, feedNote } from './feed.js';
 import { renderChrome, emptyHero } from './onboarding.js';
 import { reduced } from './motion.js';
+import { benchH } from './bench.js';
+import { compareBtnH, refreshCompare } from './startsit.js';
+import { renderCouch } from './couch.js';
 
 let showBench = false;
 // the win-chance chart is collapsed by default (the scorebug carries the number and a sparkline that opens it)
@@ -33,7 +36,8 @@ export function render() {
     ['players', () => { if (view === 'players') renderPlayers(); }],
     ['marketTab', () => { if (view === 'market' && window.mktView) window.mktView.render(); }],
     ['season', () => { if (view === 'season') renderSeason(); }],
-    ['freeAgents', () => { if (view === 'fa') renderFA(); }]
+    ['freeAgents', () => { if (view === 'fa') renderFA(); }],
+    ['compare', refreshCompare], ['couch', renderCouch]
   ];
   let ok = true;
   for (const [name, fn] of steps) { try { fn(); } catch (e) { ok = false; logOnce(name, e); } }
@@ -307,7 +311,8 @@ function renderH2H() {
   if (!S.me) { setH(el, ''); return; }
   // lineup advice (a starter on bye or out, a better start, an injury tag) is about my lineup only and comes first: it must be seen
   const al = !viewingOther(S) && !matchupDone(S) ? (Array.isArray(S.alerts) ? S.alerts : []).map(alertH).join('') : '';
-  setH(el, (al ? `<div class="lnal ins">${al}</div>` : '') + `<div class="h"><span>Lineups</span></div>` + h2hTable(S.me, S.op, showBench) + `<div style="text-align:center;margin-top:8px"><button class="seg" id="tBench">${showBench ? 'Hide bench' : 'Show bench'}</button></div>`);
+  const bnr = benchH(S);   // points left on the bench, once every player of this team is final (bench.js)
+  setH(el, bnr + (al ? `<div class="lnal ins">${al}</div>` : '') + `<div class="h"><span>Lineups</span></div>` + h2hTable(S.me, S.op, showBench) + `<div style="text-align:center;margin-top:8px"><button class="seg" id="tBench">${showBench ? 'Hide bench' : 'Show bench'}</button>${compareBtnH(S)}</div>`);
   $('tBench').onclick = () => { showBench = !showBench; renderH2H(); };
 }
 function h2hTable(me, op, bench) {
