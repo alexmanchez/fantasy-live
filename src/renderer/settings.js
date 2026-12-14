@@ -10,8 +10,8 @@ import { motionPref, setMotionPref } from './motion.js';
 import { tickerOn, setTickerOn } from './feed.js';
 import { parseLeague, nflSeason } from './leagueid.js';
 
-// the switch is on when Daylight is on; the visible name beside it says which theme is showing
-const themeLbl = () => { const light = document.documentElement.dataset.theme === 'light'; $('thFlip').setAttribute('aria-checked', light ? 'true' : 'false'); $('thName').textContent = light ? 'Daylight' : 'Primetime'; };
+// the switch is on when Daylight is on (its moon and sun say which theme is which; no word beside it)
+const themeLbl = () => { const light = document.documentElement.dataset.theme === 'light'; $('thFlip').setAttribute('aria-checked', light ? 'true' : 'false'); };
 
 const layHtml = confirm => confirm
   ? `<span>Reset the widget layout? The page reloads.</span><button id="sLayYes" class="danger">Yes, reset</button><button id="sLayNo">Keep my layout</button>`

@@ -136,7 +136,8 @@ export function refreshLive() {
 const STEPS = [
   ['nMatch', 'Matchup', 'Your live score, win odds, lineups and the field for every game in play.'],
   ['nPlayers', 'Players', 'Every player in your matchup, with game logs and prop prices.'],
-  ['nMarket', 'Projections', 'What Kalshi and Polymarket prices say each player will score this week.'],
+  ['nMarket', 'Projections', 'What Kalshi prop prices say each player will score this week.'],
+  ['nFA', 'Free agents', 'Who to pick up this week, ranked for your scoring.'],
   ['nSeason', 'Season', 'Simulated standings, playoff odds and the bracket.']
 ];
 let tour = null;

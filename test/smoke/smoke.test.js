@@ -596,7 +596,9 @@ test('SH-03: a market price that has stopped refreshing is dimmed and tagged "de
   const res = run([
     { send: 'd-four-live.json', set: { 'games.1.kalshi': K_SIDES, 'games.1.kalshi.asOf': '$now-600000', 'games.1.pm.asOf': '$now-600000' } },
     { click: '#gMulti' }, { absent: 'body.multi' },          // full cards (four live games are compact by default): the market rows
-    { text: { sel: '#games .gc', re: 'KALSHI\\s*DELAYED[\\s\\S]*POLY\\s*DELAYED', notRe: '\\d+ ?(s|min|h) (old|ago)' } },
+    // said once per card, in sentence case, not beside every number (C2)
+    { text: { sel: '#games .gc', re: 'Kalshi and Polymarket prices paused, refreshing', notRe: '\\d+ ?(s|min|h) (old|ago)|DELAYED' } },
+    { eval: `[...document.querySelectorAll('#games .gc')].filter(c => c.querySelector('.px.stl')).every(c => c.querySelectorAll('.age.delayed').length === 1)` },
     { count: { sel: '#games .gc .px.stl', min: 4 } },
     // fresh again: the tag and the dimming go away on their own
     { send: 'd-four-live.json', set: { 'games.1.kalshi': K_SIDES, 'games.1.kalshi.asOf': '$now-1000', 'games.1.pm.asOf': '$now-1000' } },
@@ -1286,7 +1288,7 @@ test('game day: who swings it, the red-zone strip, the win-chance move on a feed
     { text: { sel: '#feed .fwp', re: 'WIN\\s*50% → 58%' } },
     { eval: `/ESPN's win chance for you before and after/.test(document.querySelector('#feed .fwp').title)` },
     // both markets live and two-sided: one headline row, each venue still on its own row
-    { text: { sel: '#games .gc.live .mk', includes: ['MARKETS', 'KALSHI', 'POLY', 'ESPN'] } },
+    { text: { sel: '#games .gc.live .mk', includes: ['Markets', 'Kalshi', 'Polymarket', 'ESPN'] } },
     { eval: `/average of Kalshi's and Polymarket's fair prices/.test(document.querySelector('#games .gc.live .mk .src.cns').dataset.pop)` },
     // without the red zone the strip is gone; a delayed venue means no consensus
     { send: 'snapshot-full.json' },
