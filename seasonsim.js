@@ -418,4 +418,25 @@ function breakdown(pos, a, scoringItems) {
   return { head, items };
 }
 
-module.exports = { ASSUMPTIONS, simulate, liveStandings, logRows, breakdown, slotPlan, lineupSum, bracketOrder, hasSchedule, roundName, phi, BRK, CNT };
+// ---------- ESPN's weekly projections (main.js `weeklyProj`) ----------
+// The x-fantasy-filter of the kona_player_info request: the rostered players and, by id, the projection entry of every week from this
+// one to the end of the NFL season. A stat entry's id is statSourceId, statSplitTypeId, season, week, the week not padded ("11202615",
+// "1120269"). Without the ids a league answers with the current week only. `value: 1` keeps ESPN's one latest actual entry (0 answers
+// with an empty body).
+const NFL_WEEKS = 18;
+function weeklyFilter(ids, season, sp, last = NFL_WEEKS) {
+  const add = []; for (let w = Math.max(1, Number(sp) || 1); w <= last; w++) add.push(`11${season}${w}`);
+  return { players: { filterIds: { value: ids }, filterStatsForTopScoringPeriodIds: { value: 1, additionalValue: add } } };
+}
+// The answer as { playerId: { week: points } } (league scoring, this week and later, this season only).
+function weeklyParse(r, season, sp) {
+  const v = {};
+  for (const p of (r && r.players) || []) {
+    const pl = p.player || {}, m = {};
+    for (const x of pl.stats || []) if (x.seasonId === Number(season) && x.statSourceId === 1 && x.statSplitTypeId === 1 && x.scoringPeriodId >= sp && typeof x.appliedTotal === 'number') m[x.scoringPeriodId] = x.appliedTotal;
+    if (Object.keys(m).length) v[pl.id != null ? pl.id : p.id] = m;
+  }
+  return v;
+}
+
+module.exports = { ASSUMPTIONS, simulate, liveStandings, logRows, breakdown, slotPlan, lineupSum, bracketOrder, hasSchedule, weeklyFilter, weeklyParse, roundName, phi, BRK, CNT };

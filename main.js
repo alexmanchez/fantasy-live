@@ -578,13 +578,12 @@ async function weeklyProj(B, d) {
   if (!ids.length || !lastH) return null;
   if (weeklyC && weeklyC.key === key && Date.now() - weeklyC.t < 600000) return weeklyC.v;
   try {
-    const r = await getJSON(`${B}?scoringPeriodId=${sp}&view=kona_player_info`, { ...lastH, 'x-fantasy-filter': JSON.stringify({ players: { filterIds: { value: ids } } }) }, 20000);
-    const v = {};
-    for (const p of (r && r.players) || []) {
-      const pl = p.player || {}, m = {};
-      for (const x of pl.stats || []) if (x.seasonId === Number(cfg.season) && x.statSourceId === 1 && x.statSplitTypeId === 1 && x.scoringPeriodId >= sp && typeof x.appliedTotal === 'number') m[x.scoringPeriodId] = x.appliedTotal;
-      if (Object.keys(m).length) v[pl.id != null ? pl.id : p.id] = m;
-    }
+    // The stats are asked for by id (SIM.weeklyFilter). With `filterIds` alone a real league answers with this week's entries only (the
+    // public league-defaults endpoint sends every week, which is how this went unnoticed): every week to come then fell back to the
+    // one rest-of-season figure per game and the bracket showed the same score in every round.
+    const r = await getJSON(`${B}?scoringPeriodId=${sp}&view=kona_player_info`, { ...lastH, 'x-fantasy-filter': JSON.stringify(SIM.weeklyFilter(ids, cfg.season, sp)) }, 20000);
+    const v = SIM.weeklyParse(r, cfg.season, sp);
+    LOG(`weekly projections: ${Object.keys(v).length} of ${ids.length} players, ${Object.values(v).filter(m => Object.keys(m).some(w => Number(w) > sp)).length} with a week after ${sp}`);
     weeklyC = { key, t: Date.now(), v };
     return v;
   } catch (e) {
