@@ -451,3 +451,30 @@ test('a week with its own projection uses it; a week without one keeps the rest-
   for (const e of d2.teams[0].roster.entries) e.playerPoolEntry.player.stats.push({ seasonId: 2026, scoringPeriodId: w2, statSourceId: 1, statSplitTypeId: 1, appliedTotal: 1 });
   assert.strictEqual(wkOf(sim(d2), w2, 1), wkOf(Z, w2, 1));
 });
+
+// A league answers kona_player_info with this week's stats only unless the weeks are asked for by id. Without them every round of the
+// bracket showed the same projected score (the rest-of-season figure per game).
+test('weekly projections: the request names each week to come by stat id, and the answer is read per week', () => {
+  const f = SIM.weeklyFilter([7, 9], 2026, 14).players;
+  assert.deepStrictEqual(f.filterIds.value, [7, 9]);
+  assert.deepStrictEqual(f.filterStatsForTopScoringPeriodIds.additionalValue, ['11202614', '11202615', '11202616', '11202617', '11202618']);
+  assert.strictEqual(SIM.weeklyFilter([7], 2026, 9).players.filterStatsForTopScoringPeriodIds.additionalValue[0], '1120269', 'the week is not padded');
+  const st = (wk, v, o) => ({ seasonId: 2026, scoringPeriodId: wk, statSourceId: 1, statSplitTypeId: 1, appliedTotal: v, ...o });
+  const r = { players: [{ id: 7, player: { id: 7, stats: [st(13, 5), st(14, 10), st(15, 12), st(16, 8), st(15, 99, { seasonId: 2025 }), st(15, 99, { statSourceId: 0 }), st(17, undefined)] } }, { id: 9, player: { id: 9, stats: [] } }] };
+  assert.deepStrictEqual(SIM.weeklyParse(r, 2026, 14), { 7: { 14: 10, 15: 12, 16: 8 } });
+  assert.deepStrictEqual(SIM.weeklyParse(null, 2026, 14), {});
+});
+
+test('the bracket scores each round from that week\'s own projections', () => {
+  const d = league(), base = sim(d);
+  const of = (Z, r, id) => { for (const g of Z.bracket.rounds[r].games) { if (g.a === id) return g.am; if (g.b === id) return g.bm; } return null; };
+  const id = base.bracket.champ, R = base.bracket.rounds.length;
+  assert.ok(R >= 2);
+  // without weekly projections a team has the same score in every round (no byes in the playoff weeks of this fixture would change it)
+  const wkOfRound = r => Number(/Weeks? (\d+)/.exec(base.bracket.rounds[r].name)[1]);
+  const team = d.teams.find(t => t.id === id);
+  const weekly = Object.fromEntries(team.roster.entries.map(e => [e.playerPoolEntry.player.id, { [wkOfRound(R - 1)]: 40 }]));
+  const Z = sim(d, { weekly });
+  assert.strictEqual(of(Z, R - 2, id), of(base, R - 2, id));
+  assert.notStrictEqual(of(Z, R - 1, id), of(Z, R - 2, id));
+});
