@@ -84,3 +84,17 @@ body.couch > :not(#couch):not(#modal):not(.celeb):not(.celeb-toast){visibility:h
 .cz-fc{flex:none;color:var(--mut)}
 .cz-exit{margin-top:auto;text-align:center;font-size:clamp(18px,2.2vh,24px);color:var(--mut)}
 .cz-empty{margin:30vh auto 0;text-align:center;font-size:clamp(28px,4vh,44px);color:var(--tx2)}
+
+/* ---------- weather (wx.js): badges on a game card and in Compare, a chip on a player row ---------- */
+/* caution colour (--warn): a material condition is a warning about ESPN-based numbers, never a market or a live state */
+.wxl{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin:2px 0 6px}
+.wxb,.wxc{display:inline-block;font-style:normal;font-weight:700;line-height:1;border-radius:4px;background:var(--warn-bg);color:var(--warn);white-space:nowrap}
+.wxb{font-size:var(--fs-2);padding:3px 6px}
+.wxc{font-size:11px;letter-spacing:.04em;text-transform:uppercase;padding:2px 4px;margin-left:4px;vertical-align:1px;flex:none}
+.wxn{font-size:var(--fs-2);color:var(--mut)}
+.gc-up .wxl{margin:6px 0 2px}
+.ss-wx .wxb{margin-right:4px}
+.ss-wv{margin-top:8px;background:var(--warn-bg)}
+.ss-v.ss-wv .ss-src{color:var(--warn)}
+/* a lineup row whose "proj" carries a weather factor: a caution dot before it (the popover says which condition and how much) */
+.lr-wx::before{content:'';display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--warn);margin-right:4px;vertical-align:1px}

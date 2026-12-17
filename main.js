@@ -15,6 +15,7 @@ const { logFile } = require('./logfile');
 const G = require('./guards');
 const GST = require('./gamestats');
 const UPD = require('./update');
+const WX = require('./weather');
 const fs = require('fs'), fsp = fs.promises;
 
 // Keep the data folder stable (a packaged build named "Fantasy Live" would otherwise use a different one).
@@ -267,7 +268,8 @@ async function loadNFL() {
       half: st.type.name === 'STATUS_HALFTIME', stName: st.type.name, stDesc: st.type.description, home: team(h), away: team(a),
       sit: { dd: s.downDistanceText || '', sdd: s.shortDownDistanceText || '', poss: s.possession || null, possText: s.possessionText || '', down: s.down, dist: s.distance, red: !!s.isRedZone, last: (s.lastPlay && s.lastPlay.text) || '', driveStart: (s.lastPlay && s.lastPlay.drive && s.lastPlay.drive.start && s.lastPlay.drive.start.text) || '', driveDesc: (s.lastPlay && s.lastPlay.drive && s.lastPlay.drive.description) || '' },
       espnHomeWP: prob ? prob.homeWinPercentage : null,
-      tv: ((c.broadcasts || [])[0] || {}).names ? c.broadcasts[0].names[0] : ''
+      tv: ((c.broadcasts || [])[0] || {}).names ? c.broadcasts[0].names[0] : '',
+      neutral: !!c.neutralSite
     };
   });
 }
@@ -850,6 +852,7 @@ function buildFA(F, nfl, nflByAb, kal) {
       return { totals: mk ? mk.totals : {}, td: mk ? mk.td : null, implied: ln && ln.home != null && ln.away != null ? { [G.home.ab]: ln.home, [G.away.ab]: ln.away } : null, asOf: mk ? mk.asOf : ln.asOf };
     },
     oppOf: g => { const G = gameFor(g); return G ? (G.home.ab === g.ab ? G.away.ab : G.home.ab) : null; },
+    wxOf: g => (g.gid && byId[g.gid] ? byId[g.gid].wx || null : null),
     kc: MPR.kc, teams: F.teams, myId: F.myId, starters };
   const v = FA.view(ctx);
   faCtx = ctx;
@@ -924,11 +927,13 @@ function assembleFantasy(raw, ck, nflByAb) {
     const g = gameOf(p.proTeamId);
     const out = ['OUT', 'INJURY_RESERVE', 'SUSPENSION'].includes(p.injuryStatus);
     // the one projection rule (liveproj.js); a D/ST in progress uses the live D/ST model
-    const { live, src: liveSrc, model: liveModel } = LP.playerLive({ pos: POS[p.defaultPositionId], out, act, proj, g, name: p.fullName, dst: g.state === 'LIVE' && p.defaultPositionId === 16 ? { w: dstW, ap: a && a.appliedStats, ast: a && a.stats, st: pr && pr.stats } : null });
+    // weather (weather.js): the factor of this position in this game, applied to the part of ESPN's projection still to come
+    const wm = g.gid && (g.state === 'PRE' || g.state === 'LIVE') ? WX.mult(POS[p.defaultPositionId], nflByAb[g.ab] && nflByAb[g.ab].wx) : null;
+    const { live, src: liveSrc, model: liveModel, wx: wxOn } = LP.playerLive({ pos: POS[p.defaultPositionId], out, act, proj, g, name: p.fullName, wx: wm ? wm.m : null, dst: g.state === 'LIVE' && p.defaultPositionId === 16 ? { w: dstW, ap: a && a.appliedStats, ast: a && a.stats, st: pr && pr.stats } : null });
     const brk = breakdown(POS[p.defaultPositionId], a);
     sxById[p.id] = { a: pick(a), pr: pick(pr) };
     if (Array.isArray(p.eligibleSlots)) eligById[p.id] = p.eligibleSlots;   // ESPN's own slot list: the lineup alerts match IDP slots through it
-    return { id: p.id, brk, n: short(p.fullName || '?'), full: p.fullName || '?', pid: p.defaultPositionId, pos: POS[p.defaultPositionId] || FA.posFromSlots(p.eligibleSlots), slot: e.lineupSlotId, slotName: FA.slotName(e.lineupSlotId), el: startSlots.filter(k => FA.canPlay(k, p.defaultPositionId, p.eligibleSlots)), act, proj, live, liveSrc, ...(liveModel ? { liveModel } : {}), rem: Math.max(0, live - act), g, out, inj: p.injuryStatus || '', head: p.id > 0 ? `https://a.espncdn.com/i/headshots/nfl/players/full/${p.id}.png` : `https://a.espncdn.com/i/teamlogos/nfl/500/${(proMap[p.proTeamId] && proMap[p.proTeamId].ab || PRO[p.proTeamId] || '').toLowerCase()}.png` };
+    return { id: p.id, brk, n: short(p.fullName || '?'), full: p.fullName || '?', pid: p.defaultPositionId, pos: POS[p.defaultPositionId] || FA.posFromSlots(p.eligibleSlots), slot: e.lineupSlotId, slotName: FA.slotName(e.lineupSlotId), el: startSlots.filter(k => FA.canPlay(k, p.defaultPositionId, p.eligibleSlots)), act, proj, live, liveSrc, ...(liveModel ? { liveModel } : {}), ...(wxOn ? { wx: wm } : {}), rem: Math.max(0, live - act), g, out, inj: p.injuryStatus || '', head: p.id > 0 ? `https://a.espncdn.com/i/headshots/nfl/players/full/${p.id}.png` : `https://a.espncdn.com/i/teamlogos/nfl/500/${(proMap[p.proTeamId] && proMap[p.proTeamId].ab || PRO[p.proTeamId] || '').toLowerCase()}.png` };
   };
   const side = s => {
     if (!s) return null;
@@ -1179,7 +1184,7 @@ function histForSnap(h) {
 // loop simply tries again (and net.js already retried the connection once). The limits follow the loop intervals (scores 2 to 10 s,
 // Kalshi 4 s, a failed run can take up to about 15 s). The one exception is ESPN answering 401/403/404: that is an answer about the
 // sign-in or the league, not a blip, and shows at once.
-const NAMES = { espn: 'ESPN', nfl: 'ESPN scores', kalshi: 'Kalshi', pm: 'Polymarket', github: 'GitHub' };
+const NAMES = { espn: 'ESPN', nfl: 'ESPN scores', kalshi: 'Kalshi', pm: 'Polymarket', github: 'GitHub', weather: 'Open-Meteo' };
 const GROUP = { espn: /^lm-api-reads\.fantasy\.espn\.com$/, nfl: /^site(\.web)?\.api\.espn\.com$/, kalshi: /kalshi\.com$/, pm: /polymarket\.com$/ };
 const FAIL = { espn: { n: 3, ms: 45000 }, nfl: { n: 3, ms: 45000 }, kalshi: { n: 3, ms: 60000 }, pm: { n: 3, ms: 60000 } };
 const sustained = (n, fails, since) => fails >= FAIL[n].n && !!since && Date.now() - since >= FAIL[n].ms;
@@ -1322,10 +1327,37 @@ async function checkUpdate() {
   return updC;
 }
 const updLoop = (ms = UPD_EVERY_MS) => { clearTimeout(updTimer); updTimer = setTimeout(async () => { if (!loopsOn) return; await checkUpdate(); updLoop(); }, ms); if (updTimer.unref) updTimer.unref(); };
+// ---------- game weather (weather.js) ----------
+// One Open-Meteo request for every outdoor game of the scoreboard that is still to be played or under way, through net.getJSON on its
+// own slow timer (never in the tick): 20 s after start, then every 30 minutes, every 10 while a game is on or kicks off within 3 hours.
+// wxC[key] = { t, v: { temp, wind, rain, snow } } per game (WX.keyOf). A failed read keeps the last reading, is retried in 5 minutes and
+// is logged once; a reading older than WX_KEEP_MS is no longer shown. Weather is an extra: it has no source dot and never an error line.
+const WX_FIRST_MS = 20000, WX_EVERY_MS = 1800000, WX_SOON_MS = 600000, WX_RETRY_MS = 300000, WX_KEEP_MS = 3 * 3600000;
+const wxC = {}; let wxTimer = null;
+const kickOf = g => new Date(g.date).getTime();
+async function loadWeather() {
+  const now = Date.now(), games = nflC ? nflC.v : [];
+  const pts = WX.wanted(games.map(g => ({ home: g.home.ab, kickTs: kickOf(g), state: g.state, neutral: g.neutral })), now);
+  if (!pts.length) return games.length ? WX_EVERY_MS : 30000;   // no scoreboard yet: look again soon
+  const soon = games.some(g => g.state === 'in' || (g.state === 'pre' && kickOf(g) - now < 3 * 3600000));
+  try {
+    const v = WX.parse(await getJSON(WX.url(pts), {}, 15000), pts);
+    for (const k of Object.keys(v)) wxC[k] = { t: now, v: v[k] };
+    LOGK('weather ok', 'weather:', Object.keys(v).length, 'of', pts.length, 'outdoor games read');
+    return soon ? WX_SOON_MS : WX_EVERY_MS;
+  } catch (e) { LOGK('weather failed', 'weather read failed:', plain('weather', e)); return WX_RETRY_MS; }
+}
+const wxLoop = (ms = WX_FIRST_MS) => { clearTimeout(wxTimer); wxTimer = setTimeout(async () => { if (!loopsOn) return; let next = WX_RETRY_MS; try { next = await loadWeather(); } catch {} wxLoop(next); }, ms); if (wxTimer.unref) wxTimer.unref(); };
+// A game's weather for the snapshot (game.wx): the roof for an indoor stadium, the reading for an outdoor one, null when unknown or over.
+function wxOf(g, now) {
+  if (g.state === 'post') return null;
+  const c = wxC[WX.keyOf(g.home.ab, kickOf(g))];
+  return WX.view(g.home.ab, g.neutral, c && now - c.t < WX_KEEP_MS ? c.v : null);
+}
 const kickAll = () => Promise.all([LOOPS.nfl.go(), LOOPS.kalshi.go(), LOOPS.meta.go(), LOOPS.score.go()]);
 let sweepTimer = null, statTimer = null;
 const startLoops = () => {
-  loopsOn = true; kickAll(); LOOPS.fa.go(); updLoop(UPD_FIRST_MS);
+  loopsOn = true; kickAll(); LOOPS.fa.go(); updLoop(UPD_FIRST_MS); wxLoop();
   sweepTimer = setInterval(sweepCaches, 600000); statTimer = setInterval(logNetStats, 60000);
   for (const t of [sweepTimer, statTimer]) if (t.unref) t.unref();
 };
@@ -1357,6 +1389,7 @@ const watchOnline = () => { const on = online(); if (on && !wasOnline) wake('bac
 //       -> dropped when not asked for in CACHE_IDLE_MS (anything still shown is asked for at least every 5 minutes);
 //   per player or ticker the user opened: bioCache, logCache, mhCache
 //       -> dropped when older than CACHE_IDLE_MS / 10 minutes, and never more than CACHE_MAX_N entries.
+// wxC (one weather reading per outdoor game, weather.js) drops a reading two days after it was taken.
 // weeklyC (each rostered player's weekly projections for the season simulation) is one entry, replaced every 10 minutes and cleared with the league.
 // histMem (win-probability series) drops series with no point in CACHE_IDLE_MS (re-read from disk if wanted again); sxById (per-player
 // stat lines) and eligById (per-player ESPN eligibleSlots) are rebuilt when the fantasy week changes. Bounded elsewhere: feed (FEED_MAX), lastAct (cleared each week), net.js hosts
@@ -1372,6 +1405,7 @@ function sweepCaches() {
     for (const o of [boxCache, statsCache, driveCache, drivesCache, kliveCache, histCache, pmCache, playRing]) for (const k in o) if (!on.has(k)) delete o[k];
   }
   for (const o of [lineCache, propCache, dstMkt, pmPropCache, msCache]) idle(o, CACHE_IDLE_MS);
+  idle(wxC, 2 * 86400000);
   idle(bioCache, CACHE_IDLE_MS); idle(logCache, 600000); idle(mhCache, 600000);
   for (const o of [bioCache, logCache, mhCache]) cap(o, CACHE_MAX_N);
   for (const k in histMem) { const h = histMem[k], last = h[h.length - 1]; if (!histRw[k] && (!last || now - last.t > CACHE_IDLE_MS)) delete histMem[k]; }
@@ -1496,6 +1530,13 @@ function resetLeagueData(why) {
 //              league for the auto season, so seasonYear is the season before (CO-12); with auth 'leagueNotFound' both seasons were tried.
 //   player.g   ppd: true for a game ESPN lists as postponed: state 'PRE', frac 1, the projection kept (a cancelled game is 'FINAL'; RL-13).
 //   update     { v, url } when GitHub has a newer release than this app (update.js; checked at start and every 6 h); absent otherwise.
+// Weather (weather.js; Open-Meteo forecast by stadium, read every 30 minutes):
+//   game.wx    absent when unknown (neutral site, no reading yet, game over). { roof: 'dome' | 'retract' } indoors.
+//              { roof: 'open', temp (°F), wind (mph, sustained), rain (mm over the game), snow (inches over the game), k } outdoors:
+//              k lists the material conditions that hold ('rain' 6 mm+, 'snow' 0.5 in+, 'wind' 20 mph+, 'cold' 20°F or colder), [] otherwise.
+//   player.wx  { m, k }: the weather factor applied to this player's ESPN-based number (player.live, a free agent's best with src 'espn'
+//              or 'live', the ESPN parts of a D/ST model) and the condition behind it. player.proj and every market number are never adjusted.
+//              Absent when nothing applies. The lineup alert 'swap' compares the app's projection (weather included) on both sides.
 async function buildSnapshot() {
   const t0 = Date.now();
   const snap = { seq: ++seq, t: t0, errors: cfgNotice ? [cfgNotice] : [], needLogin: false, auth: 'ok', stale: false, needTeam: false, bye: false, leagueId: cfg.leagueId || null, seasonYear: cfg.season, seasonAuto: !seasonSetting, seasonBack };
@@ -1503,7 +1544,7 @@ async function buildSnapshot() {
   const nfl = (nflC ? nflC.v : []).map(g => ({ ...g })), kal = kalC ? kalC.v : [];
   const nLive = nfl.filter(g => g.state === 'in').length, kliveTtl = Math.max(2500, 500 * nLive);
   const nflByAb = {};
-  for (const g of nfl) { nflByAb[g.home.ab] = g; nflByAb[g.away.ab] = g; g.kalshi = kalshiFor(g, kal); if (g.kalshi) g.kalshi.asOf = kalC.t; if (g.state === 'in' || (g.state === 'pre' && new Date(g.date) - Date.now() < 900000)) g.klive = kliveCached(g, kliveTtl); }
+  for (const g of nfl) { nflByAb[g.home.ab] = g; nflByAb[g.away.ab] = g; const wx = wxOf(g, t0); if (wx) g.wx = wx; g.kalshi = kalshiFor(g, kal); if (g.kalshi) g.kalshi.asOf = kalC.t; if (g.state === 'in' || (g.state === 'pre' && new Date(g.date) - Date.now() < 900000)) g.klive = kliveCached(g, kliveTtl); }
 
   for (const g of nfl) if (g.state === 'in') { const c = boxCache[g.id]; if ((!c || Date.now() - c.t > 8000) && !boxBusy[g.id]) { boxBusy[g.id] = 1; boxFor(g).catch(() => {}).finally(() => { delete boxBusy[g.id]; }); } if (driveCache[g.id]) g.drive = driveCache[g.id]; if (drivesCache[g.id]) g.drives = drivesCache[g.id].map(x => ({ id: x.id, ab: x.ab, logo: x.logo, away: x.away, desc: x.desc, result: x.result, isScore: x.isScore, q: x.q, startText: x.startText, endText: x.endText, n: x.plays.length })); }
   for (const g of nfl) if (g.state !== 'pre') ringUpdate(g, t0);
@@ -1548,8 +1589,8 @@ async function buildSnapshot() {
       for (const s of me.S) if (s.g.state === 'BYE' || (s.out && s.g.state === 'PRE')) alerts.push({ lvl: 'red', kind: s.g.state === 'BYE' ? 'bye' : 'out', n: s.n, slot: s.slotName });
       const used = new Set();
       for (const s of me.S.filter(x => x.g.state === 'PRE').sort((a, b) => a.live - b.live)) {
-        const best = me.bn.filter(b => b.g.state === 'PRE' && !b.out && !used.has(b.id) && FA.canPlay(s.slot, b.pid, eligById[b.id]) && b.proj > s.live + 1.5).sort((a, b) => b.proj - a.proj)[0];
-        if (best) { used.add(best.id); alerts.push({ lvl: 'warn', kind: 'swap', id: best.id, overId: s.id, n: best.n, pts: best.proj, over: s.n, overPts: s.live, slot: s.slotName, d: best.proj - s.live }); }
+        const best = me.bn.filter(b => b.g.state === 'PRE' && !b.out && !used.has(b.id) && FA.canPlay(s.slot, b.pid, eligById[b.id]) && b.live > s.live + 1.5).sort((a, b) => b.live - a.live)[0];
+        if (best) { used.add(best.id); alerts.push({ lvl: 'warn', kind: 'swap', id: best.id, overId: s.id, n: best.n, pts: best.live, over: s.n, overPts: s.live, slot: s.slotName, d: best.live - s.live }); }
       }
       for (const s of me.S) if (s.inj && !s.out && s.inj !== 'ACTIVE' && s.g.state === 'PRE') alerts.push({ lvl: 'warn', kind: 'inj', n: s.n, inj: s.inj });
       snap.alerts = alerts;
@@ -1566,7 +1607,7 @@ async function buildSnapshot() {
       }
       snap.byGame = byGame;
     }
-    const slim = p => ({ id: p.id, brk: p.brk, n: p.n, full: p.full, pos: p.pos, slotName: p.slotName, act: p.act, proj: p.proj, live: p.live, liveSrc: p.liveSrc, g: p.g, head: p.head, out: p.out, inj: p.inj, box: p.box });
+    const slim = p => ({ id: p.id, brk: p.brk, n: p.n, full: p.full, pos: p.pos, slotName: p.slotName, act: p.act, proj: p.proj, live: p.live, liveSrc: p.liveSrc, ...(p.wx ? { wx: p.wx } : {}), g: p.g, head: p.head, out: p.out, inj: p.inj, box: p.box });
     const sideOut = sd => ({ id: sd.id, name: T[sd.id].name, logo: T[sd.id].logo, rec: recOf(T[sd.id]), streak: T[sd.id].streak, act: sd.act, live: sd.live, espn: sd.espnProj, winProb: sd.winProb, S: sd.S.map(slim), bn: sd.bn.map(slim) });
     snap.league = F.ms.filter(m => m.h && m.a).map(m => ({ h: sideOut(m.h), a: sideOut(m.a), wp: m.wp }));
     // point-change feed across the whole league

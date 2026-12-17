@@ -2,6 +2,7 @@
    is based on, plus every D/ST with the D/ST model's breakdown. The rows come from snap.fa (freeagents.js / dstproj.js in the main process). */
 
 import { DIS_TIP, disNum } from './dis.js';
+import { playerWxH } from './wx.js';
 import { colsWithData, ownTxt } from './boards.js';
 import { setH, $, esc, f1, RB, PR, SEG, pct, clockQ } from './core.js';
 import { S, view, faSel, setFaSel, setSelPlayer, setView } from './state.js';
@@ -57,7 +58,7 @@ function tags(x) {
 function projCell(x) {
   const [bd, cls, name, tip] = srcOf(x), thin = x.mkt && x.mkt.quality === 'thin';
   const lab = x.src === 'partial' && x.mkt && x.mkt.tdOnly ? 'ESPN + touchdown price' : name;
-  return `${thin ? '<span class="fa-thin" title="Few or wide market prices behind this projection">thin</span>' : ''}<span class="fa-num ${cls}">${x.best == null ? '–' : f1(x.best)}</span><span class="fa-src ${cls}" title="${esc(lab + ': ' + tip)}">${esc(bd)}</span>`;
+  return `${thin ? '<span class="fa-thin" title="Few or wide market prices behind this projection">thin</span>' : ''}<span class="fa-num ${cls}">${x.best == null ? '–' : f1(x.best)}</span><span class="fa-src ${cls}" title="${esc(lab + ': ' + tip)}">${esc(bd)}</span>${playerWxH({ wx: x.wx, pos: x.pos, proj: x.espn })}`;
 }
 // the likely range on one shared scale, so rows can be compared by eye; the numbers are in the tooltip
 function rangeCell(x, max) {

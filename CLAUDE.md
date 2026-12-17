@@ -87,6 +87,14 @@ Main process (repo root):
 - `gamestats.js` — game stats tabs: `parse(summary, game)` turns ESPN's game summary (the one `boxFor` already reads) into leaders, team stats
   (with a number per comparison bar), the box score by player and the scoring plays, away / home by team id. Kept in `statsCache` (last good
   reading) and served over IPC `gstats(gameId)` only while a stats tab is open, never in the snapshot. Pure, `test/gamestats.test.js`.
+- `weather.js` — game weather: the 2026 home stadiums (coordinates, roof: open / dome / retractable, the last two count as indoors; neutral-site
+  games get none), the Open-Meteo request and reading (rain and snow summed over kickoff to 3 h 15 min later, sustained wind and temperature
+  averaged), the four material conditions of the Fantasy Points weather study (heavy rain 6 mm+, heavy snow 0.5 in+, wind 20 mph+, 20°F or
+  colder) and its per-position factors (`MULT`; several conditions use the largest effect, never a sum). main.js reads it on its own timer
+  (`loadWeather`: every 30 min, 10 near kickoff; no source dot, a failure is silent) into `game.wx`. The factor applies to ESPN-based numbers
+  only: `liveproj.js` (the part of ESPN's projection still to come, so lineups, team totals, the win chance, swap alerts and this week in the
+  season sim), free-agent rows on ESPN's number, and ESPN's sacks and takeaways in the D/ST model. `player.proj` stays ESPN's own number and
+  market projections are never adjusted (`player.wx` = `{ m, k }` says when a factor was applied). Pure, `test/weather.test.js`.
 - `mathutil.js` — the shared numeric helpers (`erf`, `Phi`, seeded `rng`, `hash`, `cholesky`) used by `mktproj.js`, `dstproj.js` and main.js. Pure, `test/mathutil.test.js`.
 - `liveproj.js` — the one rule for "projected" points (player and team): points so far + ESPN's projection for the time left, a live D/ST from
   the live D/ST model in `dstproj.js`. ESPN's own team projection is a separate number, always labelled ESPN's. Tested by `test/freeagents.test.js`.
@@ -136,6 +144,9 @@ Renderer (`index.html` loads `theme.js`, `morphdom.js` and one ES-module entry, 
   league's starting slots each player may fill), shown only once every starter and bench player is final. `startsit.js` — the start/sit compare dialog
   ("Compare players" on the Lineups card): two or three of my players who have not kicked off, with ESPN, market, likely range on one scale, market minus
   ESPN and Kalshi lines; its verdict (`gameday.js` `startSit`) is labelled market view and model, and stays silent when a market is thin or the call is close.
+  `wx.js` — the words for `game.wx` / `player.wx`: badges on a game card only for a material condition ("Dome" is named quietly), a caution dot
+  before a weather-adjusted "proj" in the lineups (its popover shows ESPN's number and the adjusted one), a chip on free-agent rows, and in
+  Compare the study's tiebreaker rule on ESPN's numbers (`gameday.js` `weatherCall`: weather decides only within about 25%, 10% for a roof).
   `couch.js` (+ `gameday.css`) — couch mode, F9 or Settings, Esc leaves: `body.couch` and a `#couch` layer drawn from the same snapshot.
   In `styles.css` the light-only rules live in one DAYLIGHT block at the end (elevation `--elev`, header fill `--thead`, zebra `--zebra`, white-on-solid `--on-fill`).
 - Styles: `styles.css` (theme variables for Primetime dark / Daylight light, size tokens: five-step type scale `--fs-*`, numbers `--num-*`,
@@ -161,6 +172,8 @@ Renderer (`index.html` loads `theme.js`, `morphdom.js` and one ES-module entry, 
   KXNFLTD, KXNFLRECYDS, KXNFLRSHYDS, KXNFLPASSYDS, KXNFLREC, KXNFLPASSTDS, KXNFLFFPTS (fantasy points on Sleeper full-PPR scoring, not the
   league's: always labelled as such); spread/total `KXNFLSPREAD`, `KXNFLTOTAL`; D/ST model `KXNFLTEAMTOTAL` (per-team ladder), `KXNFLDSTTD` (one market per game, either team); candlesticks `series/{S}/markets/{T}/candlesticks`;
   live game data `milestones?related_event_ticker=…` → `live_data/football_game/milestone/{id}`. Team codes: JAX→JAC, WSH→WAS.
+- Open-Meteo (public, no key, CC BY 4.0: the tooltips name it): `api.open-meteo.com/v1/forecast?latitude=…&longitude=…&hourly=temperature_2m,rain,showers,snowfall,wind_speed_10m`
+  (°F, mph, mm, snowfall in cm, unix time), one request for every outdoor game of the scoreboard that is not over.
 - Polymarket Gamma (public): `gamma-api.polymarket.com/events?slug=nfl-{away}-{home}-{YYYY-MM-DD}` (+ `-player-props`); history `data-api.polymarket.com/v2/prices-history?token_id=…` (`start`/`end` epoch seconds at most 15 days apart, or `interval=max`; `bucket_seconds`; the CLOB endpoint was retired, HTTP 410).
   The game chart (`marketHistory` in main.js) joins an hourly reading since the market opened with a minute-by-minute one for the last hours, for both venues (`MPR.joinHist`); ranges 1H / 3H / 1D / 1W / ALL.
 

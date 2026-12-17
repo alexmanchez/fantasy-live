@@ -27,6 +27,7 @@ const DST = require('./dstproj');
 const LP = require('./liveproj');
 const { pickProps } = require('./mktprice');
 const DIS = require('./disagree');
+const WX = require('./weather');
 
 const POS = { 1: 'QB', 2: 'RB', 3: 'WR', 4: 'TE', 5: 'K', 16: 'D/ST' };
 // lineup slot ids -> how many available players to ask for (best projected this week first)
@@ -103,6 +104,8 @@ const slimModel = m => ({ mean: m.mean, p10: m.p10, p90: m.p90, src: m.src, opp:
  *            gameOf(proId) -> { ab, gid, state: 'PRE'|'LIVE'|'FINAL'|'BYE', frac, vs, kick, kickTs, clock, oppPts?, oppFinal? (in progress) },
  *            propsOf(g) -> Kalshi prop rows for that game (or null), dstOf(g) -> { totals, td, implied: { [ab]: pts }, asOf } (or null),
  *            oppOf(g) -> opponent abbreviation, kc(ab) -> Kalshi team code, teams: { id: { abbrev, name } }, myId,
+ *            wxOf(g) -> the game's weather (weather.js view) or null: ESPN-based numbers of a game with material weather are multiplied by
+ *            the position's factor and the row says so (wx: { m, k }); market projections are left alone,
  *            starters: my lineup, [{ id, n, pid, slot, slotName, state, calc: { full, pos, out, act, proj, slot, a, pr, g } }]: each is valued
  *            here like a free agent (calc.a / calc.pr are mktproj.pickStats maps); or with val (and optionally kind, espn) given directly;
  *            an empty slot is { empty: true, val: 0 } }
@@ -118,9 +121,10 @@ function view(o) {
   const dstW = DST.weights(o.scoringItems);
   const settle = (x, g, r) => {   // the headline number when no market or pre-game model applies: the one projection rule (liveproj.js)
     if (g.state === 'BYE') { x.best = 0; x.src = 'bye'; return; }
-    if (g.state === 'PRE') { x.best = x.out ? 0 : x.espn; x.src = 'espn'; return; }
-    const v = liveOf(r, g, dstW);
-    x.best = r1(v.live); x.src = v.src;
+    const w = wxm(o, r.pos, g);
+    if (g.state === 'PRE') { x.best = x.out ? 0 : w && x.espn != null ? r1(x.espn * w.m) : x.espn; x.src = 'espn'; if (w && !x.out && x.espn != null) x.wx = w; return; }
+    const v = liveOf(r, g, dstW, w);
+    x.best = r1(v.live); x.src = v.src; if (v.wx) x.wx = w;
     if (v.model) x.model = { mean: v.model.mean, p10: v.model.p10, p90: v.model.p90, live: true, oppPts: v.model.oppPts, oppSrc: v.model.oppSrc };
   };
 
@@ -142,7 +146,7 @@ function view(o) {
     const g = o.gameOf(r.proId), x = base(r, g);
     settle(x, g, r);
     const c = skillCalc(o, rec(r), g);
-    if (c.m) { const m = c.m; x.mkt = { mean: m.mean, floor: m.floor, ceil: m.ceil, p10: m.p10, p90: m.p90, quality: m.quality, cov: m.cov, tdOnly: !!m.tdOnly, mktShare: m.mktShare, asOf: c.asOf }; x.best = m.mean;
+    if (c.m) { const m = c.m; x.mkt = { mean: m.mean, floor: m.floor, ceil: m.ceil, p10: m.p10, p90: m.p90, quality: m.quality, cov: m.cov, tdOnly: !!m.tdOnly, mktShare: m.mktShare, asOf: c.asOf }; x.best = m.mean; delete x.wx;   // a market projection is never weather-adjusted: the price has the forecast in
       // 'market' only when the market prices most of what is still to come; a touchdown price on top of ESPN's yards and catches is 'partial'
       x.src = srcOf(m);
       // market vs ESPN (disagree.js): the gap and whether it is flagged; only before kickoff, never for a player who is out
@@ -156,14 +160,14 @@ function view(o) {
   const open = (o.starters || []).filter(s => s.state === 'PRE' || s.state === 'BYE').map(s => {
     if (s.empty || s.state === 'BYE') return { ...s, val: 0, zero: true };   // an empty slot or a starter on bye is worth 0 whatever the yardstick
     const d = s.pid === 16 ? dstById[s.id] : null;
-    if (d) return { ...s, val: d.best, kind: d.src, espn: d.out ? 0 : d.espn };   // my own D/ST: the number its row shows
+    if (d) return { ...s, val: d.best, kind: d.src, espn: d.out ? 0 : wxe(d.espn, d.wx) };   // my own D/ST: the number its row shows
     if (typeof s.val === 'number' || !s.calc) return s;
-    const c = s.calc, espn = c.out ? 0 : c.proj, k = skillCalc(o, c, c.g);
+    const c = s.calc, espn = c.out ? 0 : wxe(c.proj, wxm(o, c.pos, c.g)), k = skillCalc(o, c, c.g);
     return k.m ? { ...s, val: k.m.mean, kind: srcOf(k.m), espn } : { ...s, val: espn, kind: 'espn', espn };
   }).filter(s => typeof s.val === 'number');
   for (const x of [...rows, ...dst]) {
     if (x.state !== 'PRE' || x.status === 'T' || x.best == null) continue;
-    const xe = x.out ? 0 : x.espn;
+    const xe = x.out ? 0 : wxe(x.espn, x.wx);   // ESPN's projection as the app counts it (weather included), like the starter's
     // lowest value first; at equal value an empty slot, then the position's own slot before a flex
     const own = s => (ELIG[s.slot] || []).length === 1 ? 0 : 1;
     const c = open.filter(s => (s.empty || s.id !== x.id) && (ELIG[s.slot] || []).includes(x.pid)).map(s => {
@@ -178,8 +182,11 @@ function view(o) {
 }
 
 // The one projection rule applied to a parse() record.
-const liveOf = (r, g, dstW) => LP.playerLive({ pos: r.pos, out: r.out, act: r.a ? r.a.appliedTotal || 0 : 0, proj: r.pr ? r.pr.appliedTotal || 0 : 0, g, name: r.full,
+const liveOf = (r, g, dstW, w) => LP.playerLive({ pos: r.pos, out: r.out, act: r.a ? r.a.appliedTotal || 0 : 0, proj: r.pr ? r.pr.appliedTotal || 0 : 0, g, name: r.full, wx: w ? w.m : null,
   dst: g.state === 'LIVE' && r.pos === 'D/ST' ? { w: dstW, ap: r.a && r.a.appliedStats, ast: r.a && r.a.stats, st: r.pr && r.pr.stats } : null });
+// The weather factor of a position in a game that is still to be played or under way ({ m, k } or null), and an ESPN number with it applied.
+const wxm = (o, pos, g) => (o.wxOf && g && (g.state === 'PRE' || g.state === 'LIVE') ? WX.mult(pos, o.wxOf(g)) : null);
+const wxe = (v, w) => (v == null || !w ? v : r1(v * w.m));
 // 'market' only when the market prices most of what is still to come; a touchdown price on top of ESPN's yards and catches is 'partial'
 const srcOf = m => (m.tdOnly || (m.mktShare != null && m.mktShare < 0.5) ? 'partial' : 'market');
 // A parse() record as the { full, pos, out, act, proj, slot, a, pr } skillCalc wants (a roster player arrives in this shape from main.js).
@@ -200,7 +207,8 @@ function dstCalc(o, r, g, otherTd) {
   if (g.state === 'PRE' && r.pr && dstW) {
     const mk = o.dstOf ? o.dstOf(g) : null, opp = o.oppOf ? o.oppOf(g) : null;
     if (mk && opp) {
-      const m = DST.project({ name: r.full, st: r.pr.stats, espn: r.pr && typeof r.pr.appliedTotal === 'number' ? r.pr.appliedTotal : null, w: dstW, ladder: mk.totals && mk.totals[o.kc ? o.kc(opp) : opp], implied: mk.implied && mk.implied[opp], td: mk.td, otherTd: otherTd ? otherTd(opp) : null });
+      const w = wxm(o, 'D/ST', g);
+      const m = DST.project({ name: r.full, wx: w ? w.m : null, st: r.pr.stats, espn: r.pr && typeof r.pr.appliedTotal === 'number' ? r.pr.appliedTotal : null, w: dstW, ladder: mk.totals && mk.totals[o.kc ? o.kc(opp) : opp], implied: mk.implied && mk.implied[opp], td: mk.td, otherTd: otherTd ? otherTd(opp) : null });
       if (m) model = { ...m, asOf: mk.asOf || null, tdP: mk.td ? Math.round(mk.td.p * 1000) / 1000 : null, td: mk.td ? { p: Math.round(mk.td.p * 1000) / 1000, src: mk.td.src || 'mid', wide: !!mk.td.wide } : null, opp };
     }
   }
@@ -218,9 +226,10 @@ function player(o, id) {
   const r = (o && o.rows || []).find(x => x.id === id);
   if (!r) return null;
   const g = o.gameOf(r.proId), act = r.a ? r.a.appliedTotal || 0 : 0, proj = r.pr ? r.pr.appliedTotal || 0 : 0, teams = o.teams || {};
-  const lv = liveOf(r, g, DST.weights(o.scoringItems)), live = lv.live;
+  const w = wxm(o, r.pos, g), lv = liveOf(r, g, DST.weights(o.scoringItems), w), live = lv.live;
   const p = { id: r.id, brk: null, n: r.n, full: r.full, pid: r.pid, pos: r.pos, slot: null, slotName: r.pos, act, proj, live, liveSrc: lv.src, rem: Math.max(0, live - act), g, out: r.out, inj: r.inj || '', head: head(r, g.ab),
     fa: { status: r.onTeamId ? 'T' : r.status === 'WAIVERS' ? 'W' : 'FA', owner: r.onTeamId && teams[r.onTeamId] ? teams[r.onTeamId].name || teams[r.onTeamId].abbrev : '' } };
+  if (lv.wx || (w && r.pos === 'D/ST' && g.state === 'PRE' && !r.out)) p.wx = w;
   if (r.pos === 'D/ST') {
     const other = {}; for (const x of o.rows) if (x.pos === 'D/ST' && x.pr) other[o.gameOf(x.proId).ab] = DST.tdMean(x.pr.stats);
     const c = dstCalc(o, r, g, opp => other[opp]);
