@@ -40,6 +40,22 @@ test('bench check: silent while a player is still to play, then the best lineup 
   expectClean(res);
 });
 
+test('weather: a game card badges only material conditions, a lineup row marks a weather-adjusted projection, Compare applies the tiebreaker rule', () => {
+  const res = run([
+    { send: 'snapshot-full.json' },
+    // the live game has heavy rain, the upcoming one wind and deep cold; the final game has no badge
+    { eval: "[...document.querySelectorAll('#c-side .wxl')].map(e => [...e.querySelectorAll('.wxb')].map(b => b.textContent).join('+')).join(' | ')", want: 'Heavy rain | Wind 24 mph+14°F' },
+    { eval: "document.querySelectorAll('#h2h .lr-wx').length > 4 && !!document.querySelector('.wxl[title*=\"Open-Meteo\"]')", want: true },
+    { click: '#tCmp' },
+    { text: { sel: '#ssBody', includes: ['WEATHER', 'Wind 24 mph', 'ESPN 13.5 becomes 11.5', 'WEATHER · TIEBREAKER', '27% apart', 'tiebreaker only', 'Market projections already include the forecast'], notRe: 'NaN|undefined' } },
+    // an ordinary day and a dome: no badge, no chip, no weather line; the dome is named once on the card
+    { send: 'snapshot-full.json', mut: "for (const g of s.games) { if (g.wx) g.wx = g.state === 'in' ? { roof: 'dome' } : { roof: 'open', temp: 55, wind: 6, rain: 0, snow: 0, k: [] }; } for (const t of [s.me, s.op]) for (const x of [...t.S, ...t.bn]) delete x.wx;" },
+    { eval: "document.querySelectorAll('.wxl, .lr-wx, .ss-wv').length", want: 0 },
+    { text: { sel: '#c-side', includes: ['Dome'] } }
+  ]);
+  expectClean(res);
+});
+
 test('start / sit compare: opens from the Lineups card with the suggested pair, labels the verdict, keeps focus inside, Esc closes', () => {
   const res = run([
     { send: 'snapshot-full.json' },

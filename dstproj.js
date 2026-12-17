@@ -132,7 +132,9 @@ function poisCdf(mu) { const pm = [Math.exp(-mu)]; for (let k = 1; k <= 20; k++)
 /**
  * @param o { name, st: ESPN projected stats by id (statSourceId 1) for this D/ST this week, espn: ESPN's projected league points (or null),
  *            w: weights(scoringItems), ladder: the OPPONENT's team-total ladder [{ x, p }] (optional), implied: opponent's implied score
- *            from spread/total (optional), td: { p } chance of a D/ST TD by either team (optional), otherTd: the other D/ST's ESPN TD mean }
+ *            from spread/total (optional), td: { p } chance of a D/ST TD by either team (optional), otherTd: the other D/ST's ESPN TD mean,
+ *            wx: the weather multiplier for a D/ST in this game (weather.js; optional). It scales only what ESPN supplies and a market
+ *            does not price: the expected sacks and takeaways. Points allowed and touchdowns come from Kalshi, which has the forecast in. }
  * @returns null when the league weights, ESPN's projected stats or any market view of the opponent's score are missing; else
  *   { mean, floor, ceil, p10, p90, src: 'team total' | 'spread/total', oppPts (expected opponent score), tdSrc: 'market' | 'espn',
  *     parts: [{ key, label, pts, n, src: 'market' | 'espn', espn (ESPN's points for the same part), espnN }], tiers: [{ label, p, pts, espn }], espn,
@@ -144,7 +146,7 @@ function poisCdf(mu) { const pm = [Math.exp(-mu)]; for (let k = 1; k <= 20; k++)
 const memo = new Map(), MEMO_MAX = 160;
 function project(o) {
   if (!o || !o.w || !o.st) return null;
-  const sig = JSON.stringify([o.name, o.st, o.espn, o.w, (o.ladder || []).map(r => r && [r.x, r.p, r.src, r.wide]), o.implied, o.td ? o.td.p : null, o.otherTd]);
+  const sig = JSON.stringify([o.name, o.st, o.espn, o.w, (o.ladder || []).map(r => r && [r.x, r.p, r.src, r.wide]), o.implied, o.td ? o.td.p : null, o.otherTd, o.wx || 1]);
   if (memo.has(sig)) { const v = memo.get(sig); memo.delete(sig); memo.set(sig, v); return v; }
   const v = build(o);
   if (memo.size >= MEMO_MAX) memo.delete(memo.keys().next().value);
@@ -166,9 +168,10 @@ function build(o) {
   const tiers = PA_TIERS.map(t => ({ label: tierLabel(t), p: Math.round(pm.reduce((a, p, k) => a + (k >= t[1] && k <= t[2] ? p : 0), 0) * 1000) / 1000, pts: W(t[0]), espn: st[t[0]] == null ? null : Math.round(S(t[0]) * 1000) / 1000 }));
   const espnPa = PA_TIERS.reduce((a, t) => a + W(t[0]) * S(t[0]), 0);
 
-  const lamSack = S(99), lamInt = S(95), lamFr = S(96);
+  const wx = Number(o.wx) > 0 ? Number(o.wx) : 1;
+  const lamSack = S(99) * wx, lamInt = S(95) * wx, lamFr = S(96) * wx;
   const lamTd0 = S(105) || (S(93) + S(101) + S(102) + S(103) + S(104)) || S(94);
-  const perSack = lamSack > 0 ? sum(SACK) / lamSack : 0, perInt = W(95), perFr = W(96), perTd = lamTd0 > 0 ? sum(TD) / lamTd0 : 0;
+  const perSack = lamSack > 0 ? sum(SACK) * wx / lamSack : 0, perInt = W(95), perFr = W(96), perTd = lamTd0 > 0 ? sum(TD) / lamTd0 : 0;
   let scale = 1, tdSrc = 'espn';
   if (o.td && o.td.p > 0 && o.td.p < 1 && lamTd0 > 0) {
     const both = lamTd0 + Math.max(0, Number(o.otherTd) || lamTd0);   // the market is for either defense: split it in ESPN's proportion
@@ -181,8 +184,8 @@ function build(o) {
 
   const parts = [
     { key: 'pa', label: 'Points allowed', pts: ePa, n: meanOf(pm), src: 'market', espn: espnPa, espnN: st[120] == null ? null : S(120) },
-    { key: 'sack', label: 'Sacks', pts: lamSack * perSack, n: lamSack, src: 'espn' },
-    { key: 'to', label: 'Takeaways', pts: lamInt * perInt + lamFr * perFr, n: lamInt + lamFr, src: 'espn' },
+    { key: 'sack', label: 'Sacks', pts: lamSack * perSack, n: lamSack, src: 'espn', ...(wx !== 1 ? { espn: lamSack * perSack / wx, espnN: lamSack / wx, wx: true } : {}) },
+    { key: 'to', label: 'Takeaways', pts: lamInt * perInt + lamFr * perFr, n: lamInt + lamFr, src: 'espn', ...(wx !== 1 ? { espn: (lamInt * perInt + lamFr * perFr) / wx, espnN: (lamInt + lamFr) / wx, wx: true } : {}) },
     { key: 'td', label: 'Touchdowns', pts: lamTd * perTd, n: lamTd, src: tdSrc, espn: lamTd0 * perTd, espnN: lamTd0 },
     { key: 'other', label: 'Yards allowed and other', pts: other, n: null, src: 'espn' },
   ];
@@ -208,7 +211,7 @@ function build(o) {
   const floor = r1(q(0.1)), ceil = r1(q(0.9));
   const espn = o.espn != null && isFinite(o.espn) ? o.espn : Object.keys(w).reduce((a, id) => a + (st[id] != null ? W(id) * S(id) : 0), 0);
   return { mean: r1(mean), floor, ceil, p10: floor, p90: ceil, src: fromLadder ? 'team total' : 'spread/total', oppPts: r1(meanOf(pm)), tdSrc,
-    parts: parts.map(p => ({ ...p, pts: Math.round(p.pts * 100) / 100, n: p.n == null ? null : Math.round(p.n * 100) / 100, espn: Math.round((p.espn == null ? p.pts : p.espn) * 100) / 100, espnN: p.espnN == null ? null : Math.round(p.espnN * 100) / 100 })), tiers, espn: r1(espn),
+    parts: parts.map(p => ({ ...p, pts: Math.round(p.pts * 100) / 100, n: p.n == null ? null : Math.round(p.n * 100) / 100, espn: Math.round((p.espn == null ? p.pts : p.espn) * 100) / 100, espnN: p.espnN == null ? null : Math.round(p.espnN * 100) / 100 })), tiers, espn: r1(espn), ...(wx !== 1 ? { wx } : {}),
     // the prices the opponent-score distribution was read from: [{ x, p }] = Kalshi's chance the opponent scores more than x (team-total ladder only)
     // src / wide say what each price is (MARKET CONTRACT); fit is the same chance after the ladder was made to fall with the strike, the value the model used
     ladder: fromLadder ? ladderOut(o.ladder) : null,

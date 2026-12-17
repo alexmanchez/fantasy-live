@@ -1222,13 +1222,14 @@ test('the standings card fits its card at 1280 and 1920, with short headers and 
   assert.ok(res.ok, res.msg);
 });
 
+// The full fixture is a weather week (heavy rain in the live game, wind and deep cold in the upcoming one): the ESPN line says so.
 test('the projection popovers are small tables (ESPN / Market / Likely range), not a paragraph', () => {
   const res = run([
     { send: 'snapshot-full.json' },
-    { eval: `(() => { const t = [...document.querySelectorAll('#h2h .lr-pm')].find(x => /^proj 24\\.2/.test(x.textContent)); t.click(); const p = document.getElementById('flpop'); const tx = [...p.querySelectorAll('.popt tr')].map(r => [...r.children].map(c => c.textContent.trim()).join('|')); p.remove; return tx.join(' / ') === '|So far|Rest|Total / ESPN|17.0|7.2|24.2 / Market thin|17.0|10.0|27.0 / Likely range|||18.7–36.8' && p.querySelectorAll('.popn').length === 2 && /Kalshi props \\(TD, Pass yds, Pass TD\\)/.test(p.textContent) || tx.join(' / '); })()` },
+    { eval: `(() => { const t = [...document.querySelectorAll('#h2h .lr-pm')].find(x => /^proj 22\\.3/.test(x.textContent)); t.click(); const p = document.getElementById('flpop'); const tx = [...p.querySelectorAll('.popt tr')].map(r => [...r.children].map(c => c.textContent.trim()).join('|')); p.remove; return tx.join(' / ') === '|So far|Rest|Total / ESPN + weather|17.0|5.3|22.3 / Market thin|17.0|10.0|27.0 / Likely range|||18.7–36.8' && p.querySelectorAll('.popn').length === 3 && /heavy rain takes −27% for a QB/.test(p.textContent) && /Kalshi props \\(TD, Pass yds, Pass TD\\)/.test(p.textContent) || tx.join(' / '); })()` },
     { eval: `(document.body.click(), !document.getElementById('flpop'))` },
-    { eval: `(() => { const t = [...document.querySelectorAll('#h2h .lr-pm')].find(x => /^proj 13\\.5/.test(x.textContent)); t.click(); const tx = [...document.querySelectorAll('#flpop .popt tr')].map(r => [...r.children].map(c => c.textContent.trim()).join('|')).join(' / '); return tx === '|Projected / ESPN|13.5 / Market|14.0 / Likely range|4.6–25.3' || tx; })()` },
-    { eval: `(() => { document.querySelector('#hero .sb-pjl').click(); const tx = [...document.querySelectorAll('#flpop .popt tr')].map(r => [...r.children].map(c => c.textContent.trim()).join('|')).join(' / '); return /^\\|Projected\\|ESPN\\|Market \\/ You\\|114\\.7\\|111\\.0\\|122\\.3 \\/ Opponent\\|104\\.6\\|112\\.0\\|/.test(tx) || tx; })()` },
+    { eval: `(() => { const t = [...document.querySelectorAll('#h2h .lr-pm')].find(x => /^proj 11\\.5/.test(x.textContent)); t.click(); const tx = [...document.querySelectorAll('#flpop .popt tr')].map(r => [...r.children].map(c => c.textContent.trim()).join('|')).join(' / '); return tx === '|Projected / ESPN|13.5 / With cold −15%|11.5 / Market|14.0 / Likely range|4.6–25.3' || tx; })()` },
+    { eval: `(() => { document.querySelector('#hero .sb-pjl').click(); const tx = [...document.querySelectorAll('#flpop .popt tr')].map(r => [...r.children].map(c => c.textContent.trim()).join('|')).join(' / '); return /^\\|Projected\\|ESPN\\|Market \\/ You\\|106\\.7\\|111\\.0\\|[0-9.]+ \\/ Opponent\\|98\\.9\\|112\\.0\\|/.test(tx) || tx; })()` },
   ]);
   assert.ok(res.ok, res.msg);
 });

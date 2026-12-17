@@ -1,6 +1,7 @@
 /* Matchup page: render(), hero, ESPN win-probability chart, matchup strip, insights, league and standings widgets, head-to-head lineups. */
 
 import { setH, $, C, esc, f1, fmt0, fmt1, pc, logOnce, RB, PR, SEG, PROJ_TIP, THIN_TIP, clockQ } from './core.js';
+import { wxPct, wxWord, WX_SRC } from './wx.js';
 import { S, view, setView, setSelGame, viewingOther } from './state.js';
 import { renderGames, mg } from './games.js';
 import { renderMarket, refreshModal } from './markets.js';
@@ -279,18 +280,22 @@ function rowWho(x) {
 // points (18 px) and one secondary number under them: "proj 17.0" before and during the game, nothing once final. When a market projection
 // exists, "proj" opens one popover with the market number, its likely range and whether it is thin (one tab stop per player).
 // The table behind "proj": ESPN, the market and the likely range, as so far / rest of game / total once the game is on.
+// With a weather factor (player.wx) the ESPN line is shown as ESPN's own number and, under it, the number the app counts.
 function projTable(x, p, m) {
-  const live = x.g.state === 'LIVE', rng = `${f1(m.p10 ?? m.floor)}–${f1(m.p90 ?? m.ceil)}`, tag = m.quality === 'thin' ? 'thin' : '';
-  const from = Array.isArray(m.coverage) ? m.coverage.filter(c => c.src === 'market').map(c => c.label) : m.cov || [];
-  const notes = [`Market: Kalshi props (${from.join(', ')}), everything else from ESPN.${tag ? ' Thin: few or wide prices.' : ''}`, 'Likely range: 80% of simulated outcomes (P10–P90).'];
+  const live = x.g.state === 'LIVE', w = x.wx, tag = m && m.quality === 'thin' ? 'thin' : '';
+  const rng = m ? `${f1(m.p10 ?? m.floor)}–${f1(m.p90 ?? m.ceil)}` : '';
+  const from = m ? (Array.isArray(m.coverage) ? m.coverage.filter(c => c.src === 'market').map(c => c.label) : m.cov || []) : [];
+  const notes = [...(w ? [`Weather: ${wxWord(w.k)} takes ${wxPct(w.m)} for a ${x.pos}, applied to ESPN's projection${m ? ' only; the market number is not adjusted' : ''} (${WX_SRC}).`] : []),
+    ...(m ? [`Market: Kalshi props (${from.join(', ')}), everything else from ESPN.${tag ? ' Thin: few or wide prices.' : ''}`, 'Likely range: 80% of simulated outcomes (P10–P90).'] : [])];
+  const wl = w ? 'ESPN + weather' : 'ESPN';
   return live
-    ? { cols: ['So far', 'Rest', 'Total'], rows: [{ l: 'ESPN', c: [f1(x.act), f1(p - x.act), f1(p)] }, { l: 'Market', k: 'pt-mk', tag, c: [f1(x.act), f1(Math.max(0, m.mean - x.act)), f1(m.mean)] }, { l: 'Likely range', k: 'pt-rg', c: ['', '', rng] }], notes }
-    : { cols: ['Projected'], rows: [{ l: 'ESPN', c: [f1(p)] }, { l: 'Market', k: 'pt-mk', tag, c: [f1(m.mean)] }, { l: 'Likely range', k: 'pt-rg', c: [rng] }], notes };
+    ? { cols: ['So far', 'Rest', 'Total'], rows: [{ l: wl, c: [f1(x.act), f1(p - x.act), f1(p)] }, ...(m ? [{ l: 'Market', k: 'pt-mk', tag, c: [f1(x.act), f1(Math.max(0, m.mean - x.act)), f1(m.mean)] }, { l: 'Likely range', k: 'pt-rg', c: ['', '', rng] }] : [])], notes }
+    : { cols: ['Projected'], rows: [{ l: 'ESPN', c: [f1(x.proj)] }, ...(w ? [{ l: `With ${wxWord(w.k)} ${wxPct(w.m)}`, c: [f1(p)] }] : []), ...(m ? [{ l: 'Market', k: 'pt-mk', tag, c: [f1(m.mean)] }, { l: 'Likely range', k: 'pt-rg', c: [rng] }] : [])], notes };
 }
 function rowPts(x) {
   if (x.g.state === 'BYE') return `<span class="pts dim" title="Bye week: no game">–</span>`;
-  const p = x.g.state === 'PRE' ? x.proj : x.live, m = x.g.state !== 'FINAL' && x.mkt;
-  const sec = x.g.state === 'FINAL' ? '' : m ? tableH(`proj ${f1(p)}`, projTable(x, p, m), 'lr-p lr-pm') : `<span class="lr-p">proj ${f1(p)}</span>`;
+  const p = x.g.state === 'PRE' ? (x.wx ? x.live : x.proj) : x.live, m = x.g.state !== 'FINAL' && x.mkt;
+  const sec = x.g.state === 'FINAL' ? '' : m || x.wx ? tableH(`proj ${f1(p)}`, projTable(x, p, m || null), 'lr-p lr-pm' + (x.wx ? ' lr-wx' : '')) : `<span class="lr-p">proj ${f1(p)}</span>`;
   return `<span class="pts${x.g.state === 'PRE' ? ' dim' : ''}">${x.g.state === 'PRE' ? '–' : f1(x.act)}</span>${sec}`;
 }
 function pcell(x, right) {

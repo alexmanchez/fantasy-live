@@ -1,6 +1,7 @@
 /* Players page: list, player page, bios and game log. */
 
 import { setH, $, C, esc, f1, RB, SEG, liveTip, pct, logOnce, clockQ } from './core.js';
+import { wxPct, wxWord, WX_SRC } from './wx.js';
 import { S, view, selPlayer, setSelPlayer, faSel, closeFa, setView, viewingOther } from './state.js';
 import { dstModelH, upWords, faSeen } from './freeagents.js';
 import { mktTip, stat, gameOfAb } from './matchup.js';
@@ -195,6 +196,7 @@ function heroH(p, isFa) {
   const partial = m && (m.tdOnly || (m.mktShare != null && m.mktShare < 0.5)), b = md || m;
   const [lab, val, cls, tip] = md ? ['Model projection', md.mean, 'cmk', 'Fantasy Live\'s D/ST model, not a market price: the opponent\'s score comes from Kalshi, sacks and takeaways from ESPN, scored with your league settings.']
     : m ? [partial ? 'ESPN + part priced by Kalshi' : 'Market projection', m.mean, partial ? '' : 'cmk', mktTip(m) + ' Select for the breakdown.']
+      : p.wx && !p.out ? ['ESPN projection with weather', p.live, '', `ESPN projects ${f1(p.proj)}; ${wxWord(p.wx.k)} takes ${wxPct(p.wx.m)} for a ${p.pos} (${WX_SRC}).`]
       : ['ESPN projection', p.live, '', p.out ? 'Listed out: projected 0.' : 'ESPN\'s projection for this week. No usable betting-market prices for this player right now.'];
   const row = S.fa && isFa ? [...(S.fa.rows || []), ...(S.fa.dst || [])].find(x => x.id === p.id) : null, u = row && S.myId != null ? upWords(row.up, true) : null;
   return `<div class="ph">

@@ -155,3 +155,24 @@ export function startSit(players, edge = 0.6) {
   }
   return { rows, lo, hi, verdict };
 }
+
+/* Weather as a tiebreaker in a start / sit call, the rule of the Fantasy Points weather study: weather should decide only when the two
+   weather-neutral projections are within about 10% of one another, about 25% when a game has heavy rain, heavy snow, wind of 20+ mph or
+   20°F and colder. rows: startSit() rows (each x carries proj = ESPN's own number, live = the app's, wx = { m, k } when a factor applies).
+   gameWx(x) -> the game's weather (game.wx) or null. The pair judged is the top two by ESPN's projection.
+   Returns null when weather plays no part (no factor on either, and not one indoors against one outdoors), else
+   { a, b (ids, a = ahead on ESPN), gap (share of the larger number), win (0.25 with a material condition, else 0.10), tie: gap <= win,
+     extreme, adj: { [id]: the ESPN number with weather }, flip (weather puts b ahead), dome (id of the one indoors when that is the
+     only difference) }. Data only: startsit.js writes the sentence. */
+export const WX_TIE = 0.10, WX_TIE_X = 0.25;
+export function weatherCall(rows, gameWx) {
+  const rs = (rows || []).filter(r => r && fin(r.espn) && r.espn > 0).sort((p, q) => q.espn - p.espn);
+  if (rs.length < 2) return null;
+  const [A, B] = rs, wa = A.x.wx || null, wb = B.x.wx || null;
+  const roof = r => { const w = gameWx ? gameWx(r.x) : null; return w && w.roof ? w.roof : null; };
+  const ra = roof(A), rb = roof(B), inA = ra === 'dome' || ra === 'retract', inB = rb === 'dome' || rb === 'retract';
+  const extreme = !!(wa || wb), dome = !extreme && inA !== inB && ra && rb ? (inA ? A.id : B.id) : null;
+  if (!extreme && dome == null) return null;
+  const adj = r => (r.x.wx ? r.espn * r.x.wx.m : r.espn), gap = (A.espn - B.espn) / A.espn, win = extreme ? WX_TIE_X : WX_TIE;
+  return { a: A.id, b: B.id, gap, win, tie: gap <= win, extreme, adj: { [A.id]: adj(A), [B.id]: adj(B) }, flip: adj(B) > adj(A), dome };
+}

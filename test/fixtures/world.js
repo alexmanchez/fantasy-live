@@ -158,7 +158,14 @@ function world(now) {
     const [A, Hm] = [PRONAME[g.away][1], PRONAME[g.home][1]];
     return [{ slug: m[1], markets: [pmMk('moneyline', `${A} vs. ${Hm}`, [A, Hm], 0.55, 0.57), pmMk('spreads', `Spread: ${A} (-2.5)`, [A, Hm], 0.49, 0.52, -2.5), pmMk('totals', `${A} vs. ${Hm}: O/U 44.5`, ['Over', 'Under'], 0.48, 0.51, 44.5)] }];
   };
-  return { games, teams, status, score, proTeams, season, faPlayers, scoreboard, summary, kalshi, pm, bump, my, fas, SWID };
+  // ---------- weather (Open-Meteo): heavy rain in Miami (the live game), wind and deep cold in Denver (the upcoming one) ----------
+  const WXBY = { '25.958': { temperature_2m: 74, wind_speed_10m: 9, rain: 3, showers: 0, snowfall: 0 }, '39.7439': { temperature_2m: 14, wind_speed_10m: 24, rain: 0, showers: 0, snowfall: 0 } };
+  const weather = url => {
+    const lats = (/latitude=([^&]+)/.exec(url) || [0, ''])[1].split(','), t0 = Math.floor(now / 3600000) * 3600 - 86400, time = Array.from({ length: 24 * 9 }, (_, i) => t0 + i * 3600);
+    const one = lat => { const c = WXBY[lat] || { temperature_2m: 55, wind_speed_10m: 6, rain: 0, showers: 0, snowfall: 0 }; return { latitude: Number(lat), hourly: { time, ...Object.fromEntries(Object.keys(c).map(k => [k, time.map(() => c[k])])) } }; };
+    return lats.length === 1 ? one(lats[0]) : lats.map(one);
+  };
+  return { games, teams, status, score, proTeams, season, faPlayers, scoreboard, summary, kalshi, pm, weather, bump, my, fas, SWID };
 }
 
 // Loads main.js like test/main-snapshot.test.js (electron mocked, fetch stubbed), runs every loop and queue until the world has reached
@@ -182,6 +189,7 @@ async function buildFull() {
   globalThis.fetch = async url => {
     url = String(url);
     if (/api\.github\.com/.test(url)) return ok({ tag_name: 'v1.2.0', html_url: 'https://github.com/alexmanchez/fantasy-live/releases/tag/v1.2.0' });
+    if (/api\.open-meteo\.com/.test(url)) return ok(W.weather(url));
     if (/\/summary\?event=401990001/.test(url)) return ok(W.summary);
     if (/espn\.com\/apis\/site\/v2\/sports\/football\/nfl\/scoreboard/.test(url)) return ok(W.scoreboard());
     if (/kalshi\.com/.test(url)) { const v = W.kalshi(url); return v ? ok(v) : nf; }
@@ -199,9 +207,9 @@ async function buildFull() {
   Module.prototype.require = function (n) { return n === 'electron' ? electron : orig.apply(this, arguments); };
   const file = path.join(ROOT, 'main.js');
   const src = fs.readFileSync(file, 'utf8') + `
-module.exports = { buildSnapshot, kickAll, checkUpdate, LOOPS, focus: v => { focusTid = v; }, faPace: v => { faPace = v; }, faWarm: () => { faSeen = Date.now(); },
+module.exports = { buildSnapshot, kickAll, checkUpdate, loadWeather, LOOPS, focus: v => { focusTid = v; }, faPace: v => { faPace = v; }, faWarm: () => { faSeen = Date.now(); },
   idle: () => Promise.all([lineQ, propQ]), seasonBusy: () => seasonBusy, feedPrimed: () => { feedPrimed = true; },
-  stop: () => { loopsOn = false; clearTimeout(timer); clearTimeout(updTimer); tick = async () => {}; for (const k in LOOPS) clearTimeout(LOOPS[k].timer); } };`;
+  stop: () => { loopsOn = false; clearTimeout(timer); clearTimeout(updTimer); clearTimeout(wxTimer); tick = async () => {}; for (const k in LOOPS) clearTimeout(LOOPS[k].timer); } };`;
   const m = new Module(file); m.filename = file; m.paths = Module._nodeModulePaths(path.dirname(file)); m._compile(src, file);
   Module.prototype.require = orig;
   const M = m.exports;
@@ -210,7 +218,7 @@ module.exports = { buildSnapshot, kickAll, checkUpdate, LOOPS, focus: v => { foc
   try {
     readyCb(); M.stop(); M.faPace(0); M.faWarm();
     dbg('ready'); await M.checkUpdate(); dbg('upd');
-    await M.kickAll(); dbg('kick'); await M.LOOPS.fa.go(); dbg('fa');
+    await M.kickAll(); dbg('kick'); await M.loadWeather(); dbg('weather'); await M.LOOPS.fa.go(); dbg('fa');
     let s = null;
     const settle = async (n = 12) => { for (let i = 0; i < n; i++) { s = await M.buildSnapshot(); dbg('built'); await M.idle(); dbg('idle'); await sleep(60); } };
     await settle(4);

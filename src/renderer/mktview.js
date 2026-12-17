@@ -3,6 +3,7 @@
    The numbers come from p.mkt.det, computed by mktproj.js in the main process on every tick. */
 
 import { setH, $, esc, f1, RB, pct, isDelayed, delayedH, logOnce, clockQ } from './core.js';
+import { espnOwn } from './wx.js';
 import { S, view } from './state.js';
 import { allPlayers } from './players.js';
 import { emptyMsg } from './onboarding.js';
@@ -24,7 +25,7 @@ function recordMkt(d) {
     if (!p.mkt) continue;
     const a = mktH[p.id] || (mktH[p.id] = []);
     const last = a[a.length - 1];
-    const pt = { t: d.t, mean: p.mkt.mean, floor: p.mkt.floor, ceil: p.mkt.ceil, espn: p.live };
+    const pt = { t: d.t, mean: p.mkt.mean, floor: p.mkt.floor, ceil: p.mkt.ceil, espn: espnOwn(p) };
     if (last && last.mean === pt.mean && last.floor === pt.floor && last.ceil === pt.ceil) { last.t2 = d.t; continue; }
     a.push(pt);
     if (a.length > 2000) a.shift();
@@ -300,7 +301,7 @@ function renderMkt() {
     return;
   }
   if (selMkt == null || !P.some(x => x.id === selMkt)) selMkt = (P.find(x => x.who === 'me' && !x.bench) || P[0]).id;
-  const p = P.find(x => x.id === selMkt), m = p.mkt, d = m.det, espn = p.g.state === 'LIVE' ? p.live : p.proj, av = seasonAvg(p);
+  const p = P.find(x => x.id === selMkt), m = p.mkt, d = m.det, espn = espnOwn(p), av = seasonAvg(p);
 
   const row = x => { const e = x.g.state === 'LIVE' ? x.live : x.proj, dl = x.mkt.mean - e;
     return `<div data-mkp="${esc(x.id)}" ${RB} class="mrw${x.id === selMkt ? ' on' : ''}"${x.id === selMkt ? ' aria-current="true"' : ''}>

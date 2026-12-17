@@ -2,6 +2,7 @@
 
 import { consensus } from './gameday.js';
 import { setH, $, esc, f1, BALL, half, sgn, ORD, RB, pct, isDelayed, pausedH, clockQ } from './core.js';
+import { gameWxH, roofTxt } from './wx.js';
 import { S, viewingOther, selGame, view } from './state.js';
 import { gcField } from './gamecast.js';
 import { DRAG, gameOrder } from './layout.js';
@@ -230,10 +231,11 @@ function gameCard(g0, dense) {
   return `<div class="gc ${live ? 'live' : ''}${dense ? ' dense' : ''} clk2" ${RB} data-gid="${esc(g.id)}" aria-label="${esc(`${g.away.ab} ${g.away.score}, ${g.home.ab} ${g.home.score}, ${clockQ(g.detail)}. Open this game`)}">
     <div class="row">
       <div class="t"><img src="${esc(g.away.logo)}" alt=""><div><div class="ab">${esc(g.away.ab)}${ballA}</div><div class="rec">${esc(g.away.rec)}</div></div><div class="sc" style="margin-left:auto">${g.state === 'pre' ? '' : g.away.score}</div></div>
-      <div class="clk" data-clk="${K ? 'kalshi' : 'espn'}">${live ? `<span class="tlive">${esc(clockQ(g.detail))}</span>${K ? '<i class="ktag" title="Score and clock from Kalshi\'s live feed">KALSHI LIVE</i>' : ''}` : g.state === 'post' ? 'Final' : esc(new Date(g.date).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))}<div class="mut">${esc(g.tv || '')}</div></div>
+      <div class="clk" data-clk="${K ? 'kalshi' : 'espn'}">${live ? `<span class="tlive">${esc(clockQ(g.detail))}</span>${K ? '<i class="ktag" title="Score and clock from Kalshi\'s live feed">KALSHI LIVE</i>' : ''}` : g.state === 'post' ? 'Final' : esc(new Date(g.date).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))}<div class="mut">${esc(((g.tv || '') + roofTxt(g)).replace(/^ · /, ''))}</div></div>
       <div class="t r"><img src="${esc(g.home.logo)}" alt=""><div><div class="ab">${ballH}${esc(g.home.ab)}</div><div class="rec">${esc(g.home.rec)}</div></div><div class="sc" style="margin-right:auto">${g.state === 'pre' ? '' : g.home.score}</div></div>
     </div>
     ${live && (g.sit.dd || g.sit.red || K) ? `<div class="dd"><span><b>${esc(g.sit.dd)}</b>${K && K.review ? ' <span class="rz">UNDER REVIEW</span>' : ''}</span><span>${g.sit.red ? '<span class="rz">RED ZONE</span> ' : ''}${K && !dense ? `<span class="tos" title="Timeouts left: ${esc(g.away.ab)} ${K.toA ?? '?'}, ${esc(g.home.ab)} ${K.toH ?? '?'}">${toDots(g.away.ab, K.toA)} ${toDots(g.home.ab, K.toH)}</span>` : ''}</span></div>` : '<div class="gap8"></div>'}
+    ${dense ? '' : gameWxH(g)}
     ${live ? (here ? '' : gcField(g.id, g, null, true)) : field(g)}
     ${dense ? '' : marketRows(g, live)}
     ${live && g.sit.last ? `<div class="lp" title="${esc(g.sit.last)}">Last play: ${esc(String(g.sit.last).trim())}</div>` : ''}
@@ -246,8 +248,8 @@ function upcomingCard(g) {
   const bg = S.byGame && S.byGame[g.id], t = x => `<span class="t"><img src="${esc(x.logo)}" alt=""><b class="ab">${esc(x.ab)}</b><span class="rec">${esc(x.rec)}</span></span>`;
   const when = new Date(g.date).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
   return `<div class="gc gc-up clk2" ${RB} data-gid="${esc(g.id)}" aria-label="${esc(`${g.away.ab} at ${g.home.ab}, ${when}. Open this game`)}">
-    <div class="gcu">${t(g.away)}<span class="mut">at</span>${t(g.home)}<span class="gcu-k">${esc(when)}${g.tv ? ` · ${esc(g.tv)}` : ''}</span></div>
-    ${marketRows(g, false)}${playerChips(bg)}
+    <div class="gcu">${t(g.away)}<span class="mut">at</span>${t(g.home)}<span class="gcu-k">${esc(when)}${g.tv ? ` · ${esc(g.tv)}` : ''}${esc(roofTxt(g))}</span></div>
+    ${gameWxH(g)}${marketRows(g, false)}${playerChips(bg)}
   </div>`;
 }
 // A finished game: one line with the score and my players' points

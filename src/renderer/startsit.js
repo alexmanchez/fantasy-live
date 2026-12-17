@@ -1,12 +1,14 @@
 /* Start / sit compare: a dialog (dialog.js) that puts two or three of my players who have not kicked off side by side: ESPN's projection,
    the market-implied one with its likely range (P10 to P90) as bars on one shared scale, market minus ESPN, and the game's Kalshi lines.
    The verdict line is the market's view through Fantasy Live's model (gameday.js startSit) and stays silent when the numbers do not carry
-   it. Only data already in the snapshot; the dialog follows new snapshots while it is open. Opened from the Lineups card ("Compare"). */
+   it. Under it, when a game has material weather (or one player is indoors and the other is not), one line applies the weather study's
+   tiebreaker rule to ESPN's numbers (gameday.js weatherCall). Only data already in the snapshot; the dialog follows new snapshots while it is open. Opened from the Lineups card ("Compare"). */
 
 import { setH, $, esc, f1, sgn } from './core.js';
 import { S, viewingOther } from './state.js';
 import { openDialog, dialogOpen } from './dialog.js';
-import { startSit } from './gameday.js';
+import { startSit, weatherCall } from './gameday.js';
+import { condLabel, readingTxt, roofWord, isMaterial, wxPct, wxWord, WX_SRC } from './wx.js';
 
 const MAX = 3;
 let sel = [], isOpen = false;
@@ -25,6 +27,28 @@ function linesH(x) {
   const bits = [tt != null ? `${esc(x.g.ab)} team total <b>${f1(tt)}</b>` : '', L.total != null ? `game total <b>${f1(L.total)}</b>` : '', mg != null ? `spread ${esc(x.g.ab)} <b>${sgn(-mg)}</b>` : ''].filter(Boolean);
   return bits.length ? `<div class="ss-g"><span class="ss-src">KALSHI</span> ${bits.join(' · ')}</div>` : '';
 }
+// the game's weather under a player: badges for material conditions with what they do to his ESPN number, or the roof, or nothing
+function wxH(x) {
+  const g = gameOf(x), wx = g && g.wx; if (!wx) return '';
+  if (wx.roof !== 'open') return `<div class="ss-g ss-wx"><span class="ss-src">WEATHER</span> ${esc(roofWord(wx))}: indoors</div>`;
+  if (!isMaterial(wx)) return '';
+  const w = x.wx;
+  return `<div class="ss-g ss-wx" title="${esc(`Forecast for the game: ${readingTxt(wx)}. ${WX_SRC}.`)}"><span class="ss-src">WEATHER</span> ${wx.k.map(k => `<i class="wxb wx-${esc(k)}">${esc(condLabel(k, wx))}</i>`).join('')}${w ? ` ESPN <b>${f1(x.proj)}</b> becomes <b>${f1(x.live)}</b> <span class="mut">(${esc(x.pos)} ${esc(wxPct(w.m))} in ${esc(wxWord(w.k))})</span>` : ` <span class="mut">no adjustment for a ${esc(x.pos)}</span>`}</div>`;
+}
+// the weather study's tiebreaker rule, in one sentence (weatherCall is the data)
+function weatherH(rows) {
+  const c = weatherCall(rows, x => { const g = gameOf(x); return g && g.wx; }); if (!c) return '';
+  const A = rows.find(r => r.id === c.a), B = rows.find(r => r.id === c.b), lbl = `<span class="ss-src">WEATHER · TIEBREAKER</span>`, pct = v => Math.round(v * 100);
+  const gapTxt = `ESPN has <b>${esc(A.x.n)}</b> ${f1(A.espn)} and <b>${esc(B.x.n)}</b> ${f1(B.espn)}, ${c.gap < 0.005 ? 'level' : `${pct(c.gap)}% apart`}`;
+  if (c.dome != null) {
+    const D = c.dome === A.id ? A : B;
+    return `<div class="ss-v ss-wv">${lbl} ${gapTxt}. ${c.tie ? `That is close enough for the roof to count: <b>${esc(D.x.n)}</b> plays indoors, a small plus (most for WRs and kickers).` : `That is more than a roof decides (about ${pct(c.win)}%).`}</div>`;
+  }
+  const adjTxt = `with the weather it is ${f1(c.adj[A.id])} against ${f1(c.adj[B.id])}`;
+  return `<div class="ss-v ss-wv">${lbl} ${gapTxt}. ${c.tie
+    ? `In conditions like these weather can decide a call this close (within about ${pct(c.win)}%): ${adjTxt}${c.flip ? `, which puts <b>${esc(B.x.n)}</b> ahead` : `, still <b>${esc(A.x.n)}</b>`}.`
+    : `That is more than weather usually decides (about ${pct(c.win)}% in conditions like these), so treat it as a tiebreaker only; ${adjTxt}.`} <span class="mut">Market projections already include the forecast.</span></div>`;
+}
 const pos = (v, lo, hi) => Math.max(0, Math.min(100, ((v - lo) / (hi - lo)) * 100));
 function rowH(r, lo, hi) {
   const x = r.x, m = r.mkt;
@@ -33,7 +57,7 @@ function rowH(r, lo, hi) {
   return `<div class="ss-row" role="group" aria-label="${esc(say)}">
     <div class="ss-who"><b>${esc(x.n)}</b> <span class="mut">${esc(x.pos)} · ${esc(x.slotName === 'BN' ? 'bench' : 'starting at ' + x.slotName)} · ${esc(x.g.vs)} · ${esc(x.g.kick)}</span></div>
     <div class="ss-nums"><span><span class="ss-l">ESPN</span> <b>${r.espn != null ? f1(r.espn) : '–'}</b></span><span class="cmk"><span class="ss-l">Market</span> <b>${m ? f1(m.mean) : '–'}</b>${m && m.thin ? ' <i class="mtag thin" title="Few or wide market prices behind this projection">thin market</i>' : ''}</span><span><span class="ss-l">Likely range</span> ${m ? `${f1(m.p10)}–${f1(m.p90)}` : '–'}</span><span><span class="ss-l">Market − ESPN</span> ${r.diff != null ? `<b class="${r.diff > 0 ? 'up' : r.diff < 0 ? 'dn' : ''}">${r.diff > 0 ? '+' : r.diff < 0 ? '−' : ''}${f1(Math.abs(r.diff))}</b>` : '–'}</span></div>
-    ${bar}${linesH(x)}</div>`;
+    ${bar}${linesH(x)}${wxH(x)}</div>`;
 }
 const nameOf = (rows, id) => { const r = rows.find(q => q.id === id); return r ? r.x.n : ''; };
 function verdictH(v, rows) {
@@ -51,7 +75,7 @@ function bodyH() {
   const scale = `<div class="ss-ax" aria-hidden="true"><span>${f1(r.lo)}</span><span class="ss-key"><i class="ss-rg"></i> likely range (market, P10–P90) <u class="ss-mk"></u> market <s class="ss-es"></s> ESPN</span><span>${f1(r.hi)}</span></div>`;
   return `<fieldset class="ss-pks"><legend>Players who have not kicked off (up to ${MAX})</legend>${pick}</fieldset>
     ${r.rows.length ? `<div class="ss-rows">${r.rows.map(q => rowH(q, r.lo, r.hi)).join('')}${scale}</div>` : ''}
-    <div aria-live="polite">${verdictH(r.verdict, r.rows)}</div>`;
+    <div aria-live="polite">${verdictH(r.verdict, r.rows)}${r.rows.length >= 2 ? weatherH(r.rows) : ''}</div>`;
 }
 export function openCompare(ids) {
   const c = candidates(S); if (c.length < 2) return;
