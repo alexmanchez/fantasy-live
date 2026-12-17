@@ -25,8 +25,8 @@ league 1330096, keep that league (`loadCfg`, `LEGACY_LEAGUE`). Each user's team 
   a separate job (the only one with `contents: write`) publishes the GitHub Release with `gh`, its body `.github/RELEASE_NOTES.md`
   (install steps for leaguemates) above the generated notes. Run by hand it stops at the installer artifacts (dry run).
   Tags can't be pushed from the cloud sandbox: push them from Alex's PC.
-- App icon and logo: `build/logo.js` draws the mark as SVG (a football split along its axis, teal / hot-pink neon on a dark tile;
-  a filled two-half version below 48 px, a Daylight tile, a one-colour glyph). `npx electron build/make-icon.js` (Linux: under `xvfb-run -a`)
+- App icon and logo: `build/logo.js` draws the mark as SVG (a striped sunset behind a palm tree and a football, over a teal and a hot-pink line, on a navy tile;
+  a heavier version with fewer parts below 48 px, a cream Daylight tile, a one-colour glyph). `npx electron build/make-icon.js` (Linux: under `xvfb-run -a`)
   writes `build/icon.ico` (16 to 256), `build/icon.png` (1024, the Mac icon), the SVG masters and the top-bar mark `src/renderer/img/mark-*.svg`.
 - Logs and data: `%APPDATA%\fantasy-live\` holds `main.log`, `renderer.log` (console errors), `last.json` (last snapshot, every 30 s),
   `config.json` (+ `config.json.bak`, the previous good settings, never with cookie fields), `feed.json`, `history\*.jsonl`,

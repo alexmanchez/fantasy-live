@@ -3,7 +3,7 @@
 //   build/icon.png       macOS (electron-builder makes the .icns from it): 1024 px, full mark
 //   build/icon.svg, build/icon-light.svg, build/glyph-mono.svg   vector masters (Primetime, Daylight, one colour)
 //   src/renderer/img/mark-dark.svg, mark-light.svg               the top-bar mark (small mark, both themes)
-// Rasterised by Electron's own Chromium, so the neon blur matches the SVG:  npx electron build/make-icon.js
+// Rasterised by Electron's own Chromium, so the gradients match the SVG:  npx electron build/make-icon.js
 // (Linux without a display: xvfb-run -a npx electron build/make-icon.js)
 const fs = require('fs'), path = require('path');
 const { app, BrowserWindow } = require('electron');
@@ -12,8 +12,8 @@ const { logo } = require('./logo.js');
 const ROOT = path.join(__dirname, '..');
 const out = (rel, data) => { fs.mkdirSync(path.dirname(path.join(ROOT, rel)), { recursive: true }); fs.writeFileSync(path.join(ROOT, rel), data); };
 
-// which drawing each pixel size uses: below 48 px the detailed outline is unreadable, so the filled halves
-const art = s => s <= 32 ? logo({ variant: 'small' }) : logo({ stroke: s <= 64 ? 22 : 15 });
+// which drawing each pixel size uses: below 48 px the fronds, sun stripes and laces are unreadable, so the heavier small mark
+const art = s => s <= 32 ? logo({ variant: 'small' }) : logo({});
 
 async function rasterise(win, svg, size) {
   // draw at 4x then let Chromium downscale for clean anti-aliasing at small sizes
