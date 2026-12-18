@@ -1,20 +1,20 @@
 /* "Through the game": a player's market projection over time and what it was made of (projhist.js in the main process).
    One card, used by the Projections tab and the player page. The points come over IPC `projhist(id)` on demand (never in the
-   snapshot) and are read again every 30 s while the card is on screen; the newest point is always the live snapshot's own.
+   snapshot) and are read again while the card is on screen (every 5 s during the player's game, else every 30 s); the newest point is always the live snapshot's own.
    Recorded points carry the attribution (scored so far / still to come from the markets / still to come from ESPN) and are drawn as
    stacked areas under a solid line; points rebuilt from Kalshi's price history (the app was not open) are a dashed line only. */
 
 import { esc, f1 } from './core.js';
 
 const cache = {};   // player id -> { t: last asked, v: answer, busy }
-const REFRESH_MS = 30000, MAX_DRAW = 360;
+const REFRESH_MS = 30000, LIVE_MS = 5000, MAX_DRAW = 360;   // the recorded points are read again every 5 s while the player's game is on
 
 // Ask the main process for a player's series (at most every 30 s); `done` redraws the card when an answer changes it.
-function load(id, done) {
+function load(id, done, live) {
   const c = cache[id] || (cache[id] = { t: 0, v: null, busy: false });
-  if (c.busy || Date.now() - c.t < REFRESH_MS || !window.fl || !window.fl.projhist) return c.v;
+  if (c.busy || Date.now() - c.t < (live ? LIVE_MS : REFRESH_MS) || !window.fl || !window.fl.projhist) return c.v;
   c.busy = true; c.t = Date.now();
-  window.fl.projhist(id).then(v => { c.busy = false; if (v && Array.isArray(v.pts)) { const was = c.v ? c.v.pts.length : -1; c.v = v; if (v.pts.length !== was && done) done(); } }, () => { c.busy = false; });
+  window.fl.projhist(id).then(v => { c.busy = false; if (v && Array.isArray(v.pts)) { const was = c.v ? c.v.pts.length : -1; c.v = v; if (v.pts.length !== was && done) done();   // the next snapshot (every second in a game) redraws anyway } }, () => { c.busy = false; });
   const ks = Object.keys(cache);
   if (ks.length > 60) for (const k of ks) if (String(k) !== String(id) && Date.now() - cache[k].t > 600000) delete cache[k];
   return c.v;
@@ -133,7 +133,7 @@ function chart(pts, kick, state, now) {
  */
 export function projCard(p, done, t) {
   if (!p || p.id == null || p.pos === 'K' || p.pos === 'D/ST' || !p.g) return '';
-  const v = load(p.id, done), now = t || Date.now();
+  const v = load(p.id, done, p.g.state === 'LIVE'), now = t || Date.now();
   let pts = v && Array.isArray(v.pts) ? v.pts.slice() : [];
   const lp = livePoint(p, now), last = pts[pts.length - 1];
   if (lp && (!last || (last.s !== 2 && lp.t > last.t))) pts.push(lp);
