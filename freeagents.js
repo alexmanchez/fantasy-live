@@ -104,6 +104,7 @@ const slimModel = m => ({ mean: m.mean, p10: m.p10, p90: m.p90, src: m.src, opp:
  *            gameOf(proId) -> { ab, gid, state: 'PRE'|'LIVE'|'FINAL'|'BYE', frac, vs, kick, kickTs, clock, oppPts?, oppFinal? (in progress) },
  *            propsOf(g) -> Kalshi prop rows for that game (or null), dstOf(g) -> { totals, td, implied: { [ab]: pts }, asOf } (or null),
  *            oppOf(g) -> opponent abbreviation, kc(ab) -> Kalshi team code, teams: { id: { abbrev, name } }, myId,
+ *            epOf(r, g) -> the player's actual-vs-expected summary (ep.js) or null: travels on the row as `ep`, changes no number,
  *            wxOf(g) -> the game's weather (weather.js view) or null: ESPN-based numbers of a game with material weather are multiplied by
  *            the position's factor and the row says so (wx: { m, k }); market projections are left alone,
  *            starters: my lineup, [{ id, n, pid, slot, slotName, state, calc: { full, pos, out, act, proj, slot, a, pr, g } }]: each is valued
@@ -117,7 +118,7 @@ function view(o) {
   const base = (r, g) => ({ id: r.id, n: r.n, full: r.full, pos: r.pos, pid: r.pid, ab: g.ab, vs: g.vs || '', kick: g.kick || '', state: g.state, clock: g.clock || '',
     inj: r.inj && r.inj !== 'ACTIVE' ? r.inj : '', out: r.out, status: r.onTeamId ? 'T' : r.status === 'WAIVERS' ? 'W' : 'FA', waiverAt: r.status === 'WAIVERS' ? r.waiverAt : null,
     own: r.own == null ? null : r1(r.own), ownChg: r.ownChg == null ? null : r1(r.ownChg), avg: r.avg == null ? null : r1(r.avg),
-    act: r.a ? r.a.appliedTotal || 0 : 0, espn: r.pr && typeof r.pr.appliedTotal === 'number' ? r1(r.pr.appliedTotal) : null, head: head(r, g.ab) });
+    act: r.a ? r.a.appliedTotal || 0 : 0, espn: r.pr && typeof r.pr.appliedTotal === 'number' ? r1(r.pr.appliedTotal) : null, head: head(r, g.ab), ...epOf(o, r, g) });
   const dstW = DST.weights(o.scoringItems);
   const settle = (x, g, r) => {   // the headline number when no market or pre-game model applies: the one projection rule (liveproj.js)
     if (g.state === 'BYE') { x.best = 0; x.src = 'bye'; return; }
@@ -181,6 +182,8 @@ function view(o) {
   return { rows: rows.sort(by), dst: dst.sort(by) };
 }
 
+// Actual vs expected points lately (ep.js summary, injected by main.js): { ep } or nothing.
+const epOf = (o, r, g) => { const e = o.epOf ? o.epOf(r, g) : null; return e ? { ep: e } : null; };
 // The one projection rule applied to a parse() record.
 const liveOf = (r, g, dstW, w) => LP.playerLive({ pos: r.pos, out: r.out, act: r.a ? r.a.appliedTotal || 0 : 0, proj: r.pr ? r.pr.appliedTotal || 0 : 0, g, name: r.full, wx: w ? w.m : null,
   dst: g.state === 'LIVE' && r.pos === 'D/ST' ? { w: dstW, ap: r.a && r.a.appliedStats, ast: r.a && r.a.stats, st: r.pr && r.pr.stats } : null });
@@ -230,6 +233,7 @@ function player(o, id) {
   const p = { id: r.id, brk: null, n: r.n, full: r.full, pid: r.pid, pos: r.pos, slot: null, slotName: r.pos, act, proj, live, liveSrc: lv.src, rem: Math.max(0, live - act), g, out: r.out, inj: r.inj || '', head: head(r, g.ab),
     fa: { status: r.onTeamId ? 'T' : r.status === 'WAIVERS' ? 'W' : 'FA', owner: r.onTeamId && teams[r.onTeamId] ? teams[r.onTeamId].name || teams[r.onTeamId].abbrev : '' } };
   if (lv.wx || (w && r.pos === 'D/ST' && g.state === 'PRE' && !r.out)) p.wx = w;
+  Object.assign(p, epOf(o, r, g));
   if (r.pos === 'D/ST') {
     const other = {}; for (const x of o.rows) if (x.pos === 'D/ST' && x.pr) other[o.gameOf(x.proId).ab] = DST.tdMean(x.pr.stats);
     const c = dstCalc(o, r, g, opp => other[opp]);

@@ -1,5 +1,6 @@
 /* Players page: list, player page, bios and game log. */
 
+import { xpCardH, XP_SRC } from './xp.js';
 import { setH, $, C, esc, f1, RB, SEG, liveTip, pct, logOnce, clockQ } from './core.js';
 import { wxPct, wxWord, WX_SRC } from './wx.js';
 import { S, view, selPlayer, setSelPlayer, faSel, closeFa, setView, viewingOther } from './state.js';
@@ -261,6 +262,7 @@ async function renderPlayer(el, p) {
     <h2 class="side-h pv-sec">Kalshi props <span class="mut sm">select a line for its price chart</span></h2>
     ${skipLine(p)}
     ${items.length ? `<div class="two">${items.map(ladder).join('')}</div>` : `<div class="card mut">Kalshi has no props listed for ${esc(p.n)} right now.</div>`}
+    <div id="xpc">${xpCardH(logs[id])}</div>
     <h2 class="side-h pv-sec">Game log <span class="mut sm">fantasy points in your league's scoring</span></h2>
     <div class="card" id="glog">${glogHtml(id, p)}</div>`);
   if (!logs[id] || stale(logs[id])) loadLog(id, p);
@@ -275,7 +277,7 @@ const retryLater = id => setTimeout(() => { if (view === 'players' && selPlayer 
 // (no Retry button: the app updates silently), and the plain state line stays up while it is tried again.
 function loadLog(id, p) {
   logs[id] = logs[id] && logs[id].fail ? { ...logs[id], t: Date.now() } : { loading: true };
-  const done = v => { logs[id] = !v || v.error ? { fail: true, t: Date.now(), error: (v && v.error) || 'no answer', rows: [] } : v; const el2 = $('glog'); if (el2 && selPlayer === id) setH(el2, glogHtml(id, p)); if (logs[id].fail) retryLater(id); };
+  const done = v => { logs[id] = !v || v.error ? { fail: true, t: Date.now(), error: (v && v.error) || 'no answer', rows: [] } : v; const el2 = $('glog'); if (el2 && selPlayer === id) { setH(el2, glogHtml(id, p)); const x = $('xpc'); if (x) setH(x, xpCardH(logs[id])); } if (logs[id].fail) retryLater(id); };
   window.fl.gamelog(id).then(done, e => done({ error: String(e && e.message || e) }));
 }
 function glogHtml(id, p) {
@@ -289,10 +291,10 @@ function glogHtml(id, p) {
   const brkOf = r => { if (!r.brk) return ''; if (typeof r.brk === 'string') return r.brk; const it = Array.isArray(r.brk) ? r.brk : r.brk.items || []; return it.map(i => `${i.text ?? i.l ?? ''}${typeof i.pts === 'number' ? ` ${i.pts > 0 ? '+' : ''}${Math.round(i.pts * 10) / 10}` : ''}`.trim()).filter(Boolean).join(' · '); };
   const showBrk = kd && L.rows.some(r => brkOf(r)), none = r => /^(DNP|BYE|–)$/.test(r.opp);
   const cells = r => qb ? [r.cmp != null ? `${r.cmp}/${r.att}` : null, r.passYds, r.passTd, r.int, r.car, r.rushYds, r.rushTd] : kd ? [] : [r.rec, r.recYds, r.recTd, r.tgt, r.car, r.rushYds, r.rushTd];
-  const played = L.rows.filter(r => r.fpts != null);
+  const played = L.rows.filter(r => r.fpts != null), hasXp = !kd && L.rows.some(r => r.xp != null);
   const max = Math.max(1, ...played.map(r => r.fpts));
   return `<div class="sm mut" style="margin-bottom:8px">Season <b style="color:var(--tx)">${f1(L.total)}</b> pts${L.avg != null ? ` · avg <b style="color:var(--tx)">${f1(L.avg)}</b>` : ''}${L.owned != null ? ` · ${f1(L.owned)}% rostered` : ''}</div>
-  <table class="glog"><thead><tr><th>WK</th><th>OPP</th>${head.map(h => `<th class="r">${h}</th>`).join('')}${showBrk ? '<th>Scoring</th>' : ''}<th class="r" title="ESPN's projection that week">Proj</th><th class="r">Pts</th><th class="gl-bar"></th></tr></thead><tbody>
-  ${L.rows.map(r => `<tr class="${none(r) ? 'dim' : ''}"><td>${esc(r.wk)}</td><td>${esc(r.opp)}</td>${cells(r).map(c => `<td class="r">${typeof c === 'string' ? esc(c) : v(c)}</td>`).join('')}${showBrk ? `<td class="sm mut">${esc(brkOf(r))}</td>` : ''}<td class="r mut">${v(r.proj)}</td><td class="r"><b>${r.fpts != null ? f1(r.fpts) : '<span class="dim">–</span>'}</b></td><td>${r.fpts != null ? `<span class="gbar"><i style="width:${Math.max(2, Math.round(r.fpts / max * 100))}%;background:${r.proj != null && r.fpts >= r.proj ? 'var(--up)' : 'var(--dn)'}"></i></span>` : ''}</td></tr>`).join('')}
+  <table class="glog"><thead><tr><th>WK</th><th>OPP</th>${head.map(h => `<th class="r">${h}</th>`).join('')}${showBrk ? '<th>Scoring</th>' : ''}<th class="r" title="ESPN's projection that week">Proj</th><th class="r">Pts</th>${hasXp ? `<th class="r" title="Expected points: what that week's targets, carries and pass attempts were worth in your league's scoring (model output; ${XP_SRC})">Exp</th>` : ''}<th class="gl-bar"></th></tr></thead><tbody>
+  ${L.rows.map(r => `<tr class="${none(r) ? 'dim' : ''}"><td>${esc(r.wk)}</td><td>${esc(r.opp)}</td>${cells(r).map(c => `<td class="r">${typeof c === 'string' ? esc(c) : v(c)}</td>`).join('')}${showBrk ? `<td class="sm mut">${esc(brkOf(r))}</td>` : ''}<td class="r mut">${v(r.proj)}</td><td class="r"><b>${r.fpts != null ? f1(r.fpts) : '<span class="dim">–</span>'}</b></td>${hasXp ? `<td class="r mut">${r.xp != null ? f1(r.xp) : '<span class="dim">–</span>'}</td>` : ''}<td>${r.fpts != null ? `<span class="gbar"><i style="width:${Math.max(2, Math.round(r.fpts / max * 100))}%;background:${r.proj != null && r.fpts >= r.proj ? 'var(--up)' : 'var(--dn)'}"></i></span>` : ''}</td></tr>`).join('')}
   </tbody></table>`;
 }

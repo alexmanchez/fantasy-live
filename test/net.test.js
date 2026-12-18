@@ -234,3 +234,11 @@ test('RL-08: a fractional priority runs ahead of prio 0 but stays in the low lan
   await Promise.all([net.getJSON(h + 'a'), net.getJSON(h + 'b'), net.getJSON(h + 'c'), net.getJSON(h + 'live', {}, 1000, 0.5)]);
   assert.deepStrictEqual(order, ['a', 'live', 'b', 'c']);
 });
+
+test('o.text: the body comes back as text (a CSV file), through the same queue; the JSON request for the same URL is a separate call', async () => {
+  const calls = setup(async (_u, o) => ({ ok: true, status: 200, headers: { get: () => null }, json: async () => ({ a: 1 }), text: async () => `accept=${o.headers.Accept}\nx,y\n1,2\n` }));
+  const [t, j] = await Promise.all([net.getJSON('https://github.com/f.csv', { Accept: 'text/csv' }, 1000, 0, { text: true }), net.getJSON('https://github.com/f.csv', { Accept: 'text/csv' })]);
+  assert.strictEqual(t, 'accept=text/csv\nx,y\n1,2\n');
+  assert.deepStrictEqual(j, { a: 1 });
+  assert.strictEqual(calls.length, 2);
+});

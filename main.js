@@ -16,6 +16,7 @@ const G = require('./guards');
 const GST = require('./gamestats');
 const UPD = require('./update');
 const WX = require('./weather');
+const EP = require('./ep');
 const fs = require('fs'), fsp = fs.promises;
 
 // Keep the data folder stable (a packaged build named "Fantasy Live" would otherwise use a different one).
@@ -634,6 +635,14 @@ async function gameLog(id) {
   const rows = SIM.logRows({ stats, season: cfg.season, proId, proMap, sp: proSp || (stCache && stCache.v.scoringPeriodId), pos: POS[p.defaultPositionId], scoringItems: stCache && stCache.v.settings && stCache.v.settings.scoringSettings && stCache.v.settings.scoringSettings.scoringItems });
   const seasonTot = stats.find(x => x.seasonId === Number(cfg.season) && x.scoringPeriodId === 0 && x.statSourceId === 0 && x.statSplitTypeId === 0);
   const v = { rows, pos: POS[p.defaultPositionId] || '', total: seasonTot ? seasonTot.appliedTotal : rows.reduce((s, r) => s + (r.fpts || 0), 0), avg: seasonTot ? seasonTot.appliedAverage : null, owned: p.ownership ? p.ownership.percentOwned : null };
+  // expected points per week (ep.js): row.xp expected and row.xa actual from the same stats, and the summary for the page
+  const epP = epOn() && v.pos ? EP.find(epS, { full: p.fullName, pos: v.pos, ab: (proMap && proMap[proId] && proMap[proId].ab) || PRO[proId] || '' }) : null;
+  if (epP) {
+    const w = epW(v.pos), by = {};
+    for (const r of EP.weeks(epP, w)) by[r.wk] = r;
+    for (const r of rows) if (by[r.wk]) { r.xp = by[r.wk].exp; r.xa = by[r.wk].act; }
+    v.ep = EP.summary(epP, w, epS.thru);
+  }
   logCache[id] = { t: Date.now(), v };
   return v;
 }
@@ -853,6 +862,7 @@ function buildFA(F, nfl, nflByAb, kal) {
     },
     oppOf: g => { const G = gameFor(g); return G ? (G.home.ab === g.ab ? G.away.ab : G.home.ab) : null; },
     wxOf: g => (g.gid && byId[g.gid] ? byId[g.gid].wx || null : null),
+    epOf: (r, g) => epFor(r.id, r.full, r.pos, g && g.ab),
     kc: MPR.kc, teams: F.teams, myId: F.myId, starters };
   const v = FA.view(ctx);
   faCtx = ctx;
@@ -1354,10 +1364,54 @@ function wxOf(g, now) {
   const c = wxC[WX.keyOf(g.home.ab, kickOf(g))];
   return WX.view(g.home.ab, g.neutral, c && now - c.t < WX_KEEP_MS ? c.v : null);
 }
+// ---------- expected fantasy points (ep.js; ffopportunity's weekly file) ----------
+// One CSV file per season (about 4 MB), published on GitHub by ffverse and updated a few days after each NFL week. It is read through
+// net.js on its own slow timer (never in the tick): 25 s after start, then every 12 hours; the parsed store is kept in ep.json so a
+// restart inside those 12 hours makes no request. A failed read keeps the last store, is retried in 30 minutes and is logged once.
+// Like the weather it is an extra: no source dot, never an error line. A season the file does not exist for (404) simply has none.
+const EP_FIRST_MS = 25000, EP_EVERY_MS = 12 * 3600000, EP_RETRY_MS = 1800000;
+let epS = null, epTimer = null, epWC = null;
+const epMemo = new Map();
+async function loadEp() {
+  const season = Number(cfg.season), now = Date.now();
+  if (!season) return 60000;
+  if (!epS || epS.season !== season) {
+    let d = null;
+    try { d = EP.clean(JSON.parse(await fsp.readFile(ud('ep.json'), 'utf8'))); } catch {}
+    if (d && d.season === season) { epS = d; epMemo.clear(); }
+  }
+  if (epS && epS.season === season && now - epS.t >= 0 && now - epS.t < EP_EVERY_MS) return Math.max(60000, EP_EVERY_MS - (now - epS.t));
+  try {
+    const v = EP.parse(await getJSON(EP.url(season), { Accept: 'text/csv' }, 60000, 0, { text: true }), season);
+    v.t = now; epS = v; epMemo.clear();
+    LOGK('ep ok', 'expected points:', v.players.length, 'players through week', v.thru);
+    fsp.writeFile(ud('ep.json'), JSON.stringify(v)).catch(() => {});
+    if (!busy) tick();
+    return EP_EVERY_MS;
+  } catch (e) { LOGK('ep failed', 'expected points read failed:', e && e.status ? `GitHub returned ${e.status}` : e && (e.net || e.timeout || e.backoff || e.unreadable) ? plain('github', e) : (e && e.message) || 'unknown'); return EP_RETRY_MS; }
+}
+const epLoop = (ms = EP_FIRST_MS) => { clearTimeout(epTimer); epTimer = setTimeout(async () => { if (!loopsOn) return; let next = EP_RETRY_MS; try { next = await loadEp(); } catch {} epLoop(next); }, ms); if (epTimer.unref) epTimer.unref(); };
+const epOn = () => !!epS && epS.season === Number(cfg.season);
+// The league's points per stat for a position (ep.js weights), rebuilt when the league settings object changes.
+function epW(pos) {
+  const items = (stCache && stCache.v.settings && stCache.v.settings.scoringSettings && stCache.v.settings.scoringSettings.scoringItems) || null;
+  if (!epWC || epWC.items !== items) epWC = { items, by: {} };
+  return epWC.by[pos] || (epWC.by[pos] = EP.weights(items, pos));
+}
+// A player's actual-vs-expected summary (player.ep) or null: memoised per player, scoring and team, so the tick only looks it up.
+function epFor(id, full, pos, ab) {
+  if (!epOn() || !(pos === 'QB' || pos === 'RB' || pos === 'WR' || pos === 'TE')) return null;
+  const w = epW(pos), key = `${id}|${ab}|${w.key}`;
+  if (epMemo.has(key)) return epMemo.get(key);
+  if (epMemo.size >= 4000) epMemo.clear();
+  const p = EP.find(epS, { full, pos, ab }), v = p ? EP.summary(p, w, epS.thru) : null;
+  epMemo.set(key, v);
+  return v;
+}
 const kickAll = () => Promise.all([LOOPS.nfl.go(), LOOPS.kalshi.go(), LOOPS.meta.go(), LOOPS.score.go()]);
 let sweepTimer = null, statTimer = null;
 const startLoops = () => {
-  loopsOn = true; kickAll(); LOOPS.fa.go(); updLoop(UPD_FIRST_MS); wxLoop();
+  loopsOn = true; kickAll(); LOOPS.fa.go(); updLoop(UPD_FIRST_MS); wxLoop(); epLoop();
   sweepTimer = setInterval(sweepCaches, 600000); statTimer = setInterval(logNetStats, 60000);
   for (const t of [sweepTimer, statTimer]) if (t.unref) t.unref();
 };
@@ -1390,6 +1444,7 @@ const watchOnline = () => { const on = online(); if (on && !wasOnline) wake('bac
 //   per player or ticker the user opened: bioCache, logCache, mhCache
 //       -> dropped when older than CACHE_IDLE_MS / 10 minutes, and never more than CACHE_MAX_N entries.
 // wxC (one weather reading per outdoor game, weather.js) drops a reading two days after it was taken.
+// epS (the expected-points store, ep.js) is one object per season, replaced every 12 hours; epMemo (one summary per player seen) is cleared with it and at 4000 entries.
 // weeklyC (each rostered player's weekly projections for the season simulation) is one entry, replaced every 10 minutes and cleared with the league.
 // histMem (win-probability series) drops series with no point in CACHE_IDLE_MS (re-read from disk if wanted again); sxById (per-player
 // stat lines) and eligById (per-player ESPN eligibleSlots) are rebuilt when the fantasy week changes. Bounded elsewhere: feed (FEED_MAX), lastAct (cleared each week), net.js hosts
@@ -1416,6 +1471,7 @@ function sweepCaches() {
 // Forget everything that belongs to the previous league, season or account (league/season change, logout, account switch).
 function resetLeagueData(why) {
   epoch++;
+  if (loopsOn) epLoop(5000);   // another season has its own expected-points file (the same season makes no request)
   stCache = null; proMap = null; proSp = null; seasonCache = null; weeklyC = null; scoreC = null; lastH = null; fantasyErr = null; faC = null; faView = null; faErr = null; faCtx = null; faOpenId = null;
   for (const k in espnBad) delete espnBad[k];
   feed.length = 0; feedPend.length = 0; feedWeek = null; feedPrimed = false; focusTid = null; prevSnap = null;
@@ -1537,6 +1593,13 @@ function resetLeagueData(why) {
 //   player.wx  { m, k }: the weather factor applied to this player's ESPN-based number (player.live, a free agent's best with src 'espn'
 //              or 'live', the ESPN parts of a D/ST model) and the condition behind it. player.proj and every market number are never adjusted.
 //              Absent when nothing applies. The lineup alert 'swap' compares the app's projection (weather included) on both sides.
+// Expected points (ep.js; ffopportunity's weekly file, read every 12 hours, usually one week behind):
+//   ep         { thru }: the newest NFL week the file covers. Absent until the file has been read for this season.
+//   player.ep  { g, act, exp, d, tdA, tdE, thru, l?: { g, act, exp, d, tdA, tdE, from, to }, flag?: 'buy' | 'hot' } on roster players, free-agent
+//              rows and faPlayer (QB, RB, WR, TE the file knows): points per game actually scored and expected from the workload, both in
+//              the league's scoring from the same stats (fumbles, return scores and bonuses in neither), d = act - exp, touchdown totals;
+//              l is the last 4 games within the last 6 weeks of data. Model output from a public model: always labelled as such.
+//   gamelog    rows carry xp (expected) and xa (actual from the same stats) for the weeks the file has, and the result carries ep (as above).
 async function buildSnapshot() {
   const t0 = Date.now();
   const snap = { seq: ++seq, t: t0, errors: cfgNotice ? [cfgNotice] : [], needLogin: false, auth: 'ok', stale: false, needTeam: false, bye: false, leagueId: cfg.leagueId || null, seasonYear: cfg.season, seasonAuto: !seasonSetting, seasonBack };
@@ -1730,6 +1793,12 @@ async function buildSnapshot() {
     if (pl) { snap.faPlayer = pl.p; if (pl.items.length && !(snap.propsById && snap.propsById[pl.p.id])) (snap.propsById || (snap.propsById = {}))[pl.p.id] = pl.items; }
     else if (faOpenId != null && !snap.fa.loading) snap.faPlayer = { id: faOpenId, gone: true };   // he left the list while his page was open: the page keeps its last data and says so
   } catch (e) { if (Date.now() - (failLogged.faView || 0) >= 60000) { failLogged.faView = Date.now(); LOG('free agents view error', e && e.stack); } } }
+
+  // actual vs expected points (ep.js): a small summary per roster player; snap.ep says how far the data goes
+  if (epOn()) { try {
+    snap.ep = { thru: epS.thru };
+    if (snap.me) for (const s of [snap.me, snap.op]) for (const p of [...s.S, ...s.bn]) { const e = epFor(p.id, p.full, p.pos, p.g && p.g.ab); if (e) p.ep = e; }
+  } catch (e) { if (Date.now() - (failLogged.ep || 0) >= 60000) { failLogged.ep = Date.now(); LOG('expected points error', e && e.stack); } } }
 
   // who was closer (acclog.js): the last reading before kickoff of every player with both numbers, settled when his game is final
   if (F && cfg.leagueId) { try {
