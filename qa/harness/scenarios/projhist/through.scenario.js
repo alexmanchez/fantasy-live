@@ -38,6 +38,9 @@ module.exports = async ctx => {
     await ctx.click('[data-mkp="5010"]'); await ctx.sleep(500); await ctx.send(s); await ctx.sleep(900);
     await ctx.shot(`${tag}-proj-pregame-${th}-fold`);
     await ctx.click('[data-mkp="5001"]'); await ctx.sleep(300);
+    await ctx.click('#nPlayers'); await ctx.sleep(400); await ctx.click('#vPlayers tr.pb-r'); await ctx.sleep(700); await ctx.send(s); await ctx.sleep(900);
+    await ctx.shot(`${tag}-player-${th}`, { full: true });
+    await ctx.click('#pBack'); await ctx.sleep(300);
     await ctx.click('#thFlip'); await ctx.sleep(500);
   }
   ctx.log('pj text', JSON.stringify(await ctx.text('#vMarket .pj')).slice(0, 600));
