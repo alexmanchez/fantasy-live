@@ -4,7 +4,7 @@ Standalone Electron desktop app: a live game-day viewer for an ESPN fantasy foot
 There is no default league: the welcome panel asks for it (the league ID, or the league's ESPN web address pasted whole, from which
 `leagueId` and `seasonId` are taken; `src/renderer/leagueid.js`), and Settings changes it. Users of versions before 1.1, which defaulted to
 league 1330096, keep that league (`loadCfg`, `LEGACY_LEAGUE`). Each user's team is detected from their ESPN login or picked from a list
-(there is no default team). No AI runs at runtime; the app talks to ESPN, Kalshi and Polymarket directly, and checks GitHub for a newer release.
+(there is no default team). No AI runs at runtime; the app talks to ESPN, Kalshi and Polymarket directly, reads the weather forecast and a public expected-points file, and checks GitHub for a newer release.
 
 ## Run, test, release
 - Electron 45 (`npm start` or the first `npm test` downloads the binary: since Electron 42 `npm ci` alone does not; `node node_modules/electron/install.js` fetches it explicitly). Node 22.12+.
@@ -30,7 +30,7 @@ league 1330096, keep that league (`loadCfg`, `LEGACY_LEAGUE`). Each user's team 
   writes `build/icon.ico` (16 to 256), `build/icon.png` (1024, the Mac icon), the SVG masters and the top-bar mark `src/renderer/img/mark-*.svg`.
 - Logs and data: `%APPDATA%\fantasy-live\` holds `main.log`, `renderer.log` (console errors), `last.json` (last snapshot, every 30 s),
   `config.json` (+ `config.json.bak`, the previous good settings, never with cookie fields), `feed.json`, `history\*.jsonl`,
-  `accuracy.json` (the market vs ESPN vs actual log, `acclog.js`). The folder name is pinned in main.js so packaged and dev builds share it.
+  `accuracy.json` (the market vs ESPN vs actual log, `acclog.js`), `ep.json` (the last expected-points file read, parsed, `ep.js`). The folder name is pinned in main.js so packaged and dev builds share it.
   Both logs go through `logfile.js`: a repeated line is counted ("(+41 more since …)") instead of written again, and each file is
   capped at 1 MB with one `.1`. A failed request is logged with its cause code (`ENOTFOUND`, `ECONNRESET`, `UND_ERR_CONNECT_TIMEOUT`,
   `HTTP 403` …), tries and elapsed ms; a minute with failures or retries adds one `net 60s:` line per host (ok / failed / retried, p50, max).
@@ -95,6 +95,16 @@ Main process (repo root):
   only: `liveproj.js` (the part of ESPN's projection still to come, so lineups, team totals, the win chance, swap alerts and this week in the
   season sim), free-agent rows on ESPN's number, and ESPN's sacks and takeaways in the D/ST model. `player.proj` stays ESPN's own number and
   market projections are never adjusted (`player.wx` = `{ m, k }` says when a factor was applied). Pure, `test/weather.test.js`.
+- `ep.js` — expected fantasy points ("EP", actual vs expected): ffopportunity's weekly file (one row per player and week with his actual stats and
+  the stats an average player would have produced from the same targets, carries and pass attempts). Only the published data is used, never
+  ffopportunity's code (GPL), and the data is CC BY-SA 4.0: the app names "ffopportunity (ffverse)" wherever a number from it shows. `parse` reads
+  the CSV into a compact store, `find` matches a player to ESPN's by name, then position, then team (never a guess), `weights` / `weeks` score
+  BOTH sides with the league's settings from the same stats (fumbles, return scores and bonuses in neither), `summary` gives points per game
+  for the season and the last 4 games within the last 6 weeks of data, and the flag: `buy` (scoring at least 2.5 a game and 25% under a
+  workload worth 7+) or `hot` (the mirror image). main.js reads the file on its own timer (`loadEp`: every 12 h, kept in `ep.json`, no source
+  dot, a failure is silent) and memoises one summary per player (`epFor`): `player.ep` on roster players, free-agent rows and `faPlayer`,
+  `snap.ep = { thru }`, and per week in the `gamelog` answer (`xp` / `xa`). The file runs about a week behind and has no K or D/ST. It changes
+  no projection: it is shown next to them and always called model output. Pure, `test/ep.test.js`.
 - `mathutil.js` — the shared numeric helpers (`erf`, `Phi`, seeded `rng`, `hash`, `cholesky`) used by `mktproj.js`, `dstproj.js` and main.js. Pure, `test/mathutil.test.js`.
 - `liveproj.js` — the one rule for "projected" points (player and team): points so far + ESPN's projection for the time left, a live D/ST from
   the live D/ST model in `dstproj.js`. ESPN's own team projection is a separate number, always labelled ESPN's. Tested by `test/freeagents.test.js`.
@@ -144,6 +154,9 @@ Renderer (`index.html` loads `theme.js`, `morphdom.js` and one ES-module entry, 
   league's starting slots each player may fill), shown only once every starter and bench player is final. `startsit.js` — the start/sit compare dialog
   ("Compare players" on the Lineups card): two or three of my players who have not kicked off, with ESPN, market, likely range on one scale, market minus
   ESPN and Kalshi lines; its verdict (`gameday.js` `startSit`) is labelled market view and model, and stays silent when a market is thin or the call is close.
+  `xp.js` — the words for `player.ep`: the "Buy low" / "Above workload" chip, the Workload column and "Buy low" filter of the Free agents tab,
+  the "Actual vs expected" card above the game log on a player's page (per-game tiles, a verdict sentence, scored bars with an expected tick per
+  week) and the WORKLOAD line in Compare. "Expected" is always the workload number and "scored" the points from the same stats.
   `wx.js` — the words for `game.wx` / `player.wx`: badges on a game card only for a material condition ("Dome" is named quietly), a caution dot
   before a weather-adjusted "proj" in the lineups (its popover shows ESPN's number and the adjusted one), a chip on free-agent rows, and in
   Compare the study's tiebreaker rule on ESPN's numbers (`gameday.js` `weatherCall`: weather decides only within about 25%, 10% for a roof).
@@ -172,6 +185,9 @@ Renderer (`index.html` loads `theme.js`, `morphdom.js` and one ES-module entry, 
   KXNFLTD, KXNFLRECYDS, KXNFLRSHYDS, KXNFLPASSYDS, KXNFLREC, KXNFLPASSTDS, KXNFLFFPTS (fantasy points on Sleeper full-PPR scoring, not the
   league's: always labelled as such); spread/total `KXNFLSPREAD`, `KXNFLTOTAL`; D/ST model `KXNFLTEAMTOTAL` (per-team ladder), `KXNFLDSTTD` (one market per game, either team); candlesticks `series/{S}/markets/{T}/candlesticks`;
   live game data `milestones?related_event_ticker=…` → `live_data/football_game/milestone/{id}`. Team codes: JAX→JAC, WSH→WAS.
+- ffopportunity expected points (public, CC BY-SA 4.0: the chips, the card and the README name it): one CSV per season, about 4 MB,
+  `github.com/ffverse/ffopportunity/releases/download/latest-data/ep_weekly_{season}.csv` (redirects to GitHub's release storage), read as text
+  through `net.getJSON(…, { text: true })` every 12 hours.
 - Open-Meteo (public, no key, CC BY 4.0: the tooltips name it): `api.open-meteo.com/v1/forecast?latitude=…&longitude=…&hourly=temperature_2m,rain,showers,snowfall,wind_speed_10m`
   (°F, mph, mm, snowfall in cm, unix time), one request for every outdoor game of the scoreboard that is not over.
 - Polymarket Gamma (public): `gamma-api.polymarket.com/events?slug=nfl-{away}-{home}-{YYYY-MM-DD}` (+ `-player-props`); history `data-api.polymarket.com/v2/prices-history?token_id=…` (`start`/`end` epoch seconds at most 15 days apart, or `interval=max`; `bucket_seconds`; the CLOB endpoint was retired, HTTP 410).
