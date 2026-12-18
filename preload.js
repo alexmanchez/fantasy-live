@@ -20,6 +20,8 @@ contextBridge.exposeInMainWorld('fl', {
   faview: () => ipcRenderer.invoke('faview'),
   player: id => ipcRenderer.invoke('player', id),
   history: gid => ipcRenderer.invoke('history', gid),
+  // projhist(id): a player's market projection through the week and the game, { kick, state, pts: [{ t, s, f, mean, lo, hi, a, m, e, x, r }] } (projhist.js)
+  projhist: id => ipcRenderer.invoke('projhist', id),
   login: () => ipcRenderer.invoke('login'),
   logout: () => ipcRenderer.invoke('logout'),
   getCfg: () => ipcRenderer.invoke('cfg:get'),

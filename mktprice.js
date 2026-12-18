@@ -202,7 +202,7 @@ function applyScore(v, g) {
 }
 
 // ---------- Kalshi player props ----------
-const PROP_SERIES = [['KXNFLTD', 'TD'], ['KXNFLRECYDS', 'Rec yds'], ['KXNFLRSHYDS', 'Rush yds'], ['KXNFLPASSYDS', 'Pass yds'], ['KXNFLREC', 'Catches'], ['KXNFLPASSTDS', 'Pass TD'], ['KXNFLFFPTS', 'Fantasy pts']];
+const PROP_SERIES = [['KXNFLTD', 'TD'], ['KXNFLRECYDS', 'Rec yds'], ['KXNFLRSHYDS', 'Rush yds'], ['KXNFLPASSYDS', 'Pass yds'], ['KXNFLREC', 'Catches'], ['KXNFLPASSTDS', 'Pass TD'], ['KXNFLPASSINT', 'INT'], ['KXNFLFFPTS', 'Fantasy pts']];
 const SLEEPER = 'KXNFLFFPTS';   // settles on Sleeper full-PPR scoring, not this league's: never compared with ESPN points
 const BOX_STAT = { KXNFLTD: 'td', KXNFLRECYDS: 'recYds', KXNFLRSHYDS: 'rushYds', KXNFLPASSYDS: 'passYds', KXNFLREC: 'rec', KXNFLPASSTDS: 'passTd' };
 // One Kalshi prop market -> the raw row propsForGame caches. `last` is the real last trade (null when there is none).
@@ -341,7 +341,31 @@ function pmTdFrom(ev) {
   return out;
 }
 // The Polymarket anytime-TD quote as one more "1+" rung on a player's TD ladder (no ticker: there is no Kalshi market behind it).
-const pmTdRung = q => ({ line: '1+', strike: 0.5, bid: q.bid, ask: q.ask, last: null, prev: null, status: 'active', hit: false, miss: false, ticker: null,
+// Polymarket's other player lines: yards, catches and passing touchdowns as "O/U x.5" (several lines per player), and "2+ Touchdowns".
+// Same gate as the anytime-TD price: an open market with a two-sided quote at most 10c wide, and the quote must be for Over / Yes
+// (the first outcome). -> { [norm(name)]: [{ ser (the Kalshi series of the same stat), strike, line ("90+"), bid, ask, vol }] }
+const PM_LINE = { passing_yards: 'KXNFLPASSYDS', rushing_yards: 'KXNFLRSHYDS', receiving_yards: 'KXNFLRECYDS', receptions: 'KXNFLREC', passing_touchdowns: 'KXNFLPASSTDS', two_plus_touchdowns: 'KXNFLTD' };
+function pmLinesFrom(ev) {
+  const out = {};
+  for (const m of (ev && ev.markets) || []) {
+    const ser = PM_LINE[m.sportsMarketType];
+    if (!ser || m.closed || m.active === false || m.acceptingOrders === false) continue;
+    const q = String(m.question || ''), i = q.indexOf(':');
+    if (i < 0) continue;
+    const strike = m.sportsMarketType === 'two_plus_touchdowns' ? 1.5 : num(m.line);
+    if (strike == null || !(strike > 0) || Math.abs(strike * 2 % 2) !== 1) continue;   // half lines only: "O/U 89.5" is "90 or more"
+    let o = m.outcomes;
+    if (typeof o === 'string') { try { o = JSON.parse(o); } catch { o = null; } }
+    if (!Array.isArray(o) || !/^(over|yes)$/i.test(String(o[0]))) continue;
+    const bid = num(m.bestBid), ask = num(m.bestAsk);
+    if (!(bid > 0) || ask == null || !(ask > bid) || ask >= 1 || ask - bid > WIDE + 1e-9) continue;
+    const k = norm(q.slice(0, i));
+    (out[k] || (out[k] = [])).push({ ser, strike, line: (Math.floor(strike) + 1) + '+', bid, ask, vol: Number(m.volumeNum || m.volume || 0) });
+  }
+  return out;
+}
+// One Polymarket quote as a rung of a prop ladder: q = { bid, ask, vol, line?, strike? } (the anytime-TD price when no line is given).
+const pmTdRung = q => ({ line: q.line || '1+', strike: q.strike == null ? 0.5 : q.strike, bid: q.bid, ask: q.ask, last: null, prev: null, status: 'active', hit: false, miss: false, ticker: null,
   venue: 'Polymarket', ...fair({ bid: q.bid, ask: q.ask }), chg: null, chgKind: null, chgBase: '1h', vol: q.vol == null ? null : q.vol, volUnit: 'usd' });
 
 // ---------- chart candles ----------
@@ -367,4 +391,4 @@ function joinHist(long, fine) {
 }
 
 module.exports = { fair, change, withFair, WIDE, WIDE_MAX, kc, num, norm, tickerDay, etDay, kalshiFor, kalshiSide, kmid, isotone, ladderMedian, linesFromEvents, applyScore,
-  PROP_SERIES, propRow, pickProps, marketsOf, outcomeIdx, mapOutcomes, pmGame, pmPick, pmTdFrom, pmTdRung, candle, pmHist, joinHist };
+  PROP_SERIES, propRow, pickProps, marketsOf, outcomeIdx, mapOutcomes, pmGame, pmPick, pmTdFrom, pmTdRung, pmLinesFrom, PM_LINE, candle, pmHist, joinHist };
