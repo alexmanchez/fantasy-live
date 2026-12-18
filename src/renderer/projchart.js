@@ -14,7 +14,7 @@ function load(id, done, live) {
   const c = cache[id] || (cache[id] = { t: 0, v: null, busy: false });
   if (c.busy || Date.now() - c.t < (live ? LIVE_MS : REFRESH_MS) || !window.fl || !window.fl.projhist) return c.v;
   c.busy = true; c.t = Date.now();
-  window.fl.projhist(id).then(v => { c.busy = false; if (v && Array.isArray(v.pts)) { const was = c.v ? c.v.pts.length : -1; c.v = v; if (v.pts.length !== was && done) done();   // the next snapshot (every second in a game) redraws anyway } }, () => { c.busy = false; });
+  window.fl.projhist(id).then(v => { c.busy = false; if (v && Array.isArray(v.pts)) { const was = c.v ? c.v.pts.length : -1; c.v = v; if (v.pts.length !== was && done) done(); } }, () => { c.busy = false; });
   const ks = Object.keys(cache);
   if (ks.length > 60) for (const k of ks) if (String(k) !== String(id) && Date.now() - cache[k].t > 600000) delete cache[k];
   return c.v;
