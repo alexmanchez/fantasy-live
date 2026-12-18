@@ -546,6 +546,19 @@ test('d: tabs are a tablist, the Market tab is called Projections, and the page 
   expectClean(res);
 });
 
+test('projections: "Through the game" charts the selected player with what the number is made of, and "Biggest moves" lists the jumps', () => {
+  const res = run([
+    { send: 'snapshot-full.json' },
+    { click: '#nMarket' },
+    { wait: 600 }, { send: 'snapshot-full.json' },
+    { text: { sel: '#vMarket .pj', includes: ['Through the game', 'Markets to come', 'ESPN to come', 'market projection', 'rebuilt from Kalshi'], notRe: 'undefined|NaN' } },
+    { exists: '#vMarket .pj svg.pj-svg path' },
+    { exists: '#vMarket .pj .pj-bar i' },
+    { text: { sel: '#vMarket', includes: ['Biggest moves'], notRe: 'undefined|NaN' } }
+  ]);
+  expectClean(res);
+});
+
 test('d: Settings is a labelled modal dialog with the celebration and reduce-motion controls, and Reduce motion takes effect', () => {
   const res = run([
     { send: 'snapshot-live.json' },

@@ -65,6 +65,13 @@ Main process (repo root):
   documents the price fields (`p`, `src`, `wide`, `chg`, `chgBase`, `venue`, …). Tested by `test/markets.test.js`.
 - `mktproj.js` — market-implied projections: Kalshi prop ladders → per-stat distributions → correlated Monte Carlo scored with the
   league's settings (mean, P10/P90, quality, coverage). Needs two informative rungs per stat, otherwise that stat uses ESPN. `test/mktproj.test.js`.
+  Interceptions thrown have their own ladder (`passInt`, a negative weight). Polymarket's tight lines (anytime TD, 2+ TD, yards, catches, passing TDs:
+  `mktprice.js` `pmLinesFrom`) are extra rungs of the same stat's ladder; a rung counts by how tight its quote is (`TIGHT`). `parts` = `{ a, m, e }` is the
+  attribution (scored so far, still to come from the markets, still to come from ESPN; they add up to the mean); `projectLite` is the mean without the simulation.
+- `projhist.js` — "Through the game": each roster player's market projection and its `parts` over time. Recorded while the app is open (one point per
+  change, at most every 20 s, kept per week in `history\proj-*.jsonl`), and for the time it was not open rebuilt from Kalshi's batch candlesticks
+  (`markets/candlesticks?market_tickers=…`, at most 100 markets and 10,000 candles a request), mean only, an estimate once a game is in play. Served over
+  IPC `projhist(id)` only when a chart asks (never in the snapshot). Pure, `test/projhist.test.js`.
 - `freeagents.js` — free agents: the ESPN player-pool filter, parsing, and the rows of the Free agents tab (one headline number per player, `src` says
   whether it is market, model, ESPN or final; "vs your starter"). `dstproj.js` — D/ST model: opponent score distribution from Kalshi team totals
   (or spread/total), touchdowns scaled by the game's D/ST-TD market, the rest from ESPN's projected stats, league scoring. Both pure, `test/freeagents.test.js`.
@@ -104,7 +111,7 @@ Main process (repo root):
   `weeklyProj` in main.js: kona_player_info with `filterIds` of the rostered players, every 10 min), else the rest-of-season figure per game.
   A standings row carries the average record (`projW`, shown to one decimal, never rounded to a whole record) and `now` (chance to win this
   week's matchup, playoff odds with a win / with a loss). Pure, tested by `test/season.test.js`.
-- `preload.js` — exposes `window.fl` (onData, refresh, focus, login, logout, getCfg, setCfg, player, gamelog, faopen, faview, mhist, history, drive, gstats, fullscreen, open).
+- `preload.js` — exposes `window.fl` (onData, refresh, focus, login, logout, getCfg, setCfg, player, gamelog, faopen, faview, mhist, history, projhist, drive, gstats, fullscreen, open).
   `faopen(id | null)` opens / closes a free agent's page (`snap.faPlayer`); `faview()` says the Free agents tab or such a page is on screen
   (sent when it comes up and once a minute while it stays up).
   `getCfg` never returns cookies; `setCfg` takes a partial patch and validates it. Every id or URL argument is validated in the main process (`guards.js`).
@@ -122,7 +129,8 @@ Renderer (`index.html` loads `theme.js`, `morphdom.js` and one ES-module entry, 
   it animates only the newest play or a clicked one and its frame loop rests when nothing moves) + `gcplay.js` (pure play reading:
   `kind()`, yard-line and direction helpers, `test/gcplay.test.js`),
   `gstats.js` (the GameCast's tabs: GameCast / Leaders / Team stats / Box score / Scoring; team bars use `--chart-a` away and `--chart-b` home),
-  `markets.js` (game market chart/table, chart modal), `props.js`, `players.js`, `mktview.js` (Projections tab), `freeagents.js` (Free agents tab), `season.js`,
+  `markets.js` (game market chart/table, chart modal), `props.js`, `players.js`, `mktview.js` (Projections tab), `projchart.js` (the "Through the game" card of
+  the Projections tab and the player page: stacked areas for the recorded attribution, a dashed line for rebuilt points, "Biggest moves"), `freeagents.js` (Free agents tab), `season.js`,
   `gameday.js` (pure game-day maths, `test/gameday.test.js`: `swingRows` for "Who swings it" on the model behind `snap.wp`, `wpMove` for the
   ESPN win-chance move under a feed item, `consensus` for the MARKETS row of a game card, `redZone`), `redzone.js` (the red-zone strip under the
   matchup strip and its optional sound, `localStorage` `fl.rzSound`, off by default),
@@ -169,12 +177,12 @@ Renderer (`index.html` loads `theme.js`, `morphdom.js` and one ES-module entry, 
   owner's logs. It is tried only after the primary failed to connect three runs in a row, with one 4 s attempt and no retry, its answer
   must have an `events` array, and main.log says when it is used ("game list now from …") or did not help. Remove it if that line never appears.
   games `events?series_ticker=KXNFLGAME&status=open&with_nested_markets=true`; props `events/{SERIES}-{datepair}` for
-  KXNFLTD, KXNFLRECYDS, KXNFLRSHYDS, KXNFLPASSYDS, KXNFLREC, KXNFLPASSTDS, KXNFLFFPTS (fantasy points on Sleeper full-PPR scoring, not the
+  KXNFLTD, KXNFLRECYDS, KXNFLRSHYDS, KXNFLPASSYDS, KXNFLREC, KXNFLPASSTDS, KXNFLPASSINT, KXNFLFFPTS (fantasy points on Sleeper full-PPR scoring, not the
   league's: always labelled as such); spread/total `KXNFLSPREAD`, `KXNFLTOTAL`; D/ST model `KXNFLTEAMTOTAL` (per-team ladder), `KXNFLDSTTD` (one market per game, either team); candlesticks `series/{S}/markets/{T}/candlesticks`;
   live game data `milestones?related_event_ticker=…` → `live_data/football_game/milestone/{id}`. Team codes: JAX→JAC, WSH→WAS.
 - Open-Meteo (public, no key, CC BY 4.0: the tooltips name it): `api.open-meteo.com/v1/forecast?latitude=…&longitude=…&hourly=temperature_2m,rain,showers,snowfall,wind_speed_10m`
   (°F, mph, mm, snowfall in cm, unix time), one request for every outdoor game of the scoreboard that is not over.
-- Polymarket Gamma (public): `gamma-api.polymarket.com/events?slug=nfl-{away}-{home}-{YYYY-MM-DD}` (+ `-player-props`); history `data-api.polymarket.com/v2/prices-history?token_id=…` (`start`/`end` epoch seconds at most 15 days apart, or `interval=max`; `bucket_seconds`; the CLOB endpoint was retired, HTTP 410).
+- Polymarket Gamma (public): `gamma-api.polymarket.com/events?slug=nfl-{away}-{home}-{YYYY-MM-DD}` (+ `-player-props`: anytime TD, 2+ TD and over/under lines for yards, catches and passing TDs, read only when the quote is at most 10c wide); history `data-api.polymarket.com/v2/prices-history?token_id=…` (`start`/`end` epoch seconds at most 15 days apart, or `interval=max`; `bucket_seconds`; the CLOB endpoint was retired, HTTP 410).
   The game chart (`marketHistory` in main.js) joins an hourly reading since the market opened with a minute-by-minute one for the last hours, for both venues (`MPR.joinHist`); ranges 1H / 3H / 1D / 1W / ALL.
 
 ## Conventions (non-negotiable)

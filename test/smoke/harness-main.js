@@ -41,6 +41,10 @@ const canned = {
     { wk: 2, opp: 'NYG', played: false, fpts: null, proj: 11.2 } ] }),
   mhist: () => Array.from({ length: 30 }, (_, i) => [now - (30 - i) * 60000, 0.4 + i / 200, 0.38 + i / 200, 0.42 + i / 200, 100 + i]),
   player: id => ({ id, name: 'Smoke Player', jersey: '#11', pos: 'Wide Receiver', posAb: 'WR', team: 'Mock Team', teamAb: 'MCK', color: '#0b2265', height: `6' 1"`, weight: '200 lbs', age: 27, status: 'Active', stats: [], statsTitle: '2026 Regular Season Stats' }),
+  // a player's projection through the game (projhist.js): rebuilt points before the app opened, then recorded ones with their attribution
+  projhist: () => ({ kick: now - 3600000, state: 'LIVE', rebuilt: true, pts: [
+    ...Array.from({ length: 6 }, (_, i) => ({ t: now - (30 - i * 4) * 3600000, s: 0, f: 0, mean: 11 + i / 5, r: 1 })),
+    ...Array.from({ length: 12 }, (_, i) => ({ t: now - 3600000 + i * 240000, s: 1, f: i / 24, mean: 12 + i / 3, lo: 8 + i / 3, hi: 17 + i / 3, a: i / 2, m: 10.5 - i / 6, e: 1.5, x: 11.5 + i / 4 })) ] }),
   history: () => ({ kalshi: { away: series(20, i => 0.45 + 0.1 * Math.sin(i / 4)), home: series(20, i => 0.55 - 0.1 * Math.sin(i / 4)) }, pm: { away: [], home: [] } }),
   'cfg:get': () => ({ ...cfg }),
   'cfg:set': c => { Object.assign(cfg, c); return { ...cfg }; }

@@ -12,6 +12,7 @@ import { chanceH, chgH, yesH, noH, volH, itemLabel, itemTitle, isSleeper, settle
 import { termH } from './pop.js';
 import { disNum, DIS_TIP } from './dis.js';
 import { sortRows, nextSort, ariaSort, bandOf, barPos, tdRung, yardsItem, gameWord } from './boards.js';
+import { projCard } from './projchart.js';
 
 /* ---------- players page ---------- */
 export const bios = {};
@@ -257,6 +258,7 @@ async function renderPlayer(el, p) {
       <div class="card pp-game">${g ? gamecast(g, 'p') : '<div class="mut">No game this week.</div>'}</div>
     </div>
     ${isDst && (isFa || p.model || p.liveModel) ? `<h2 class="side-h pv-sec">D/ST model <span class="mut sm">this week's projection and the Kalshi prices behind it</span></h2>${dstModelH(p)}` : ''}
+    ${projCard(p, () => { if (selPlayer === p.id) renderPlayers(); }, S.t)}
     ${vsEspnH(p)}
     <h2 class="side-h pv-sec">Kalshi props <span class="mut sm">select a line for its price chart</span></h2>
     ${skipLine(p)}
