@@ -446,6 +446,8 @@ tr.clk2:hover td{background:var(--row-hov)}
 
 .tabs{flex-wrap:wrap;gap:4px}
 .tabs .seg{border:1px solid var(--ctl)}
+/* game tabs: a game none of this matchup's players is in has no outline until it is picked */
+#market .tabs .seg.oth:not(.on){border-color:transparent}
 .tabs-wk{margin-bottom:10px}
 .prop{display:inline-flex;align-items:center;gap:5px;font-size:12px;padding:5px 9px;border-radius:8px;background:var(--card2);border:1px solid var(--ctl);font-variant-numeric:tabular-nums;cursor:default}
 .hit{color:var(--up-mark);font-weight:700}
