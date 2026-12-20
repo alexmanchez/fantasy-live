@@ -85,8 +85,16 @@ async function step(win, st) {
   if (st.fail) { failing.clear(); for (const ch of st.fail) failing.add(ch); return null; }
   if (st.calls) { const got = calls[st.calls.ch] || 0; return got === st.calls.n ? null : `${st.calls.ch}: ${got} calls, wanted ${st.calls.n}`; }
   if (st.size) {   // resize the window's content area to "WxH" (the page zoom of large windows follows, see preload.js)
-    const [w, h] = st.size.split('x').map(Number); win.setContentSize(w, h); await sleep(500);
-    const got = await js(win, `[Math.round(innerWidth * (window.devicePixelRatio || 1)), Math.round(innerHeight * (window.devicePixelRatio || 1))]`);
+    // The page learns its new size some time after the call (longer on a loaded CI runner): wait for it instead of a fixed pause, and ask
+    // again along the way, since a resize requested while the previous one is still landing can be dropped.
+    const [w, h] = st.size.split('x').map(Number); let got = null;
+    for (let i = 0; i < 24; i++) {
+      if (i % 8 === 0) win.setContentSize(w, h);
+      await sleep(250);
+      got = await js(win, `[Math.round(innerWidth * (window.devicePixelRatio || 1)), Math.round(innerHeight * (window.devicePixelRatio || 1))]`);
+      if (Math.abs(got[0] - w) <= 20) break;
+    }
+    await sleep(250);   // let the layout settle at the new size
     return Math.abs(got[0] - w) <= 20 ? null : `size: wanted ${st.size}, got ${got.join('x')}`;
   }
   if (st.theme) {
