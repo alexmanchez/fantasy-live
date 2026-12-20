@@ -137,7 +137,8 @@ function track(g, K) {
   return s;
 }
 // Kalshi's live feed, but only when it is fresh (updated within 20 s of this snapshot), not behind ESPN's game clock and not older than ESPN's
-// own numbers: never a lower score total than ESPN's, ESPN's down and distance at an equal clock, and otherwise whichever source changed last.
+// own numbers: never a lower score total than ESPN's, ESPN's down and distance at an equal clock (also when Kalshi has none there),
+// and otherwise whichever source changed last.
 function freshK(g) {
   const K = g.klive;
   if (!K || K.away == null || K.home == null || g.state !== 'in' || !S) return null;
@@ -154,6 +155,9 @@ function freshK(g) {
   const ed = ddOf(g.sit && g.sit.dd), kd = K.down ? K.down + '&' + (K.goal ? 'goal' : K.yfd) : '';
   const ddDiff = !!ed && !!kd && ed !== kd;
   if (sameClk && ddDiff) return null;
+  // Kalshi blanks its situation during a stoppage (timeout, end of a quarter) while ESPN still has the down: at the same clock and score
+  // that down is current, so the card is ESPN's. After a score the two differ in score or ESPN has no down either, so this never applies.
+  if (sameClk && ed && !kd && K.away === ea && K.home === eh) return null;
   if (s && (K.away !== ea || K.home !== eh || ddDiff) && s.te >= s.tk) return null;
   return K;
 }
