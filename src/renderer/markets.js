@@ -35,7 +35,12 @@ export const chanceTxt = o => { const q = fairOf(o); return q.p == null ? '–' 
 // Change in points and its baseline: always the snapshot's chg (the one change rule, mktprice.change), never recomputed here, so a chip
 // and its ladder row can not disagree. Kalshi's baseline (chgBase 'prevClose') is its price of 24 hours ago. The chip's suffix is the short
 // baseline ("▲3 24h", it fits a game card column); its popover and the chip's title say it in full.
-const CHG_BASE = { prevClose: ['24 hours ago', '24h', 'The change in points vs the price of 24 hours ago'], '1h': ['1 hour ago', '1h', 'The change in points in the last hour'] };
+// A Kalshi prop whose game has started is measured against its price at kickoff instead (chgBase 'kickoff', mktprice.pickProps).
+const CHG_BASE = { prevClose: ['24 hours ago', '24h', 'The change in points vs the price of 24 hours ago'], '1h': ['1 hour ago', '1h', 'The change in points in the last hour'],
+  kickoff: ['kickoff', 'vs kickoff', 'The change in points since kickoff'] };
+// The words for a prop ladder's Change column: [short label, tooltip]. One baseline per ladder: its Kalshi rungs all carry the same chgBase.
+export const chgCol = it => (((it && it.ladder) || []).some(r => r.chgBase === 'kickoff') ? ['vs kickoff', 'Change in points since kickoff (Kalshi\'s price in the last minutes before the game started). A line with no price at kickoff shows none.']
+  : ['24h', 'Change in points vs 24 hours ago. Once the game starts this becomes the change since kickoff.']);
 const CHG_KIND = { quote: ' (midpoint vs midpoint)', trade: ' (last trade vs last trade)' };
 export function chgPts(o) { return o ? chgRound(o.chg) : null; }
 export function chgH(o, opt = {}) {
@@ -45,7 +50,7 @@ export function chgH(o, opt = {}) {
   const t = `${d > 0 ? '+' : '−'}${Math.abs(d)} pts vs ${b[0]}${CHG_KIND[o.chgKind] || ''}`;
   return `<span class="chg ${d > 0 ? 'up' : 'dn'}" title="${t}">${d > 0 ? '▲' : '▼'}${Math.abs(d)}${opt.sfx ? termH(b[1], b[2], 'cb') : ''}</span>`;
 }
-export const chgName = o => ((o && o.chgBase) === '1h' ? '1 hour ago' : '24 hours ago');
+export const chgName = o => (CHG_BASE[o && o.chgBase] || CHG_BASE.prevClose)[0];
 // Tradeable prices are asks in cents: Yes ask is the book's ask; No ask is the No book's ask (1 minus the Yes bid). No ask or no bid: none.
 export function yesCents(o) {
   const a = o && o.ask;
@@ -238,7 +243,7 @@ function ladderOf(tk) {
 function ladderTable(it, tk) {
   const sl = isSleeper(it);
   return `<div class="mlad"><div class="sm mut" style="margin:10px 0 4px"><b${sl ? ` title="${SLEEPER_TIP}"` : ''}>${esc(itemLabel(it))}</b> ladder · ${sl ? esc(SLEEPER_TIP) : 'chance and the price to buy Yes or No now'} ${ageH(it.asOf, S && S.t)}</div>
-    <table class="sm ladt"><thead><tr><th>Line</th><th class="r">Chance</th><th class="r">${termH('Change', 'vs 24 hours ago for Kalshi, 1 hour ago for Polymarket')}</th><th class="r">Yes ask</th><th class="r">No ask</th><th class="r">Venue</th></tr></thead><tbody>
+    <table class="sm ladt"><thead><tr><th>Line</th><th class="r">Chance</th><th class="r">${termH('Change', chgCol(it)[1])} <span class="dim">${chgCol(it)[0]}</span></th><th class="r">Yes ask</th><th class="r">No ask</th><th class="r">Venue</th></tr></thead><tbody>
     ${it.ladder.map(m => { const off = settledRung(m); return `<tr class="${m.ticker === tk ? 'cur' : ''}"><td><b>${esc(m.line)}</b></td><td class="r">${chanceH(m)}</td><td class="r">${chgH(m, { off })}</td><td class="r">${yesH(m, off)}</td><td class="r">${noH(m, off)}</td><td class="r mut">${esc(m.venue || 'Kalshi')}</td></tr>`; }).join('')}
     </tbody></table></div>`;
 }

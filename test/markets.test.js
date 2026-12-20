@@ -366,3 +366,24 @@ test('joinHist: the long reading up to where the fine one begins, then the fine 
   assert.deepStrictEqual(M.joinHist(long, fine), [[1, 0.1], [5, 0.25], [6, 0.26]]);
   assert.deepStrictEqual(M.joinHist(long, []), long); assert.deepStrictEqual(M.joinHist(null, fine), fine); assert.deepStrictEqual(M.joinHist(), []);
 });
+
+test('pickProps: a started game measures its props against kickoff, like with like; before kickoff it stays 24 hours', () => {
+  const mk = [row('A Back', 'DAL', 'KXNFLRECYDS', '40+', 39.5, { ticker: 'KXNFLRECYDS-X-40', last: 0.5, prev: 0.6, bid: 0.40, ask: 0.44, prevBid: 0.58, prevAsk: 0.62 }),
+    row('A Back', 'DAL', 'KXNFLRECYDS', '60+', 59.5, { ticker: 'KXNFLRECYDS-X-60', last: 0.2, prev: 0.3, bid: 0.18, ask: 0.22, prevBid: 0.28, prevAsk: 0.32 })];
+  const base = { [mk[0].ticker]: { bid: 0.50, ask: 0.54, last: 0.5 }, [mk[1].ticker]: null };
+  const live = M.pickProps(mk, P('A Back', 'DAL', { g: { ab: 'DAL', state: 'LIVE' } }), base)[0];
+  assert.strictEqual(live.ladder[0].chgBase, 'kickoff'); near(live.ladder[0].chg, -0.10); assert.strictEqual(live.ladder[0].chgKind, 'quote');
+  assert.strictEqual(live.ladder[1].chgBase, 'kickoff'); assert.strictEqual(live.ladder[1].chg, null);   // no kickoff price: none, never the 24 hour number
+  assert.strictEqual(live.main.chgBase, 'kickoff');
+  const pre = M.pickProps(mk, P('A Back', 'DAL'), base)[0];
+  assert.strictEqual(pre.ladder[0].chgBase, 'prevClose'); near(pre.ladder[0].chg, -0.18);
+  const none = M.pickProps(mk, P('A Back', 'DAL', { g: { ab: 'DAL', state: 'LIVE' } }), {})[0];   // kickoff prices not read yet
+  assert.strictEqual(none.ladder[0].chgBase, 'prevClose'); near(none.ladder[0].chg, -0.18);
+});
+
+test('kickBase: the last candle that ended by kickoff, per ticker; a market without a price is left out', () => {
+  const c = (ts, bid, ask, close) => ({ end_period_ts: ts, yes_bid: { close_dollars: bid }, yes_ask: { close_dollars: ask }, price: close ? { close_dollars: close } : { previous_dollars: '0.3000' } });
+  const d = { markets: [{ market_ticker: 'KXA-1', candlesticks: [c(940, '0.40', '0.44'), c(1000, '0.50', '0.54', '0.5200'), c(1200, '0.90', '0.94')] }, { market_ticker: 'KXA-2', candlesticks: [] }, { market_ticker: 'KXA-3', candlesticks: [{ end_period_ts: 990 }] }] };
+  assert.deepStrictEqual(M.kickBase(d, 1000 * 1000), { 'KXA-1': { bid: 0.5, ask: 0.54, last: 0.52 } });
+  assert.deepStrictEqual(M.kickBase(null, 1), {});
+});

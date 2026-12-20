@@ -27,7 +27,7 @@ export function renderProps() {
   if (!P) { setH(el, ''); return; }
   const who = viewingOther(S) ? `${esc(S.me.name)}'s starters` : 'Your starters';
   const all = [...P.me, ...P.op], sleeper = all.some(p => itemsOf(p).some(isSleeper));
-  setH(el, `<div class="h"><span>Player props · Kalshi</span><span class="sm hsub">Chance = fair price · ▲▼ = a move of more than ${CHIP_MOVE} pts vs 24h ago · click a prop for its ladder</span></div>
+  setH(el, `<div class="h"><span>Player props · Kalshi</span><span class="sm hsub">Chance = fair price · ▲▼ = a move of more than ${CHIP_MOVE} pts since kickoff (vs 24h ago before it) · click a prop for its ladder</span></div>
     ${P.me.length ? `<div class="sub-h cme">${who}</div><table class="pr">${propRows(P.me)}</table>` : `<div class="mut">No Kalshi props listed for ${viewingOther(S) ? `${esc(S.me.name)}'s` : 'your'} starters right now.</div>`}
     ${P.op.length ? `<div class="sub-h copp" style="margin-top:12px">${esc(S.op.name)}</div><table class="pr">${propRows(P.op)}</table>` : ''}
     ${sleeper ? `<div class="sm mut pfoot">${esc(SLEEPER_NOTE)}</div>` : ''}`);
