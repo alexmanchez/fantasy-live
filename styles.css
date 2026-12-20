@@ -676,12 +676,14 @@ tr.clk2:hover td{background:var(--row-hov)}
 .gcopt{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:6px 8px;margin:6px 0 2px}
 .gckey{display:flex;flex-wrap:wrap;gap:4px 12px;margin-right:auto;font-size:12px;color:var(--mut)}
 .gckey span{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
-.gckey i{display:inline-block;width:20px;height:0;border-top:4px solid var(--tx);border-radius:2px}
-.gckey i.pa{border-top-style:dashed;border-radius:0}
-.gckey i.pe{border-top:4px dotted #e0b400}
-.gckey i.ki{border-top:3px dotted var(--mut)}
-.gckey i.lo{border-top-color:#ff4d4d}
-.gckey i.sc{border-top-color:var(--gold)}
+/* each swatch is a chip of turf with the line as it is drawn on the field (colours fixed, same in both themes: TRAIL in gcengine.js) */
+.gckey i{display:inline-block;position:relative;width:28px;height:12px;border-radius:3px;background:#1d5c33}
+.gckey i::after{content:"";position:absolute;left:4px;right:4px;top:4px;border-top:4px solid #fff;border-radius:2px}
+.gckey i.pa::after{border-top:4px dashed #6fd8ff;border-radius:0}
+.gckey i.pe::after{border-top:4px dotted #ffd400}
+.gckey i.ki::after{top:5px;border-top:3px dotted #fff}
+.gckey i.lo::after{border-top-color:#ff4d4d}
+.gckey i.sc::after{border-top-color:#f5c542}
 .gcopt .seg{border:1px solid var(--ctl)}
 .gcast.arc .bfn{font:400 26px/1.3 "Press Start 2P",var(--num)}
 .gcast.arc .bft .ab{font:400 12px/1.6 "Press Start 2P",var(--num)}
