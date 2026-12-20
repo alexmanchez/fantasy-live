@@ -423,6 +423,26 @@ async function propsForGame(suffix, ttl = 60000) {
   return v;
 }
 
+// ---------- Kalshi prop prices at kickoff (the baseline of a live prop's change) ----------
+// kickC[suffix] = { map: { [ticker]: { bid, ask, last } | null }, busy, retryAt, t }. A kickoff price never changes, so a ticker is asked for
+// once (null = Kalshi had no book for it in the two hours before kickoff): one batch request of up to 50 tickers, minute candles of the
+// two hours before kickoff, started from the tick and never awaited. Asked only for the rungs of rostered players, from two minutes after kickoff.
+const kickC = {};
+function kickBaseCached(suffix, kickMs, tickers) {
+  const now = Date.now(), c = kickC[suffix] || (kickC[suffix] = { map: {}, busy: false, retryAt: 0, t: now });
+  c.t = now;
+  if (c.busy || now < c.retryAt || !(kickMs > 0) || now < kickMs + 120000) return c.map;
+  const want = [...new Set(tickers)].filter(t => !(t in c.map) && G.okTicker(t)).slice(0, 50);
+  if (!want.length) return c.map;
+  c.busy = true;
+  const k = Math.floor(kickMs / 1000);
+  getJSON(`https://api.elections.kalshi.com/trade-api/v2/markets/candlesticks?market_tickers=${want.join(',')}&start_ts=${k - 7200}&end_ts=${k}&period_interval=1`, {}, 12000)
+    .then(d => { if (!d || !Array.isArray(d.markets)) throw new Error('no markets'); const got = MPR.kickBase(d, kickMs); for (const t of want) c.map[t] = got[t] || null; })
+    .catch(e => { c.retryAt = Date.now() + ((e && e.retryInMs) || 60000); })
+    .finally(() => { c.busy = false; });
+  return c.map;
+}
+
 // ---------- Polymarket player props (anytime TD only) ----------
 // Props sit in a separate event: <game slug>-player-props. Books are thin, so we only keep
 // anytime-TD markets with a real, tight two-sided quote (bid > 0, spread <= 10c).
@@ -1385,7 +1405,7 @@ const watchOnline = () => { const on = online(); if (on && !wasOnline) wake('bac
 // Nothing here is persisted. Every cache is bounded by one of three rules, applied every 10 minutes:
 //   per NFL game (keyed by ESPN event id): boxCache, statsCache, driveCache, drivesCache, kliveCache, histCache, pmCache, playRing
 //       -> dropped once the game is no longer on the scoreboard (at most one week of games, about 16);
-//   per Kalshi event / Polymarket slug: lineCache, propCache, dstMkt, pmPropCache, msCache
+//   per Kalshi event / Polymarket slug: lineCache, propCache, kickC (kickoff prices of the rostered players' rungs), dstMkt, pmPropCache, msCache
 //       -> dropped when not asked for in CACHE_IDLE_MS (anything still shown is asked for at least every 5 minutes);
 //   per player or ticker the user opened: bioCache, logCache, mhCache
 //       -> dropped when older than CACHE_IDLE_MS / 10 minutes, and never more than CACHE_MAX_N entries.
@@ -1404,7 +1424,7 @@ function sweepCaches() {
     const on = new Set(nflC.v.map(g => String(g.id)));
     for (const o of [boxCache, statsCache, driveCache, drivesCache, kliveCache, histCache, pmCache, playRing]) for (const k in o) if (!on.has(k)) delete o[k];
   }
-  for (const o of [lineCache, propCache, dstMkt, pmPropCache, msCache]) idle(o, CACHE_IDLE_MS);
+  for (const o of [lineCache, propCache, kickC, dstMkt, pmPropCache, msCache]) idle(o, CACHE_IDLE_MS);
   idle(wxC, 2 * 86400000);
   idle(bioCache, CACHE_IDLE_MS); idle(logCache, 600000); idle(mhCache, 600000);
   for (const o of [bioCache, logCache, mhCache]) cap(o, CACHE_MAX_N);
@@ -1669,7 +1689,16 @@ async function buildSnapshot() {
     const mk = {};
     for (const g of propGames) { const v = propsCached(g.kalshi.suffix, g.state === 'in'); if (v) mk[g.kalshi.suffix] = v; }
     snap.propsById = {};
-    for (const p of roster) { const g = gOf(p); if (g && g.kalshi && mk[g.kalshi.suffix]) { const it = pickProps(mk[g.kalshi.suffix], p); if (it.length) snap.propsById[p.id] = it; } }
+    // once a game has started its props are measured against their kickoff price (kickBaseCached), before that against 24 hours ago
+    const kbOf = {}, kbWant = {};
+    for (const p of roster) {
+      const g = gOf(p); if (!g || !g.kalshi || !mk[g.kalshi.suffix]) continue;
+      const k = g.kalshi.suffix, on = g.state !== 'pre';
+      if (on && !(k in kbOf)) { kbOf[k] = (kickC[k] && kickC[k].map) || {}; kbWant[k] = { g, tk: [] }; }
+      const it = pickProps(mk[k], p, on ? kbOf[k] : null); if (it.length) snap.propsById[p.id] = it;
+      if (on) for (const i of it) for (const r of i.ladder) if (r.ticker && r.status === 'active' && !(r.ticker in kbOf[k])) kbWant[k].tk.push(r.ticker);
+    }
+    for (const k in kbWant) if (kbWant[k].tk.length || kickC[k]) kickBaseCached(k, new Date(kbWant[k].g.date).getTime(), kbWant[k].tk);
     // Polymarket anytime-TD: added as a second '1+' rung on the TD ladder (the engine averages same-line rungs)
     const pmp = {};
     for (const g of propGames.concat(allGames)) if (g.pm && g.pm.slug && !pmp[g.id]) pmp[g.id] = pmPropsCached(g.pm.slug, g.state === 'in') || {};

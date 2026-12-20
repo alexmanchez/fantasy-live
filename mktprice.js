@@ -15,7 +15,7 @@
 // MARKET CONTRACT (fields added by the market-correctness package; nothing is removed or renamed):
 //   price objects (Kalshi game sides, prop rungs, Polymarket TD rungs): p (fair price 0..1 or null), src ('mid'|'last'|'ask'|'bid'; prop rungs
 //     also 'settled'|'box' once resolved; 'ask'/'bid' = the clamp boundary, a quote and not a trade), wide (mid of a book 10c to 30c wide), chg (p minus baseline, or null), chgBase
-//     ('prevClose' Kalshi, '1h' Polymarket), venue ('Kalshi'|'Polymarket'; Polymarket rungs have ticker null), volUnit ('contracts'|'usd').
+//     ('prevClose' Kalshi, '1h' Polymarket, 'kickoff' the rungs of a Kalshi prop whose game has started: see pickProps), venue ('Kalshi'|'Polymarket'; Polymarket rungs have ticker null), volUnit ('contracts'|'usd').
 //     Existing last/bid/ask/prev/vol/... stay; `last` is now the real last trade (null when none), not a mid stand-in.
 //     December 2026, the one change rule (change()): Kalshi chg is quote vs quote (midpoint now minus the midpoint of Kalshi's book 24 hours ago,
 //     prevBid/prevAsk) or trade vs trade (last trade, clamped into today's quote, minus the last trade 24 hours ago, prev); chgKind says which
@@ -236,7 +236,10 @@ function marketsOf(markets, p) {
   return c;
 }
 // "Hit" means the market settled yes, or the game has started and the box score already meets the strike. A 99c price is not a hit.
-function pickProps(markets, p) {
+// base (optional): the kickoff prices of this game's rungs, { [ticker]: { bid, ask, last } | null } (kickBase()). Once the game has started
+// and at least one rung of an item has a kickoff price, the whole item is measured against kickoff (chgBase 'kickoff'; a rung without a
+// kickoff price has chg null, never a 24 hour number in the same column). Before kickoff, or without any kickoff price, it stays 24 hours.
+function pickProps(markets, p, base) {
   const started = !!p.g && (p.g.state === 'LIVE' || p.g.state === 'FINAL'), box = p.box || null;
   const mine = marketsOf(markets, p);
   const items = [];
@@ -244,6 +247,7 @@ function pickProps(markets, p) {
     const ms = mine.filter(m => m.ser === ser).sort((a, b) => (a.strike || 0) - (b.strike || 0));
     if (!ms.length) continue;
     const sleeper = ser === SLEEPER;
+    const kb = started && base && ms.some(m => base[m.ticker]) ? base : null, chgBase = kb ? 'kickoff' : 'prevClose';
     const ladder = ms.map(m => {
       const fin = isFinal(m), f = fair(m), t = strikeOf(m), bs = BOX_STAT[ser];
       const boxHit = !sleeper && started && !!box && !!bs && t != null && box[bs] != null && box[bs] >= t;
@@ -251,9 +255,11 @@ function pickProps(markets, p) {
       const boxMiss = !sleeper && ser !== 'KXNFLTD' && !boxHit && p.g && p.g.state === 'FINAL' && !!box && !!bs && t != null && (box[bs] == null ? 0 : box[bs]) < t;   // final game, strike not reached
       const hit = (fin && m.result === 'yes') || boxHit, miss = (fin && m.result === 'no') || (boxMiss && !(fin && m.result === 'yes'));
       const r = fin && (m.result === 'yes' || m.result === 'no') ? { p: m.result === 'yes' ? 1 : 0, src: 'settled', wide: false } : boxHit ? { p: 1, src: 'box', wide: false } : boxMiss ? { p: 0, src: 'box', wide: false } : f;
-      const c = r === f ? change(m, f) : { chg: null, chgKind: null };   // a settled or box-decided rung has no change
+      const k0 = kb && kb[m.ticker];
+      const c = r !== f || (kb && !k0) ? { chg: null, chgKind: null }   // a settled or box-decided rung has no change
+        : kb ? change({ ...m, prevBid: k0.bid, prevAsk: k0.ask, prev: k0.last }, f) : change(m, f);
       return { line: m.line, strike: m.strike, last: m.last, prev: m.prev, ask: m.ask, bid: m.bid, status: m.status, hit, miss, ticker: m.ticker,
-        venue: 'Kalshi', p: r.p, src: r.src, wide: r.wide, chg: c.chg, chgKind: c.chgKind, chgBase: 'prevClose', vol: m.vol == null ? null : m.vol, volUnit: 'contracts', asOf: m.asOf == null ? null : m.asOf, ...(sleeper ? { scoring: 'sleeper-ppr' } : {}) };
+        venue: 'Kalshi', p: r.p, src: r.src, wide: r.wide, chg: c.chg, chgKind: c.chgKind, chgBase, vol: m.vol == null ? null : m.vol, volUnit: 'contracts', asOf: m.asOf == null ? null : m.asOf, ...(sleeper ? { scoring: 'sleeper-ppr' } : {}) };
     });
     const open = ladder.filter(r => r.status === 'active' && !r.hit && !r.miss && r.p != null);
     const tight = open.filter(r => r.src === 'mid' && !r.wide);
@@ -354,6 +360,20 @@ function candle(x) {
   return !isFinite(ts) || f.p == null || !isFinite(f.p) ? null : [ts, f.p, bid, ask, num(x.volume_fp), last, f.src];
 }
 
+// Kickoff prices from Kalshi's batch candlesticks (GET markets/candlesticks?market_tickers=a,b: { markets: [{ market_ticker, candlesticks }] },
+// at most 100 tickers): per ticker the book and last trade of the last candle that ended by kickoff. { [ticker]: { bid, ask, last } }.
+function kickBase(d, kickMs) {
+  const out = {};
+  for (const m of (d && Array.isArray(d.markets) ? d.markets : [])) {
+    const cs = (m && Array.isArray(m.candlesticks) ? m.candlesticks : []).filter(x => x && Number(x.end_period_ts) * 1000 <= kickMs + 60000);
+    const x = cs.sort((a, b) => Number(a.end_period_ts) - Number(b.end_period_ts))[cs.length - 1];
+    if (!x || !m.market_ticker) continue;
+    const pr = x.price || {}, b = { bid: num(x.yes_bid && x.yes_bid.close_dollars), ask: num(x.yes_ask && x.yes_ask.close_dollars), last: num(pr.close_dollars != null ? pr.close_dollars : pr.previous_dollars) };
+    if (fair(b).p != null) out[m.market_ticker] = b;
+  }
+  return out;
+}
+
 // Polymarket price history (data-api v2): { data: [{ timestamp (s), price, resolution_seconds }] } -> [[ms, p]], oldest first.
 function pmHist(d) {
   return ((d && Array.isArray(d.data) ? d.data : [])).map(x => [Number(x && x.timestamp) * 1000, num(x && x.price)])
@@ -367,4 +387,4 @@ function joinHist(long, fine) {
 }
 
 module.exports = { fair, change, withFair, WIDE, WIDE_MAX, kc, num, norm, tickerDay, etDay, kalshiFor, kalshiSide, kmid, isotone, ladderMedian, linesFromEvents, applyScore,
-  PROP_SERIES, propRow, pickProps, marketsOf, outcomeIdx, mapOutcomes, pmGame, pmPick, pmTdFrom, pmTdRung, candle, pmHist, joinHist };
+  PROP_SERIES, propRow, pickProps, marketsOf, outcomeIdx, mapOutcomes, pmGame, pmPick, pmTdFrom, pmTdRung, candle, kickBase, pmHist, joinHist };
