@@ -126,7 +126,7 @@ Renderer (`index.html` loads `theme.js`, `morphdom.js` and one ES-module entry, 
   `gameday.js` (pure game-day maths, `test/gameday.test.js`: `swingRows` for "Who swings it" on the model behind `snap.wp`, `wpMove` for the
   ESPN win-chance move under a feed item, `consensus` for the MARKETS row of a game card, `redZone`), `redzone.js` (the red-zone strip under the
   matchup strip and its optional sound, `localStorage` `fl.rzSound`, off by default),
-  `feed.js` (point updates + bottom ticker), `celebrations.js`, `layout.js` (drag-and-drop), `settings.js`, `onboarding.js`
+  `feed.js` (point updates + bottom ticker), `celebrations.js` (the sunset card: the scorer's ESPN headshot on his team's jersey, a helmet when there is no face) + `jerseys.js` (the 32 home jerseys as body / number / trim colours, pure, `test/jerseys.test.js`), `layout.js` (drag-and-drop), `settings.js`, `onboarding.js`
   (welcome panel with the league box, team picker, banner, tour), `leagueid.js` (what the league box accepts, pure, `test/leagueid.test.js`), `status.js` (per-source status dots), `dialog.js` (shared modal behaviour),
   `dis.js` (the words and chips for `player.dis`, the lineup advice from the market and the `snap.acc` scorecard; used by the Projections tab, Free agents and Matchup),
   `pop.js` (click/focus popovers for term explanations; `tableH` for one that is a small table, as behind "proj" in the lineups and "Projected" in the scorebug), `a11y.js` (keyboard: Enter/Space on role=button, arrow keys on the view tablist

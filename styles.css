@@ -581,26 +581,39 @@ tr.clk2:hover td{background:var(--row-hov)}
 /* touchdown celebration (its colours are fixed in both themes) */
 .celeb{position:fixed;inset:0;z-index:50;display:grid;place-items:center;cursor:pointer;animation:cIn .35s ease-out}
 .celeb.out{animation:cOut .45s ease-in forwards}
-.celeb .cbg{position:absolute;inset:0;background:radial-gradient(circle at 50% 45%,rgba(0,194,122,.35),rgba(5,8,6,.88) 60%)}
-.celeb.bad .cbg{background:radial-gradient(circle at 50% 45%,rgba(255,77,121,.28),rgba(8,5,6,.88) 60%)}
-.ccard{position:relative;width:min(520px,92vw);background:linear-gradient(180deg,#1fbf4a,#0f8a35);border-radius:22px;padding:18px;box-shadow:0 30px 80px rgba(0,0,0,.6);animation:cPop .6s cubic-bezier(.2,1.6,.4,1)}
-.celeb.bad .ccard{background:linear-gradient(180deg,#8a1f35,#5a1222)}
-.cpts{display:flex;gap:16px;align-items:center;background:rgba(255,255,255,.12);border-radius:14px;padding:12px 16px;color:#fff}
-.cpts div{display:flex;flex-direction:column;align-items:center;padding-right:16px;border-right:1px solid rgba(255,255,255,.35)}
-.cpts b{font:800 38px/1 var(--num)}
+.celeb .cbg{position:absolute;inset:0;background:radial-gradient(circle at 50% 45%,rgba(255,90,60,.30),rgba(5,6,18,.9) 62%)}
+.celeb.bad .cbg{background:radial-gradient(circle at 50% 45%,rgba(255,77,121,.22),rgba(8,5,6,.9) 60%)}
+.ccard{position:relative;width:min(520px,92vw,66vh);background:#0a1030;border:2px solid #00f0ff;border-radius:22px;overflow:hidden;box-shadow:0 0 0 2px #0a1030,0 0 0 4px #ff1a8b,0 30px 80px rgba(0,0,0,.65);animation:cPop .5s cubic-bezier(.2,1.6,.4,1)}
+.celeb.bad .ccard{border-color:#8a93a8;box-shadow:0 0 0 2px #0a1030,0 0 0 4px #5a1222,0 30px 80px rgba(0,0,0,.65)}
+.cstage{position:relative;aspect-ratio:520/430;overflow:hidden;container-type:inline-size}
+.cstage svg{position:absolute;inset:0;width:100%;height:100%;display:block}
+.cfig svg{filter:drop-shadow(0 0 1.2cqw rgba(255,255,255,.4))}
+.celeb.bad .cscene{filter:saturate(.45) brightness(.8)}
+.csun{transform-box:view-box;transform-origin:260px 292px;animation:sunUp .9s ease-out both}
+.cstreaks{transform-box:view-box;transform-origin:260px 300px;animation:burst .45s 1s cubic-bezier(.2,1.5,.4,1) both}
+.celeb.bad .cstreaks{display:none}
+.clogo{position:absolute;z-index:4;left:3cqw;top:3cqw;width:19cqw;height:19cqw;object-fit:contain;filter:drop-shadow(0 2px 0 #fff) drop-shadow(0 4px 10px rgba(0,0,0,.6));animation:slam .4s 1.3s cubic-bezier(.2,1.8,.4,1) both}
+/* the player starts as a dark shape against the sun, then the lights come on and the arms go up */
+.cfig{position:absolute;inset:0;z-index:2;animation:figLit .55s .4s ease-out both,bob 1s 1.6s ease-in-out infinite alternate}
+.carm{transform-box:view-box;animation:armUp .5s .45s cubic-bezier(.3,1.4,.5,1) both}
+.carm.l{transform-origin:186px 236px;--a:-152deg}
+.carm.r{transform-origin:334px 236px;--a:152deg}
+.chelm{display:none}
+.celeb.nohead .chelm{display:inline}
+/* ESPN's headshot is 600 x 436 with the face in the middle: only the face is kept, the collar of the jersey covers the neck */
+.chead{position:absolute;left:21.2cqw;top:11.2cqw;width:57.6cqw;height:41.9cqw;object-fit:cover;clip-path:ellipse(15.5% 37% at 50% 43%)}
+.cswoosh{z-index:3;transform-origin:10% 95%;animation:swoosh .35s 1.25s ease-out both}
+.cword{position:absolute;z-index:4;left:0;right:0;bottom:4.5cqw;text-align:center;white-space:nowrap;font:400 13.4cqw/1 'Knewave','Barlow Condensed','Impact',sans-serif;letter-spacing:.01em;color:#fff6e0;text-shadow:.5cqw .5cqw 0 #070b22,-.4cqw -.4cqw 0 #070b22,.4cqw -.4cqw 0 #070b22,-.4cqw .4cqw 0 #070b22,1.3cqw 1.5cqw 0 rgba(0,0,0,.45);transform:rotate(-6deg)}
+.cword.long{font-size:12.2cqw}
+.cword span{display:inline-block;animation:slam .45s cubic-bezier(.2,1.8,.4,1) both}
+.celeb.bad .cword{font-size:11cqw;color:#ffd0da}
+.cpts{display:flex;gap:16px;align-items:center;margin:12px 16px 8px;background:rgba(255,255,255,.08);border-radius:12px;padding:10px 14px;color:#fff}
+.cpts div{display:flex;flex-direction:column;align-items:center;padding-right:16px;border-right:1px solid rgba(255,255,255,.3)}
+.cpts b{font:800 34px/1 var(--num);color:#ffb021}
+.celeb.bad .cpts b{color:#ff8fa6}
 .cpts span{font-size:11px;font-weight:700;letter-spacing:.1em}
-.cpts p{margin:0;font-size:14px;font-weight:600;line-height:1.3}
-.cstage{position:relative;height:360px;display:grid;place-items:center;overflow:hidden}
-.splash{position:absolute;width:390px;height:310px;animation:burst .7s .05s cubic-bezier(.2,1.5,.4,1) both;filter:drop-shadow(0 6px 0 rgba(0,0,0,.25))}
-.cword{position:absolute;z-index:2;top:14px;display:flex;flex-direction:column;align-items:center;font:900 104px/.82 'Barlow Condensed','Impact',sans-serif;letter-spacing:.02em;color:#d9dde2;text-shadow:5px 5px 0 #15181c,-3px -3px 0 #15181c,3px -3px 0 #15181c,-3px 3px 0 #15181c,10px 12px 0 rgba(0,0,0,.3);transform:rotate(-5deg)}
-.cword span{display:block;animation:slam .5s cubic-bezier(.2,1.8,.4,1) both}
-.cword span:nth-child(2){margin-left:60px}
-.celeb.bad .cword{font-size:70px;color:#ffd0da}
-.cplayer{position:absolute;z-index:3;bottom:-14px;left:50%;width:230px;margin-left:-115px;display:flex;flex-direction:column;align-items:center;transform:scale(.86);transform-origin:bottom center;animation:rise .7s .6s cubic-bezier(.2,1.4,.4,1) both}
-.cplayer>*{animation:bob 1s 1.4s ease-in-out infinite alternate}
-.cplayer .chead{position:relative;width:150px;height:110px;object-fit:cover;object-position:top;margin-bottom:-30px;z-index:2;filter:drop-shadow(0 6px 10px rgba(0,0,0,.45))}
-.cbody{width:220px;height:150px;display:block}
-.cfoot{color:#fff;text-align:center;font-size:14px}
+.cpts p{margin:0;font-size:14px;font-weight:600;line-height:1.3;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.cfoot{color:#fff;text-align:center;font-size:14px;padding:0 16px 14px}
 .cfoot span{opacity:.85}
 .cfoot div{margin-top:4px;font-variant-numeric:tabular-nums}
 .calso{font-size:13px;font-weight:600}
@@ -614,8 +627,11 @@ tr.clk2:hover td{background:var(--row-hov)}
 @keyframes cPop{from{transform:scale(.6) translateY(40px);opacity:0}to{transform:none;opacity:1}}
 @keyframes burst{from{transform:scale(0)}to{transform:scale(1)}}
 @keyframes slam{0%{transform:scale(3);opacity:0}100%{transform:scale(1);opacity:1}}
-@keyframes rise{from{transform:translateY(180px)}to{transform:none}}
-@keyframes bob{to{transform:translateY(-8px) rotate(2deg)}}
+@keyframes sunUp{from{transform:translateY(70px);opacity:.3}to{transform:none;opacity:1}}
+@keyframes figLit{from{filter:brightness(.08) saturate(.4)}to{filter:none}}
+@keyframes armUp{from{transform:rotate(var(--a))}to{transform:none}}
+@keyframes swoosh{from{transform:scaleX(0)}to{transform:none}}
+@keyframes bob{to{transform:translateY(-1.2%)}}
 @keyframes fall{to{transform:translateY(110vh) rotate(720deg)}}
 
 .rzpulse{animation:rzp 1.4s ease-in-out infinite alternate}
