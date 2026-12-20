@@ -808,6 +808,9 @@ test('game card: score, down and distance, possession and red zone come from one
     // Kalshi has the touchdown first and no down yet: no ESPN down and distance under Kalshi's score
     { send: 'd-four-live.json', mut: KL({ home: 13, clock: '4:05', down: 0, yfd: 0, pos: null, last: 'TOUCHDOWN' }) },
     { eval: CARD, want: { sc: '10-13', src: 'kalshi', dd: '', rz: false, possA: false, possH: false } },
+    // a stoppage: Kalshi has no down at the same clock and score, ESPN still has it, so the card is ESPN's
+    { send: 'd-four-live.json', mut: KL({ down: null, yfd: null, pos: null }) },
+    { eval: CARD, want: { sc: '10-7', src: 'espn', dd: '2nd & 7 at IND 35', rz: false, possA: false, possH: true } },
     // ESPN's old red-zone flag and possession never ride on Kalshi's ball at midfield
     { send: 'd-four-live.json', mut: KL({ home: 13, clock: '3:30', down: 2, yfd: 5, pos: 50, possHome: false }) + ` g.sit.red = true;` },
     { eval: CARD, want: { sc: '10-13', src: 'kalshi', dd: '2nd & 5 at 50', rz: false, possA: true, possH: false } },
