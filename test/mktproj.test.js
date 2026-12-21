@@ -407,3 +407,12 @@ test('test-quality J5: catches drive receiving yards, so the range is wider with
   const withRho = width();
   try { R['rec|recYds'] = 0; assert.ok(withRho > width(), `${withRho} vs ${width()}`); } finally { R['rec|recYds'] = keep; }
 });
+
+test('AM-06: two nearly flat penny rungs at the top no longer give a tail of 0.6 x the top strike', () => {
+  const { contDist } = MP._t;
+  const rs = [[40, 0.8], [60, 0.55], [80, 0.3], [100, 0.15], [120, 0.07], [130, 0.045], [140, 0.04]].map(([t, p]) => ({ t, p }));
+  // model-free lower bound: the survival integrated up to the top rung (linear between rungs), nothing above it
+  let lb = 0, px = 0, ps = 1; for (const r of rs) { const x = r.t - 0.5; lb += (x - px) * (ps + r.p) / 2; px = x; ps = r.p; }
+  const m = contDist(rs, 0).mean;
+  assert.ok(m > lb && m - lb < 3, `tail adds ${(m - lb).toFixed(2)} yards (was about 4.5 with the two-rung scale of 84 yards)`);
+});

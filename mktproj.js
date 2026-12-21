@@ -179,9 +179,17 @@ function contDist(rs, cur, cap = Infinity) {
   if (pts.length < 2) return null;
   const a = pts[pts.length - 1], b = pts[pts.length - 2];
   const Sa = 1 - a.F, Sb = 1 - b.F;
-  // Tail scale from the decay between the top two rungs; otherwise ~35% of the top rung.
+  // Tail scale (AM-06): a log-linear fit of the survival over every rung priced at or under 30% when there are 3 or more (two nearly
+  // flat penny quotes at the top no longer set it alone); else the decay between the top two rungs; else ~35% of the top rung.
+  // Capped at 0.3 x the top strike: a flat top used to give a tail up to 0.6 x, adding a few yards to the mean.
   let lam = (pts.length > 2 && Sb > Sa && Sa > 0) ? (a.x - b.x) / Math.log(Sb / Sa) : 0.35 * a.x;
-  lam = clamp(lam, Math.max(4, 0.08 * a.x), Math.max(8, 0.6 * a.x));
+  const tl = pts.slice(1).filter(p => 1 - p.F <= 0.3 && 1 - p.F > 0);
+  if (tl.length >= 3) {
+    const mx = tl.reduce((t, p) => t + p.x, 0) / tl.length, my = tl.reduce((t, p) => t + Math.log(1 - p.F), 0) / tl.length;
+    const sxy = tl.reduce((t, p) => t + (p.x - mx) * (Math.log(1 - p.F) - my), 0), sxx = tl.reduce((t, p) => t + (p.x - mx) ** 2, 0);
+    if (sxx > 0 && sxy < 0) lam = -sxx / sxy;
+  }
+  lam = clamp(lam, Math.max(4, 0.08 * a.x), Math.max(8, 0.3 * a.x));
   let gl = null;
   if (pts.length >= 3 && pts[1].F > LEFT_TAIL && pts[1].F < 0.999 && pts[2].F > pts[1].F) {
     const z1 = probit(pts[1].F), z2 = probit(Math.min(pts[2].F, 0.999)), sg = (pts[2].x - pts[1].x) / (z2 - z1);

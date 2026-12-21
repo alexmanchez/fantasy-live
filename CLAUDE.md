@@ -71,22 +71,26 @@ Main process (repo root):
 - `freeagents.js` — free agents: the ESPN player-pool filter, parsing, and the rows of the Free agents tab (one headline number per player, `src` says
   whether it is market, model, ESPN or final; "vs your starter"). `dstproj.js` — D/ST model: opponent score distribution from Kalshi team totals
   (or spread/total), touchdowns scaled by the game's D/ST-TD market, the rest from ESPN's projected stats, league scoring. Both pure, `test/freeagents.test.js`.
-  "vs your starter" always compares with MY lineup (valued inside `FA.view` by the same engine and ladders, whatever matchup is focused) and
-  like with like (`up.espn`: both sides on ESPN's projection). The simulations are memoised on their inputs (`dstproj.project`,
+  "vs your starter" always compares with MY best lineup (starters and bench who have not kicked off, slots through `FA.ELIG` / `el`; the
+  free agent against the player of it he would push out, `up.bench` when that one sits on my bench; valued inside `FA.view` by the same
+  engine and ladders, whatever matchup is focused) and like with like (`up.espn`: both sides on ESPN's projection). The simulations are memoised on their inputs (`dstproj.project`,
   `mktproj.projectFull`), so a rebuild only recomputes what changed. List rows carry a short D/ST model; the parts, tiers and ladder (each
   price with `src`/`wide`) travel only in `faPlayer`. `FA.SLOTS` / `FA.slotName` is the one slot-label table and `FA.ELIG` the one slot-eligibility table (offensive slots; IDP, P and HC slots
   match through the player's ESPN `eligibleSlots`, `FA.canPlay`), used by main.js, the lineup alerts and seasonsim.js;
   `FA.positions` / `FA.requests` limit the tab and the ESPN requests to the positions the league's lineup holds.
   The free-agent view is "warm" (rebuilt every 4 s, Kalshi polled for the games only free agents play in) only for 5 minutes after the
   renderer last said the tab or a free agent's page is on screen (IPC `faview`, `faopen`); otherwise it is rebuilt once a minute from cached
-  prices and makes no request. Lineup alerts (`snap.alerts`) are data (`{ lvl, kind, n, … }`); `matchup.js` `alertH` writes and escapes the sentence.
+  prices and makes no request (every 4 s while a game is on, still without requests; a rostered D/ST's points come from the league data,
+  `actOf`). A free agent whose game has started sits with the finished ones. Lineup alerts (`snap.alerts`) are data (`{ lvl, kind, n, … }`); `matchup.js` `alertH` writes and escapes the sentence.
 - `disagree.js` — market vs ESPN: `gap()` gives each player `dis` (market-implied projection minus ESPN's, league scoring, only before
   kickoff) and flags it at 2 points and 15% of ESPN's number when the market projection can carry it (quality good, not touchdown-only,
   at least half of the points priced; `big` at 4 points and 25%); `swaps()` / `swapView()` add the market's side to the lineup alerts
   (`mktswap`, `swap.mktD`); `simSides()` gives the season simulation this week's matchups with the market projection for every league starter
   who has not kicked off and passes the same gate (`simMarket` in main.js, props of other games on the slow schedule; `season.mktN`). Kalshi's Sleeper-scored fantasy-points line is never part of it. `acclog.js` — "who was closer": the last
-  reading before kickoff per player (roster and free agents), settled against the points scored once the game is final, kept in
-  `accuracy.json` (written at most every 30 s, off the tick); `snap.acc` is the season scorecard. Both pure, `test/disagree.test.js`.
+  reading before kickoff per player (roster and free agents, with the kickoff time; dropped when he is ruled out before kickoff), settled
+  against the points scored once the game is final, from any roster of the league, kept in `accuracy.json` (written at most every 30 s,
+  off the tick); `snap.acc` is the season scorecard. It names a side (`call`) only past a two-sided sign test at p < 0.05 over 3+ weeks,
+  else the card says "too early to call". Both pure, `test/disagree.test.js`.
 - `gamestats.js` — game stats tabs: `parse(summary, game)` turns ESPN's game summary (the one `boxFor` already reads) into leaders, team stats
   (with a number per comparison bar), the box score by player and the scoring plays, away / home by team id. Kept in `statsCache` (last good
   reading) and served over IPC `gstats(gameId)` only while a stats tab is open, never in the snapshot. Pure, `test/gamestats.test.js`.
