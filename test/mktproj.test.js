@@ -123,9 +123,12 @@ test('rungs without a price are dropped: bare ask, empty book, nothing', () => {
 });
 
 test('wide quotes count for less than a tight quote at the same strike', () => {
-  const rs = MP._t.ladderFor([{ line: '1+', bid: 0.6, ask: 0.62, status: 'active', venue: 'Kalshi' }, { line: '1+', bid: 0.1, ask: 0.5, status: 'active', venue: 'Polymarket' }], 'count', 'KXNFLTD', 0);
-  const equal = (0.61 + 0.3) / 2;
-  assert.ok(rs[0].p > equal + 0.05, `${rs[0].p} should sit nearer the tight 0.61 than the plain average ${equal}`);
+  // TQ-06: the wide quote is 22c (0.40 / 0.62): wider than 10c, so it is down-weighted, but inside WIDE_MAX (30c), so it is still a
+  // price. (A 40c quote, as this test used before, is no price at all and passed whatever the weight.)
+  const rs = MP._t.ladderFor([{ line: '1+', bid: 0.6, ask: 0.62, status: 'active', venue: 'Kalshi' }, { line: '1+', bid: 0.40, ask: 0.62, status: 'active', venue: 'Polymarket' }], 'count', 'KXNFLTD', 0);
+  const equal = (0.61 + 0.51) / 2, weighted = (0.61 + 0.4 * 0.51) / 1.4;
+  assert.strictEqual(rs.length, 1); assert.ok(Math.abs(rs[0].w - 1.4) < 1e-9, `weight ${rs[0].w}: both quotes count, the wide one 0.4`);
+  assert.ok(Math.abs(rs[0].p - weighted) < 1e-6, `${rs[0].p} should be the weighted ${weighted}, nearer the tight 0.61 than the plain average ${equal}`);
 });
 
 test('a hit rung raises the stat to at least its strike whatever ESPN says', () => {
