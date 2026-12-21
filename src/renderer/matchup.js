@@ -31,7 +31,7 @@ export function render() {
   const steps = [
     ['chrome', () => renderChrome(d)],
     // the header names the week only (it never truncates); the league's name is the window title and the crumb's tooltip
-    ['crumb', () => { const c = $('crumb'); c.textContent = d.week ? wkLabel(d) : 'NFL live'; c.title = d.leagueName || ''; document.title = d.leagueName ? `Fantasy Live · ${d.leagueName}` : 'Fantasy Live'; }],
+    ['crumb', () => { const c = $('crumb'); c.textContent = d.week ? `${d.seasonAuto === false || d.seasonOver ? d.seasonYear + ' · ' : ''}${wkLabel(d)}` : 'NFL live'; c.title = [d.leagueName, d.seasonYear && d.seasonYear + ' season'].filter(Boolean).join(' · '); document.title = d.leagueName ? `Fantasy Live · ${d.leagueName}` : 'Fantasy Live'; }],
     ['viewing', renderViewing], ['strip', renderStrip], ['redzone', renderRedzone], ['hero', renderHero], ['feed', renderFeed], ['ticker', renderTicker], ['lineups', renderH2H],
     ['market', renderMarket], ['modal', refreshModal], ['props', renderProps], ['insights', renderInsights], ['league', renderLeague], ['games', renderGames], ['secnav', renderSecNav],
     ['players', () => { if (view === 'players') renderPlayers(); }],
