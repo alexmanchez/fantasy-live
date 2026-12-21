@@ -10,22 +10,25 @@ const SRC = [
   ['kalshi', 'Kalshi', 'Kalshi (game and player prices)'],
   ['pm', 'Polymarket', 'Polymarket (game prices)']
 ];
-const STALE_MS = 30000, NODATA_MS = 15000;
+const NODATA_MS = 15000;
 let open = false, lastArrival = Date.now();
 
 export const noteArrival = () => { lastArrival = Date.now(); };
 
+// The renderer never second-guesses main's source health (RG-05): no age test of its own (Polymarket, props and the slow loops refresh
+// less often than every 30 s). Main's ok already applies the "sustained" rule; backoff is the one short pause it reports. A source that has
+// not answered yet and is not failing (at start, or Polymarket with no game to price) is neutral, not "slow".
 function stateOf(s) {
   if (!s || s.ok === false) return 'bad';
-  if (s.backoff || s.lastOk == null || Date.now() - s.lastOk > STALE_MS) return 'warn';
-  return 'ok';
+  if (s.backoff) return 'warn';
+  return s.lastOk == null ? 'idle' : 'ok';
 }
 // One short sentence of state per source: main sets ok to false only after a sustained failure (SNAPSHOT CONTRACT, sources).
 function detail(s, st) {
   if (!s) return 'Connecting';
   if (st === 'bad') return `Reconnecting. ${String(s.err || 'Not responding').replace(/[.\s]+$/, '')}.`;
   if (s.backoff) return 'Paused for a moment because the service asked us to slow down.';
-  if (st === 'warn') return s.lastOk == null ? 'Connecting' : 'Slower than usual';
+  if (st === 'idle') return 'No answer yet';
   return 'Up to date';
 }
 

@@ -5,7 +5,10 @@
      State:     --live (green) is game state only (LIVE pill, live dot, live card edge, Kalshi live tag, a source that is up).
                 --up is positive change: body text on an --up-bg chip, never the live green; --up-mark is its fill in a chart.
                 --dn (red) is negative change, --alert a problem. --mkt (violet) is anything from a betting market.
-                --warn (yellow) is caution: thin or wide market, delayed price, on-field / possession, a warning. --pre is upcoming.
+                --field (bright neutral: white in Primetime, ink in Daylight) is "in play right now": a player on the field, the team with
+                the ball. Never a hue, so it can not be read as me, the opponent or a caution (DC-01).
+                --warn (yellow, never orange or brown) is caution: thin or wide market, delayed price, weather, a warning. --pre is upcoming.
+                --rz (red) is the red zone. --opp stays at least ΔE2000 20 from --me, --live, --field, --warn and --rz (pinned by a smoke test).
                 --gold is the GameCast "score" key only (it matches the canvas). --focus is the focus ring and nothing else.
      Chart:     --chart-a (blue) / --chart-b (neutral grey) are the two sides of a game (away / home), never red or pink;
                 --s1 to --s6 are series in the Projections tab (none of them yellow).
@@ -23,7 +26,8 @@
   --mkt:#a78bfa; --mkt-bg:rgba(167,139,250,.18);
   --pre:#9db4dc; --pre-bg:rgba(157,180,220,.14);
   --alert:#ff5263; --alert-tx:#ff8f9a; --alert-bg:rgba(255,82,99,.16); --alert-box:#2a1220; --alert-box-line:#5a2235; --alert-box-tx:#ffc2cb;
-  --warn:#ffd23f; --warn-bg:rgba(255,210,63,.16); --gold:#ffd84a; --warn-box:#231d0d; --warn-box-line:#4d3e12; --warn-box-tx:#ffe08a;
+  --field:#ffffff; --field-bg:rgba(255,255,255,.14);
+  --warn:#f2e85c; --warn-bg:rgba(242,232,92,.16); --gold:#ffd84a; --warn-box:#231d0d; --warn-box-line:#4d3e12; --warn-box-tx:#ffe08a;
   --good-box:#0c2219; --good-box-line:#1a4a33; --good-box-tx:#bdf5d9;
   --rz:#ff5263; --rz-bg:rgba(255,82,99,.16);
   --bar:#33425f; --ini-bg:#22314d; --ini-tx:#c9d3e6;
@@ -36,7 +40,7 @@
   color-scheme:dark;
 }
 :root[data-theme="light"]{
-  /* Daylight: a cool neutral page, white cards lifted by a soft shadow and hairline borders, amber (not brown) for caution */
+  /* Daylight: a cool neutral page, white cards lifted by a soft shadow and hairline borders, yellow (not brown, not the opponent's orange) for caution */
   --bg:#f3f5f8; --card:#ffffff; --card2:#f5f7fa; --line:#e3e6eb; --line2:#d5dae1; --ctl:#808a99; --hov:#eef1f5; --hov-line:#a9b1bd;
   --tx:#111827; --tx-strong:#000000; --tx2:#2f3a4a; --mut:#556072; --dim:#5c6779; --trail:#4b5563;
   --me:#0c6781; --me2:#0a5a72; --on-me:#ffffff; --me-bg:rgba(12,103,129,.12);
@@ -47,9 +51,10 @@
   --mkt:#6d28d9; --mkt-bg:rgba(109,40,217,.1);
   --pre:#556072; --pre-bg:rgba(85,96,114,.1);
   --alert:#c0262d; --alert-tx:#b3202a; --alert-bg:rgba(192,38,45,.1); --alert-box:#fdeeee; --alert-box-line:#f3c4c1; --alert-box-tx:#7a1a1f;
-  --warn:#ad4e07; --warn-bg:rgba(173,78,7,.09); --gold:#ad4e07; --warn-box:#fff7e8; --warn-box-line:#f4ddb0; --warn-box-tx:#6b4005;
+  --field:#1f2937; --field-bg:rgba(31,41,55,.08);
+  --warn:#6e6100; --warn-bg:#fff0bf; --gold:#ad4e07; --warn-box:#fffbe8; --warn-box-line:#efdd94; --warn-box-tx:#574800;
   --good-box:#eaf6ef; --good-box-line:#bfe2cd; --good-box-tx:#0b5a3a;
-  --rz:#c0262d; --rz-bg:rgba(192,38,45,.09);
+  --rz:#be123c; --rz-bg:rgba(190,18,60,.09);
   --bar:#dde2e9; --ini-bg:#e8ecf1; --ini-tx:#2f3a4a;
   --chart-a:#3b6fe0; --chart-b:#5c6779; --neutral-a:#3b6fe0; --neutral-b:#b4bcc8; --grid:#e6e9ee; --axis:#5c6779; --axis2:#a9b1bd; --ring:#ffffff;
   --s1:#3b6fe0; --s2:#7c3aed; --s3:#475569; --s4:#0d6b63; --s5:#b03a0a; --s6:#be185d;
@@ -164,6 +169,10 @@ h2.side-h.pv-sec{margin:16px 2px 8px;padding:0}
 .wpbar i{position:absolute;left:0;top:0;bottom:0;border-radius:var(--r-pill) 0 0 var(--r-pill);background:var(--me);box-shadow:2px 0 0 var(--card);transition:width .5s ease}
 .wpbar u{position:absolute;top:-4px;bottom:-4px;width:3px;margin-left:-1px;border-radius:2px;background:var(--tx-strong);box-shadow:0 0 0 2px var(--card);transition:left .5s ease}
 .sb-wpb:hover .wpbar{filter:brightness(1.12)}
+/* once the matchup is over the win row is the result (DC-14): no chance, no bar */
+.sb-res{display:flex;align-items:baseline;gap:12px;height:30px;padding-top:4px;font-size:var(--fs-1);white-space:nowrap;min-width:0}
+.sb-res>b{font:700 var(--num-m)/1 var(--num);font-variant-numeric:tabular-nums}
+.sb-res .bnr-left{font-size:var(--fs-1);font-family:inherit}
 .sb-r2{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:16px;height:56px}
 .sb-tm{display:flex;align-items:center;gap:10px;min-width:0}
 .sb-tm.r{flex-direction:row-reverse;text-align:right}
@@ -249,7 +258,7 @@ td.r,th.r{text-align:right}
 .slot{display:inline-block;width:38px;font-size:11px;font-weight:700;color:var(--mut)}
 .chip{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.05em;padding:2px 6px;border-radius:5px;margin-right:7px;vertical-align:1px}
 .LIVE{background:var(--live-bg);color:var(--live)} .PRE{background:var(--pre-bg);color:var(--pre)} .FINAL{background:var(--card2);color:var(--mut)} .BYE,.OUT{background:var(--alert-bg);color:var(--alert-tx)}
-.chip.FIELD{background:var(--warn-bg);color:var(--warn)}
+.chip.FIELD{background:var(--field-bg);color:var(--field)}
 .chip.RZ{background:var(--rz-bg);color:var(--rz)}
 .pts{font:700 16px/1 var(--num)}
 .hs{width:26px;height:26px;border-radius:50%;object-fit:cover;background:var(--card2);vertical-align:middle;margin-right:7px}
@@ -279,7 +288,7 @@ td.r,th.r{text-align:right}
 .lr1 .chip{margin-right:0}
 .lr2{font-size:var(--fs-2);line-height:16px;color:var(--tx2);font-variant-numeric:tabular-nums}
 .sdot{flex:none;width:6px;height:6px;border-radius:50%;background:var(--live)}
-.sdot.FIELD{background:var(--gold)} .sdot.RZ{background:var(--rz);box-shadow:0 0 0 2px var(--rz-bg)}
+.sdot.FIELD{background:var(--field)} .sdot.RZ{background:var(--rz);box-shadow:0 0 0 2px var(--rz-bg)}
 .sdot.PRE{background:transparent;box-shadow:inset 0 0 0 1.5px var(--dim)} .sdot.BYE,.sdot.OUT{background:var(--alert)}
 .h2h .pp .pts{display:block;font-size:18px;line-height:20px}
 .h2h .pp .pts.big2{font-size:24px;line-height:26px}
@@ -292,12 +301,12 @@ td.r,th.r{text-align:right}
 .h2h .pp.lt{text-align:left}
 .h2h tr.lv td{background:color-mix(in srgb,var(--live) 5%,transparent)}
 .h2h .tot td{border-top:2px solid var(--line2);background:var(--card2)}
-.h2h tr td.of{box-shadow:inset 4px 0 0 var(--warn);background:color-mix(in srgb,var(--warn) 6%,transparent)}
+.h2h tr td.of{box-shadow:inset 4px 0 0 var(--field);background:color-mix(in srgb,var(--field) 6%,transparent)}
 .h2h tr td.rz{box-shadow:inset 4px 0 0 var(--rz);background:color-mix(in srgb,var(--rz) 8%,transparent)}
-.h2h td.rt.of{box-shadow:inset -4px 0 0 var(--warn)}
+.h2h td.rt.of{box-shadow:inset -4px 0 0 var(--field)}
 .h2h td.rt.rz{box-shadow:inset -4px 0 0 var(--rz)}
 /* the on-field / red-zone tint covers that player's points cell too, so the row reads as one band and not as patches */
-.h2h td.of+td.pp,.h2h td.pp:has(+td.of){background:color-mix(in srgb,var(--warn) 6%,transparent)}
+.h2h td.of+td.pp,.h2h td.pp:has(+td.of){background:color-mix(in srgb,var(--field) 6%,transparent)}
 .h2h td.rz+td.pp,.h2h td.pp:has(+td.rz){background:color-mix(in srgb,var(--rz) 8%,transparent)}
 .big2{font-size:24px}
 .cell{display:flex;align-items:center;gap:10px}
@@ -362,16 +371,19 @@ td.r,th.r{text-align:right}
 .gwrap{position:relative}
 .gc{position:relative;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px}
 .gc.live{border-color:color-mix(in srgb,var(--live) 45%,var(--line))}
-.gc .row{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:8px}
+.gc .row{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:8px 14px}
 .gc .t{display:flex;align-items:center;gap:8px;min-width:0}
 .gc .t.r{flex-direction:row-reverse;text-align:right}
 .gc .t img{width:30px;height:30px}
 .gc .ab{font-weight:700;font-size:14px}
 .gc .rec{font-size:12px;color:var(--mut)}
 .gc .sc{font:800 30px/1 var(--num);font-variant-numeric:tabular-nums}
-.gc .poss{color:var(--warn);font-size:12px;margin:0 2px}
+.gc .poss{color:var(--field);font-size:12px;margin:0 2px}
 .gc .clk{text-align:center;font-size:12px;font-weight:600}
 .gc .clk .mut{font-weight:400;font-size:12px}
+/* the KALSHI LIVE chip on its own line under the clock, so the clock never runs into the away score (DC-09) */
+.gc .clk{min-width:88px}
+.gc .clk .ktag{display:block;width:max-content;margin:3px auto 1px}
 .gc .dd{display:flex;justify-content:space-between;font-size:12px;margin:8px 0 6px;color:var(--mut)}
 .gc .dd b{color:var(--tx)}
 .gc .rz{color:var(--alert-tx);font-weight:700}
@@ -386,6 +398,8 @@ td.r,th.r{text-align:right}
 /* compact cards: the last play in full (three lines at most); a short window keeps four cards on screen instead (SW-14) */
 .gc.dense .lp{margin-top:6px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
 @media (max-height:820px){.gc.dense .lp{display:none}}
+/* DC-12: a player's stat line in the Props card wraps under his name, never back under the slot label */
+#props .pr td:first-child>.sm{display:inline-block;max-width:calc(100% - 38px);vertical-align:top}
 .chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:9px}
 .pc{font-size:12px;padding:3px 8px;border-radius:99px;background:var(--me-bg);color:var(--tx);border:1px solid color-mix(in srgb,var(--me) 55%,transparent);font-variant-numeric:tabular-nums}
 .pc.op{background:var(--opp-bg);border:1px dashed color-mix(in srgb,var(--opp) 70%,transparent)}
@@ -570,7 +584,7 @@ tr.clk2:hover td{background:var(--row-hov)}
 .tci .tt{font-weight:700;font-size:12px}
 .tag{font-size:11px;font-weight:800;letter-spacing:.08em;color:var(--tk-mine)}
 .tci.opp .tag{color:var(--tk-opp)}
-.tago{font-size:12px;color:var(--dim)}
+.tago{font-size:12px;color:var(--mut)}   /* --mut, not --dim: it sits on the mine / opponent tint (AC-10) */
 .tcl2{line-height:1.2;font-size:12px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:400px}
 .tpts{font:800 20px/1 var(--num);display:flex;align-items:baseline;gap:3px;margin-left:4px}
 .tpts span{font:700 12px/1 Inter,sans-serif;color:var(--mut)}
@@ -637,7 +651,7 @@ tr.clk2:hover td{background:var(--row-hov)}
 .bfs{display:flex;align-items:center;gap:14px}
 .bfn{font:800 44px/1 var(--num);font-variant-numeric:tabular-nums}
 .bfc{text-align:center;font-weight:600;font-size:13px;min-width:150px}
-.bigfield .poss{color:var(--warn)}
+.bigfield .poss{color:var(--field)}
 .gcgrid{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
 @container (min-width:880px){.gcgrid{grid-template-columns:minmax(0,1fr) 340px}}
 /* command center (GC-08): the field keeps the column's whole width, line score and drives below it, so it never shrinks as the window grows */
@@ -816,6 +830,7 @@ body.is-dragging,body.is-dragging *{user-select:none !important;-webkit-user-sel
 .sd i{width:8px;height:8px;border-radius:50%;background:var(--dim);flex:none}
 .sd.ok i{background:var(--live)} .sd.warn i{background:var(--warn);border-radius:1px;transform:rotate(45deg)} .sd.bad i{background:var(--alert);border-radius:1px}
 .sd.bad{color:var(--alert-tx)}
+.sd.idle i{background:transparent;box-shadow:inset 0 0 0 1.5px var(--dim)}   /* no answer yet and not failing: neutral (RG-05) */
 .srcpop{position:absolute;top:calc(100% + 8px);right:0;z-index:20;width:340px;max-width:calc(100vw - 24px);background:var(--card);border:1px solid var(--ctl);border-radius:12px;padding:12px 14px;box-shadow:0 12px 32px var(--shadow);text-align:left}
 .srcpop-h{font-weight:700;font-size:13px;margin-bottom:8px}
 .srcrow{display:flex;gap:10px;align-items:flex-start;padding:7px 0;border-top:1px solid var(--line);font-size:12px}
@@ -928,7 +943,7 @@ body.is-dragging,body.is-dragging *{user-select:none !important;-webkit-user-sel
 /* LIVE and ON FIELD as solid pills with white text; upcoming / final stay quiet */
 :root[data-theme="light"] .chip.LIVE,:root[data-theme="light"] .pill:not(.off){background:var(--live);color:var(--on-fill)}
 :root[data-theme="light"] .pill:not(.off) i{background:var(--on-fill)}
-:root[data-theme="light"] .chip.FIELD{background:var(--warn);color:var(--on-fill)}
+:root[data-theme="light"] .chip.FIELD{background:var(--field);color:var(--on-fill)}
 :root[data-theme="light"] .chip.RZ{background:var(--rz);color:var(--on-fill)}
 :root[data-theme="light"] .ktag{background:var(--live);color:var(--on-fill)}
 /* tables: headers on a faint fill, every other row of a long table (standings, free agents, game log) shaded */
@@ -944,4 +959,4 @@ body.is-dragging,body.is-dragging *{user-select:none !important;-webkit-user-sel
 :root[data-theme="light"] .wpt{box-shadow:none}
 :root[data-theme="light"] .srcs{border-color:var(--line)}
 :root[data-theme="light"] .thflip{border-color:var(--line2)}
-:root[data-theme="light"] .mk .px{background:var(--card2)}
+:root[data-theme="light"] .mk .px:not(.odds){background:var(--card2)}   /* the odds cells keep their probability fill (DC-04) */
