@@ -34,23 +34,26 @@ export function swingRows(me, op, max = 6) {
   return { base, rows: rows.slice(0, max) };
 }
 
-/* The win-chance move around one feed item, from ESPN's win-chance history of the matchup on screen (snap.hist: [{ t, wp }]).
-   before = the last reading at or before the change, after = the first reading at least `settle` ms after it; both must lie within
-   `near` ms of the change. Nothing when either is missing, when the move rounds to under one point, for a catch-up item, or when
-   another play of this matchup falls between the two readings (then the move cannot be pinned on this one). Items of the same play
-   (same play text: a passer and his receiver) share the move. Returns { from, to } as 0..1, or null. */
+/* The win-chance move of one feed item, from ESPN's win-chance history of the matchup on screen (snap.hist: [{ t, wp, me, op }]).
+   The main process stamps an item with the time of the reading that first holds its change (the hist point of the same tick; older
+   items were stamped a few ms after it). after = that reading (within `tol` ms of the item), before = the reading just before it, at
+   most `near` ms older; when both carry the totals (me, op), they must differ, or the change is not between them (AS-03).
+   Nothing when either reading is missing, when the move rounds to under one point, for a catch-up item, or when another play of this
+   matchup is in the same reading (the move cannot be pinned on this one). `feed` = this matchup's items. Items of the same play (same
+   play text: a passer and his receiver) share the move. Returns { from, to } as 0..1, or null. */
 export function wpMove(x, feed, hist, opt = {}) {
-  const near = opt.near ?? 150000, settle = opt.settle ?? 20000;
+  const near = opt.near ?? 150000, tol = opt.tol ?? 1000;
   if (!x || x.catchup || !fin(x.t) || !Array.isArray(hist) || hist.length < 2) return null;
   let b = null, a = null;
   for (const p of hist) {
     if (!p || !fin(p.t) || !fin(p.wp)) continue;
-    if (p.t <= x.t) b = p; else if (p.t >= x.t + settle) { a = p; break; }
+    if (p.t < x.t - tol) b = p; else { if (p.t <= x.t + tol) a = p; break; }
   }
-  if (!b || !a || x.t - b.t > near || a.t - x.t > near) return null;
+  if (!b || !a || a.t - b.t > near) return null;
+  if (fin(a.me) && fin(b.me) && fin(a.op) && fin(b.op) && a.me === b.me && a.op === b.op) return null;
   if (Math.round(a.wp * 100) === Math.round(b.wp * 100)) return null;
   const same = y => y === x || (x.play && y.play === x.play);
-  for (const y of feed || []) if (y && !same(y) && fin(y.t) && y.t > b.t && y.t <= a.t && Math.abs(y.d) >= 0.05) return null;
+  for (const y of feed || []) if (y && !same(y) && !y.catchup && fin(y.t) && Math.abs(y.t - a.t) <= tol && Math.abs(y.d) >= 0.05) return null;
   return { from: b.wp, to: a.wp };
 }
 

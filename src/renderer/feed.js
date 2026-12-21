@@ -27,18 +27,27 @@ export function renderFeed() {
   // "This matchup" is the matchup on screen: mine (the items' own mine / opp flags), or the one being viewed (its two team ids)
   const ids = viewingOther(S) && S.op ? [S.me.id, S.op.id] : null;
   const side = x => ids ? (x.tid === ids[0] ? 'mine' : x.tid === ids[1] ? 'opp' : '') : x.mine ? 'mine' : x.opp ? 'opp' : '';
-  const F = (S.feed || []).filter(x => feedMode === 'league' || side(x));
+  const FM = (S.feed || []).filter(side), F = feedMode === 'league' ? (S.feed || []) : FM;
   // the running matchup score under an item only in League mode, where it says which matchup the item belongs to: in "This matchup"
   // the scorebug already shows that score
-  // ESPN's win chance before and after a change of the matchup on screen (gameday.js wpMove: only when a reading exists on both sides
-  // of the play and no other play of this matchup falls between them)
-  const wpH = x => { if (!side(x)) return ''; const m = wpMove(x, F, S.hist); if (!m) return ''; const a = Math.round(m.from * 100), b = Math.round(m.to * 100); return `<div class="fwp ${b > a ? 'wu' : 'wd'}" title="${esc(`ESPN's win chance for ${ids ? S.me.name : 'you'} before and after this change`)}"><span class="sb-src">WIN</span> ${a}% → <b>${b}%</b></div>`; };
-  // keep the reader's place: if they've scrolled down, new updates arriving on top must not push the list
+  // ESPN's win chance before and after a change of the matchup on screen (gameday.js wpMove: from the reading before the change to the
+  // reading that holds it, only when no other play of this matchup is in that reading)
+  const wpH = x => { if (!side(x)) return ''; const m = wpMove(x, FM, S.hist); if (!m) return ''; const a = Math.round(m.from * 100), b = Math.round(m.to * 100); return `<div class="fwp ${b > a ? 'wu' : 'wd'}" title="${esc(`ESPN's win chance for ${ids ? S.me.name : 'you'} before and after this change`)}"><span class="sb-src">WIN</span> ${a}% → <b>${b}%</b></div>`; };
+  // keep the reader's place: if they've scrolled down, new updates arriving on top must not push the list. The first row in view is the
+  // anchor (data-k): after the write it is put back at the same offset, also at the 300-row cap where the list's height hardly changes
+  // (RG-03); the growth in height is the fallback when that row is gone.
   const fe0 = el.querySelector('.feed'), st0 = fe0 ? fe0.scrollTop : 0, sh0 = fe0 ? fe0.scrollHeight : 0, mode0 = el.dataset.mode;
+  let ak = null, ay = 0;
+  if (fe0 && st0 > 2) { const top0 = fe0.getBoundingClientRect().top; for (const r of fe0.querySelectorAll('.fi')) { const y = r.getBoundingClientRect().bottom - top0; if (y > 0) { ak = r.dataset.k; ay = r.getBoundingClientRect().top - top0; break; } } }
   setH(el, `<div class="h"><span>Live feed</span><span class="segs"><button class="seg fm ${feedMode === 'match' ? 'on' : ''}" data-f="match"${SEG(feedMode === 'match')}>This matchup</button><button class="seg fm ${feedMode === 'league' ? 'on' : ''}" data-f="league"${SEG(feedMode === 'league')}>League</button></span></div>
-    <div class="feed">${F.slice(0, 300).map(x => `<div class="fi ${side(x)}">${x.head ? `<img src="${esc(x.head)}" alt="" data-pid="${esc(x.id)}">` : '<div class="ph2 fph" aria-hidden="true"></div>'}<div class="fb"><div><b class="lnk" ${RB} data-pid="${esc(x.id)}">${esc(x.n)}</b> <span class="mut sm">${esc(x.pos)} · ${esc(x.ab)} · ${esc(x.team)}</span></div>${playLine(x)}</div><div class="fd"><b class="${x.d >= 0 ? 'up' : 'dn'}">${x.d >= 0 ? '+' : ''}${f1(x.d)}</b><div class="dim sm">${f1(x.act)} pts · <span class="fclk">${whenH(x)}</span></div>${wpH(x)}</div>${feedMode === 'league' && x.tot != null ? `<div class="ftot" ${RB} data-mu="${esc(x.tid)}"><span class="${side(x) === 'mine' ? 'cme' : side(x) === 'opp' ? 'copp' : ''}">${esc(x.team)}</span> <b>${f1(x.tot)}</b> <span class="dim">–</span> <b>${f1(x.oppTot)}</b> <span class="mut">${esc(x.oppName)}</span></div>` : ''}</div>`).join('') || '<div class="mut sm pad8">Scoring changes show up here the moment ESPN posts them.</div>'}</div>`);
+    <div class="feed">${F.slice(0, 300).map(x => `<div class="fi ${side(x)}" data-k="${esc(x.t + '|' + x.id)}">${x.head ? `<img src="${esc(x.head)}" alt="" data-pid="${esc(x.id)}">` : '<div class="ph2 fph" aria-hidden="true"></div>'}<div class="fb"><div><b class="lnk" ${RB} data-pid="${esc(x.id)}">${esc(x.n)}</b> <span class="mut sm">${esc(x.pos)} · ${esc(x.ab)} · ${esc(x.team)}</span></div>${playLine(x)}</div><div class="fd"><b class="${x.d >= 0 ? 'up' : 'dn'}">${x.d >= 0 ? '+' : ''}${f1(x.d)}</b><div class="dim sm">${f1(x.act)} pts · <span class="fclk">${whenH(x)}</span></div>${wpH(x)}</div>${feedMode === 'league' && x.tot != null && x.oppTot != null ? `<div class="ftot" ${RB} data-mu="${esc(x.tid)}"><span class="${side(x) === 'mine' ? 'cme' : side(x) === 'opp' ? 'copp' : ''}">${esc(x.team)}</span> <b>${f1(x.tot)}</b> <span class="dim">–</span> <b>${f1(x.oppTot)}</b> <span class="mut">${esc(x.oppName)}</span></div>` : ''}</div>`).join('') || '<div class="mut sm pad8">Scoring changes show up here the moment ESPN posts them.</div>'}</div>`);
   const fe1 = el.querySelector('.feed');
-  if (fe1) { if (mode0 !== feedMode) fe1.scrollTop = 0; else if (st0 > 2) fe1.scrollTop = st0 + (fe1.scrollHeight - sh0); }
+  if (fe1) {
+    const an = ak != null ? [...fe1.querySelectorAll('.fi')].find(r => r.dataset.k === ak) : null;
+    if (mode0 !== feedMode) fe1.scrollTop = 0;
+    else if (an) fe1.scrollTop += (an.getBoundingClientRect().top - fe1.getBoundingClientRect().top) - ay;
+    else if (st0 > 2) fe1.scrollTop = st0 + (fe1.scrollHeight - sh0);
+  }
   el.dataset.mode = feedMode;
   el.querySelectorAll('.fm').forEach(b => b.onclick = () => { feedMode = b.dataset.f; renderFeed(); });
 }

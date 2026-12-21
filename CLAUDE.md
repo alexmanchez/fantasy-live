@@ -44,9 +44,11 @@ Main process (repo root):
   changed (or every 5 s as a heartbeat). The "SNAPSHOT CONTRACT" comment above `buildSnapshot` documents the transport, `seq`, `sources`,
   `auth`, `stale`, `teams`, `myId`, `needTeam`, `bye`, `errors`, `hist`. The "source health" section holds the rule for when a source
   counts as failing (`FAIL`), each loop has its own watchdog (`WD.loops`), and "cache bounds" lists every cache and how it is evicted.
-  The point feed (`feedChange`, the play ring, `playMatches`) attaches a play to a point change only when the play fits it, and lists
-  changes seen after a gap in the score readings as quiet catch-up items. A gain whose play text has not arrived yet waits 90 s for it
-  (`feedSettle`) before it is called a stat correction; tested by `test/feed.test.js`.
+  The point feed (`feedChange`, the play ring, `playMatches`) attaches a play to a point change only when the play fits it (name, kind,
+  and size: `playSized`, in league scoring), and lists changes seen after a gap in the score readings as quiet catch-up items. A play text
+  is added to a game's ring once (`ringSeen`), so an old touchdown never comes back as new. A change (gain or loss) whose play text has not
+  arrived yet waits 90 s for it (`feedSettle`) before it is called a stat correction; a row that becomes a touchdown then carries `st` and
+  is celebrated once. Teams on a playoff bye have no feed rows; tested by `test/feed.test.js`, `test/smoke/feed-r3.test.js`.
 - `net.js` — request scheduler behind `getJSON`: per-host concurrency caps, exponential backoff on 429/503 (honours Retry-After),
   in-flight de-duplication, timeout (per attempt), one quick retry of a connection failure or timeout (never of an HTTP answer), and the
   cause code on every error. Pure Node, tested by `test/net.test.js`.
@@ -124,7 +126,7 @@ Renderer (`index.html` loads `theme.js`, `morphdom.js` and one ES-module entry, 
   `gstats.js` (the GameCast's tabs: GameCast / Leaders / Team stats / Box score / Scoring; team bars use `--chart-a` away and `--chart-b` home),
   `markets.js` (game market chart/table, chart modal), `props.js`, `players.js`, `mktview.js` (Projections tab), `freeagents.js` (Free agents tab), `season.js`,
   `gameday.js` (pure game-day maths, `test/gameday.test.js`: `swingRows` for "Who swings it" on the model behind `snap.wp`, `wpMove` for the
-  ESPN win-chance move under a feed item, `consensus` for the MARKETS row of a game card, `redZone`), `redzone.js` (the red-zone strip under the
+  ESPN win-chance move under a feed item (from the reading before the change to the reading that holds it: items are stamped with the tick's time), `consensus` for the MARKETS row of a game card, `redZone`), `redzone.js` (the red-zone strip under the
   matchup strip and its optional sound, `localStorage` `fl.rzSound`, off by default),
   `feed.js` (point updates + bottom ticker), `celebrations.js`, `layout.js` (drag-and-drop), `settings.js`, `onboarding.js`
   (welcome panel with the league box, team picker, banner, tour), `leagueid.js` (what the league box accepts, pure, `test/leagueid.test.js`), `status.js` (per-source status dots), `dialog.js` (shared modal behaviour),

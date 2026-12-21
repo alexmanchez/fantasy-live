@@ -31,19 +31,25 @@ test('swingRows: the model behind snap.wp; a quiet game lowers my chance for my 
   assert.deepStrictEqual(G.swingRows({ live: 1, S: [] }, { live: 2, sd: 3, S: [] }).rows, []);
 });
 
-test('wpMove: only with a reading on both sides of the play, never for catch-up items, never when another play falls in between', async () => {
+test('wpMove: from the reading before the change to the reading that holds it; nothing when that cannot be established (AS-03)', async () => {
   const G = await load();
-  const T = 1e12, hist = [{ t: T - 60000, wp: 0.5 }, { t: T - 5000, wp: 0.52 }, { t: T + 30000, wp: 0.58 }, { t: T + 90000, wp: 0.6 }];
+  const T = 1e12;
+  // the real shape: the item is stamped with the tick of the reading that already holds the play (older items: ~18 ms after it)
+  const hist = [{ t: T - 60000, wp: 0.5, me: 50, op: 40 }, { t: T - 5000, wp: 0.52, me: 50, op: 40 }, { t: T, wp: 0.58, me: 56, op: 40 }, { t: T + 30000, wp: 0.6, me: 56, op: 42 }];
   const x = { t: T, d: 6, play: 'pass to X for a touchdown' };
   assert.deepStrictEqual(G.wpMove(x, [x], hist), { from: 0.52, to: 0.58 });
+  assert.deepStrictEqual(G.wpMove({ ...x, t: T + 18 }, [x], hist), { from: 0.52, to: 0.58 }, 'an item stamped 18 ms after its reading');
+  assert.deepStrictEqual(G.wpMove({ ...x, t: T + 30018, d: 2 }, [], hist), { from: 0.58, to: 0.6 }, 'the next play gets its own move, not this one');
   assert.strictEqual(G.wpMove({ ...x, catchup: true }, [x], hist), null);
-  assert.strictEqual(G.wpMove(x, [x], hist.slice(0, 2)), null);                           // no reading after the play
-  assert.strictEqual(G.wpMove(x, [x], [{ t: T - 400000, wp: 0.4 }, { t: T + 30000, wp: 0.58 }]), null);   // the reading before is too old
-  assert.strictEqual(G.wpMove(x, [x], [{ t: T - 5000, wp: 0.52 }, { t: T + 5000, wp: 0.9 }]), null);      // too soon after to have settled
-  assert.strictEqual(G.wpMove(x, [x], [{ t: T - 5000, wp: 0.521 }, { t: T + 30000, wp: 0.524 }]), null);  // rounds to no move
-  const other = { t: T + 10000, d: 3, play: 'another play' };
-  assert.strictEqual(G.wpMove(x, [other, x], hist), null);                                // cannot be pinned on this play
-  const mate = { t: T + 1000, d: 4, play: x.play };                                       // the passer of the same play shares the move
+  assert.strictEqual(G.wpMove(x, [x], hist.slice(0, 2)), null, 'no reading holds the change (thinned out)');
+  assert.strictEqual(G.wpMove(x, [x], hist.slice(2)), null, 'no reading before it');
+  assert.strictEqual(G.wpMove(x, [x], [{ t: T - 400000, wp: 0.4 }, { t: T, wp: 0.58 }]), null, 'the reading before is too old');
+  assert.strictEqual(G.wpMove(x, [x], [{ t: T - 5000, wp: 0.521, me: 50, op: 40 }, { t: T, wp: 0.524, me: 56, op: 40 }]), null, 'rounds to no move');
+  assert.strictEqual(G.wpMove(x, [x], [{ t: T - 5000, wp: 0.5, me: 56, op: 40 }, { t: T, wp: 0.58, me: 56, op: 40 }]), null, 'the totals did not change between the two readings');
+  const other = { t: T + 5, d: 3, play: 'another play' };
+  assert.strictEqual(G.wpMove(x, [other, x], hist), null, 'another play of this matchup in the same reading: cannot be pinned on this one');
+  assert.deepStrictEqual(G.wpMove(x, [{ ...other, t: T - 5000 }, x], hist), { from: 0.52, to: 0.58 }, 'a play of the reading before is not in this move');
+  const mate = { t: T, d: 4, play: x.play };                                              // the passer of the same play shares the move
   assert.deepStrictEqual(G.wpMove(x, [mate, x], hist), { from: 0.52, to: 0.58 });
   assert.strictEqual(G.wpMove(x, [x], null), null);
 });
