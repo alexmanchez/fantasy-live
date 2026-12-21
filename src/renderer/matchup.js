@@ -1,6 +1,6 @@
 /* Matchup page: render(), hero, ESPN win-probability chart, matchup strip, insights, league and standings widgets, head-to-head lineups. */
 
-import { setH, $, C, esc, f1, fmt0, fmt1, pc, logOnce, RB, PR, SEG, PROJ_TIP, THIN_TIP, clockQ } from './core.js';
+import { setH, $, C, esc, f1, fmt0, fmt1, wpPct, wpW, scorePair, logOnce, RB, PR, SEG, PROJ_TIP, THIN_TIP, clockQ } from './core.js';
 import { wxPct, wxWord, WX_SRC } from './wx.js';
 import { S, view, setView, setSelGame, viewingOther } from './state.js';
 import { renderGames, mg } from './games.js';
@@ -97,29 +97,31 @@ function renderHero() {
   const pill = anyLive ? `<span class="pill"><i></i>LIVE</span>` : allDone ? `<span class="pill off"><i></i>FINAL</span>` : `<span class="pill off"><i></i>${begun ? 'IN PROGRESS' : 'UPCOMING'}</span>`;
   const logo = t => { const ini = esc((t.name || '?').split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase()); return t.logo ? `<img src="${esc(t.logo)}" alt="" data-ini="${ini}" data-cls="ph ini">` : `<div class="ph ini" aria-hidden="true">${ini}</div>`; };
   const rec = t => `${esc(t.rec)}${t.streak ? ` · <span class="${String(t.streak)[0] === 'W' ? 'up' : 'dn'}">${esc(t.streak)}</span>` : ''}`;
-  const diff = me.act - op.act, lead = diff >= 0, a = esc(me.name), b = esc(op.name);
-  const pm = proj(me) - proj(op), started = anyLive || begun || Math.abs(me.act) + Math.abs(op.act) > 0;
+  const sc = scorePair(me.act, op.act), lead = sc.lead >= 0, a = esc(me.name), b = esc(op.name);
+  const pp = scorePair(proj(me), proj(op)), started = anyLive || begun || Math.abs(me.act) + Math.abs(op.act) > 0;
   // No margin pill between the scores: the two scores and the projected margin in row 3 say it. The words stay for screen readers.
-  const m = Math.abs(diff), tie = m < 0.05, ldr = diff > 0 ? me.name : op.name;
-  const mgSay = !started ? `Projected margin ${pm >= 0 ? '+' : '−'}${f1(Math.abs(pm))}`
-    : tie ? (allDone ? 'Final, tied' : 'Tied')
-    : mine ? `${allDone ? (diff > 0 ? 'Won' : 'Lost') : (diff > 0 ? 'Leading' : 'Trailing')} by ${f1(m)}`
-    : `${ldr} ${allDone ? 'won' : 'leads'} by ${f1(m)}`;
-  const w = me.winProb != null ? pc(me.winProb) : null;
+  // Every margin is the difference of the two numbers printed beside it, and "tied" means tied to the cent (scorePair; RG-02).
+  const ldr = sc.lead > 0 ? me.name : op.name;
+  const mgSay = !started ? `Projected margin ${pp.lead >= 0 ? '+' : '−'}${pp.m}`
+    : sc.tie ? (allDone ? 'Final, tied' : 'Tied')
+    : mine ? `${allDone ? (sc.lead > 0 ? 'Won' : 'Lost') : (sc.lead > 0 ? 'Leading' : 'Trailing')} by ${sc.m}`
+    : `${ldr} ${allDone ? 'won' : 'leads'} by ${sc.m}`;
+  // win chances through the app's percent rule, never 0% or 100% while the matchup is open (wpPct; RG-04)
+  const wp0 = me.winProb != null ? me.winProb : null, w = wp0 != null ? wpPct(wp0, allDone) : null, wo = wp0 != null ? wpPct(1 - wp0, allDone) : null;
   // Win chance: one full-width bar (my share in my colour, the opponent's in theirs). The number is ESPN's and says so; the tick is the
   // app's own model (snap.wp, the two teams' projected totals and their spread), named, only while the matchup is still open.
-  const mw = !allDone && typeof d.wp === 'number' && isFinite(d.wp) ? pc(d.wp) : null;
-  const wc = w == null ? '' : `<div class="sb-wp"><span class="sb-wpl">${termH('Win chance', `ESPN's chance to win for ${mine ? 'you' : me.name}: ${w}%, ${mine ? 'your opponent' : op.name} ${100 - w}%.${mw != null ? ` The tick on the bar is Fantasy Live's own model: ${mw}%.` : ''} Select the bar for the chart.`, 'sb-wl')} <b class="cme">${w}%</b> <span class="sb-src">ESPN</span>${mw != null ? `<span class="sb-mdl"><span class="sb-src">MODEL</span> <b>${mw}%</b></span>` : ''}</span><button class="sb-wpb" id="tWP" aria-expanded="${showWP}" aria-controls="wpcv" aria-label="${showWP ? 'Hide' : 'Show'} the win chance chart" title="${showWP ? 'Hide' : 'Show'} the win chance chart"><span class="wpbar"><i style="width:${w}%"></i>${mw != null ? `<u style="left:${mw}%"></u>` : ''}</span></button><b class="copp sb-wpo">${100 - w}%</b></div>`;
+  const mw = !allDone && typeof d.wp === 'number' && isFinite(d.wp) ? wpPct(d.wp, false) : null;
+  const wc = w == null ? '' : `<div class="sb-wp"><span class="sb-wpl">${termH('Win chance', `ESPN's chance to win for ${mine ? 'you' : me.name}: ${w}, ${mine ? 'your opponent' : op.name} ${wo}.${mw != null ? ` The tick on the bar is Fantasy Live's own model: ${mw}.` : ''} Select the bar for the chart.`, 'sb-wl')} <b class="cme">${w}</b> <span class="sb-src">ESPN</span>${mw != null ? `<span class="sb-mdl"><span class="sb-src">MODEL</span> <b>${mw}</b></span>` : ''}</span><button class="sb-wpb" id="tWP" aria-expanded="${showWP}" aria-controls="wpcv" aria-label="${showWP ? 'Hide' : 'Show'} the win chance chart" title="${showWP ? 'Hide' : 'Show'} the win chance chart"><span class="wpbar"><i style="width:${wpW(wp0)}%"></i>${mw != null ? `<u style="left:${wpW(d.wp)}%"></u>` : ''}</span></button><b class="copp sb-wpo">${wo}</b></div>`;
   const pjLbl = tableH('Projected', projSpec(me, op, mine ? 'You' : me.name, mine ? 'Opponent' : op.name), 'sb-pjl');
-  const pj = allDone ? `<span class="sb-pj"></span>` : `<span class="sb-pj">${pjLbl} <b>${f1(proj(me))}</b> – <b>${f1(proj(op))}</b> <span class="${pm >= 0 ? 'up' : 'dn'}">(${pm >= 0 ? '+' : '−'}${f1(Math.abs(pm))})</span></span>`;
-  const mini = `<div class="sbmini" aria-hidden="true">${pill}<b class="ell">${a}</b><b class="sb-ms">${f1(me.act)}</b><span class="sb-mdash mut">–</span><b class="sb-ms">${f1(op.act)}</b><b class="ell">${b}</b>${w != null ? `<span class="sb-mw"><span class="mut">Win</span> <b class="cme">${w}%</b></span>` : ''}</div>`;
+  const pj = allDone ? `<span class="sb-pj"></span>` : `<span class="sb-pj">${pjLbl} <b>${pp.a}</b> – <b>${pp.b}</b> <span class="${pp.lead >= 0 ? 'up' : 'dn'}">(${pp.lead >= 0 ? '+' : '−'}${pp.m})</span></span>`;
+  const mini = `<div class="sbmini" aria-hidden="true">${pill}<b class="ell">${a}</b><b class="sb-ms">${sc.a}</b><span class="sb-mdash mut">–</span><b class="sb-ms">${sc.b}</b><b class="ell">${b}</b>${w != null ? `<span class="sb-mw"><span class="mut">Win</span> <b class="cme">${w}</b></span>` : ''}</div>`;
   setH(el, `
     <h1 class="vh">${a} vs ${b}, week ${esc(d.week)}</h1>
     <div class="sb-r1">${pill}<span class="sb-wk">${esc(wkLabel(d))}</span></div>
     <div class="sb-r2">
-      <div class="sb-tm">${logo(me)}<div class="tmb"><div class="nm">${a}</div><div class="rc">${rec(me)}</div></div><span class="sb-sc ${lead ? 'lead' : 'trail'} cme-u">${f1(me.act)}</span></div>
+      <div class="sb-tm">${logo(me)}<div class="tmb"><div class="nm">${a}</div><div class="rc">${rec(me)}</div></div><span class="sb-sc ${lead ? 'lead' : 'trail'} cme-u">${sc.a}</span></div>
       <div class="sb-mid"><span class="vh" role="status">${esc(mgSay)}</span></div>
-      <div class="sb-tm r">${logo(op)}<div class="tmb"><div class="nm">${b}</div><div class="rc">${rec(op)}</div></div><span class="sb-sc ${lead ? 'trail' : 'lead'} copp-u">${f1(op.act)}</span></div>
+      <div class="sb-tm r">${logo(op)}<div class="tmb"><div class="nm">${b}</div><div class="rc">${rec(op)}</div></div><span class="sb-sc ${lead ? 'trail' : 'lead'} copp-u">${sc.b}</span></div>
     </div>
     <div class="sb-r3"><span class="sb-lf">${left(me)}</span>${pj}<span class="sb-lf r">${left(op)}</span></div>
     ${wc}
@@ -147,9 +149,9 @@ const ord = x => ({ LIVE: 0, PRE: 1, FINAL: 2, BYE: 3 }[x.g.state] ?? 4);
 const matchupDone = d => { const all = [...d.me.S, ...d.op.S]; return !(d.weeksLeft > 0) && all.length > 0 && all.every(x => x.g.state === 'FINAL' || x.g.state === 'BYE'); };
 // "Final: you won by 12.3" (escaped html; team names when another matchup is being viewed)
 function resultText(d) {
-  const diff = d.me.act - d.op.act, a = esc(d.me.name), b = esc(d.op.name);
-  return Math.abs(diff) < 0.05 ? 'Final: tied'
-    : !viewingOther(d) ? `Final: you ${diff > 0 ? 'won' : 'lost'} by ${f1(Math.abs(diff))}` : `Final: ${diff > 0 ? a : b} beat ${diff > 0 ? b : a} by ${f1(Math.abs(diff))}`;
+  const sc = scorePair(d.me.act, d.op.act), a = esc(d.me.name), b = esc(d.op.name);
+  return sc.tie ? 'Final: tied'
+    : !viewingOther(d) ? `Final: you ${sc.lead > 0 ? 'won' : 'lost'} by ${sc.m}` : `Final: ${sc.lead > 0 ? a : b} beat ${sc.lead > 0 ? b : a} by ${sc.m}`;
 }
 
 // A lineup alert arrives as data ({ lvl, kind, n, slot, ... }, see the SNAPSHOT CONTRACT in main.js), never as HTML: the sentence is
@@ -161,7 +163,8 @@ export function alertH(a) {
   const t = a.kind === 'bye' || a.kind === 'out' ? `${n}${a.slot ? ` (${esc(a.slot)})` : ''} is ${a.kind === 'bye' ? 'on bye' : 'OUT'} and in your lineup. Swap him before kickoff.`
     : a.kind === 'swap' ? `Start ${n} (${alNum(a.pts)}) over <b>${esc(a.over)}</b> (${alNum(a.overPts)})${a.slot ? ` at ${esc(a.slot)}` : ''}: +${alNum(a.d)}. Neither has kicked off.${swapMktNote(a)}`
     : a.kind === 'mktswap' ? mktSwapText(a)
-    : a.kind === 'inj' ? `${n} is listed ${esc(String(a.inj || '').replace(/_/g, ' ').toLowerCase())}. Check the inactives about 90 minutes before kickoff.` : '';
+    : a.kind === 'inj' ? `${n} is listed ${esc(String(a.inj || '').replace(/_/g, ' ').toLowerCase())}. Check the inactives about 90 minutes before kickoff.`
+    : a.kind === 'empty' ? `Your ${a.slot ? `<b>${esc(a.slot)}</b> ` : ''}slot is empty and scores nothing.${a.n ? ` Start ${n} (${alNum(a.pts)}) there.` : ''}` : '';
   return t ? `<div class="al ${a.lvl === 'red' ? 'red' : 'warn'}">${t}</div>` : '';
 }
 function renderInsights() {
@@ -173,13 +176,12 @@ function renderInsights() {
   const lbl = g => esc(`${g.away.ab} @ ${g.home.ab}`);
   const roots = bg.filter(x => x.net > 0).sort((a, b) => b.net - a.net).slice(0, 3);
   const sweats = bg.filter(x => x.net < 0).sort((a, b) => a.net - b.net).slice(0, 3);
-  const gap = proj(d.op) - proj(d.me);
-  const done = matchupDone(d);
+  const pp = scorePair(proj(d.me), proj(d.op)), done = matchupDone(d);   // the margin of the projected totals the scorebug prints
   let html = `<div class="h"><span>${done ? 'Result' : mine ? 'What you need' : 'What this team needs'}</span></div><div class="ins">`;
   const who = mine ? 'You need' : `${esc(d.me.name)} needs`;
-  if (done) html += `<div class="al ${d.me.act - d.op.act > 0.05 ? 'good' : d.op.act - d.me.act > 0.05 ? 'warn' : ''}"><b>${resultText(d)}</b>, ${f1(d.me.act)} to ${f1(d.op.act)}. Every player in this matchup has finished.</div>`;   // nothing is needed once it is over
+  if (done) { const sc = scorePair(d.me.act, d.op.act); html += `<div class="al ${sc.lead > 0 ? 'good' : sc.lead < 0 ? 'warn' : ''}"><b>${resultText(d)}</b>, ${sc.a} to ${sc.b}. Every player in this matchup has finished.</div>`; }   // nothing is needed once it is over
   else {
-    html += gap > 0 ? `<div class="al warn">${who} <b>${f1(gap)}</b> more points than projected.</div>` : `<div class="al good">${mine ? 'Projected' : esc(d.me.name) + ' projected'} to win by <b>${f1(-gap)}</b>.</div>`;
+    html += pp.lead < 0 ? `<div class="al warn">${who} <b>${pp.m}</b> more points than projected.</div>` : `<div class="al good">${mine ? 'Projected' : esc(d.me.name) + ' projected'} to win by <b>${pp.m}</b>.</div>`;
   }
   html += `</div>`;
   if (roots.length || sweats.length) {
@@ -192,7 +194,7 @@ function renderInsights() {
   const sw = done ? { rows: [] } : swingRows(d.me, d.op), p100 = v => Math.round(v * 100);
   const swRow = r => {
     const x = r.x, a = Math.min(r.lo, r.hi), b = Math.max(r.lo, r.hi), mineP = r.who === 'me';
-    return `<tr><td>${x.head ? `<img class="hs" src="${esc(x.head)}" alt="">` : ''}<span class="who ${mineP ? 'cme' : 'copp'}">${mineP ? (mine ? 'YOU' : 'TEAM') : 'OPP'}</span> <b>${esc(x.n)}</b> <span class="mut sm">${esc(x.pos)} · ${esc(x.g.vs)} · ${x.g.state === 'LIVE' ? esc(clockQ(x.g.clock || 'live')) : esc(x.g.kick)}</span></td><td class="r swc"><span class="swg" title="${esc(`${mine ? 'Your' : d.me.name + "'s"} win chance: ${p100(r.lo)}% if ${x.n} has a quiet game, ${p100(r.hi)}% if he has a big one`)}"><b class="${r.lo < r.hi ? 'dn' : 'up'}">${p100(r.lo)}%</b><span class="swb" aria-hidden="true"><i style="left:${p100(a)}%;width:${Math.max(1, p100(b) - p100(a))}%"></i>${sw.base != null ? `<u style="left:${p100(sw.base)}%"></u>` : ''}</span><b class="${r.hi > r.lo ? 'up' : 'dn'}">${p100(r.hi)}%</b></span></td></tr>`;
+    return `<tr><td>${x.head ? `<img class="hs" src="${esc(x.head)}" alt="">` : ''}<span class="who ${mineP ? 'cme' : 'copp'}">${mineP ? (mine ? 'YOU' : 'TEAM') : 'OPP'}</span> <b>${esc(x.n)}</b> <span class="mut sm">${esc(x.pos)} · ${esc(x.g.vs)} · ${x.g.state === 'LIVE' ? esc(clockQ(x.g.clock || 'live')) : esc(x.g.kick)}</span></td><td class="r swc"><span class="swg" title="${esc(`${mine ? 'Your' : d.me.name + "'s"} win chance: ${wpPct(r.lo, false)} if ${x.n} has a quiet game, ${wpPct(r.hi, false)} if he has a big one`)}"><b class="${r.lo < r.hi ? 'dn' : 'up'}">${wpPct(r.lo, false)}</b><span class="swb" aria-hidden="true"><i style="left:${p100(a)}%;width:${Math.max(1, p100(b) - p100(a))}%"></i>${sw.base != null ? `<u style="left:${p100(sw.base)}%"></u>` : ''}</span><b class="${r.hi > r.lo ? 'up' : 'dn'}">${wpPct(r.hi, false)}</b></span></td></tr>`;
   };
   setH($('swings'), `<div class="h"><span>Who swings it</span><span class="sm hsub">${termH('win chance', `${mine ? 'Your' : d.me.name + "'s"} chance to win if this one player has a quiet game (left, his low end) or a big one (right, his high end) and everyone else scores as projected. Fantasy Live's model, not ESPN's and not a market.`)} · quiet game / big game · model</span></div>${sw.rows.length ? `<table class="pr swt">${sw.rows.map(swRow).join('')}</table>` : `<div class="mut">Nothing left to play.</div>`}`);
 }
@@ -281,13 +283,15 @@ function rowWho(x) {
 // exists, "proj" opens one popover with the market number, its likely range and whether it is thin (one tab stop per player).
 // The table behind "proj": ESPN, the market and the likely range, as so far / rest of game / total once the game is on.
 // With a weather factor (player.wx) the ESPN line is shown as ESPN's own number and, under it, the number the app counts.
+const DONE_TIP = "Market: every Kalshi price for more from him is at the floor, so only his points so far are counted. A reading of the market, not injury news.";
 function projTable(x, p, m) {
   const live = x.g.state === 'LIVE', w = x.wx, tag = m && m.quality === 'thin' ? 'thin' : '';
   const rng = m ? `${f1(m.p10 ?? m.floor)}–${f1(m.p90 ?? m.ceil)}` : '';
   const from = m ? (Array.isArray(m.coverage) ? m.coverage.filter(c => c.src === 'market').map(c => c.label) : m.cov || []) : [];
-  const notes = [...(w ? [`Weather: ${wxWord(w.k)} takes ${wxPct(w.m)} for a ${x.pos}, applied to ESPN's projection${m ? ' only; the market number is not adjusted' : ''} (${WX_SRC}).`] : []),
+  // the market prices nothing more for him (player.done, LD-01): only his points so far count; a market reading, not injury news
+  const notes = [...(x.done === 'market' ? [DONE_TIP] : []), ...(w ? [`Weather: ${wxWord(w.k)} takes ${wxPct(w.m)} for a ${x.pos}, applied to ESPN's projection${m ? ' only; the market number is not adjusted' : ''} (${WX_SRC}).`] : []),
     ...(m ? [`Market: Kalshi props (${from.join(', ')}), everything else from ESPN.${tag ? ' Thin: few or wide prices.' : ''}`, 'Likely range: 80% of simulated outcomes (P10–P90).'] : [])];
-  const wl = w ? 'ESPN + weather' : 'ESPN';
+  const wl = x.done === 'market' ? 'Counted' : w ? 'ESPN + weather' : 'ESPN';
   return live
     ? { cols: ['So far', 'Rest', 'Total'], rows: [{ l: wl, c: [f1(x.act), f1(p - x.act), f1(p)] }, ...(m ? [{ l: 'Market', k: 'pt-mk', tag, c: [f1(x.act), f1(Math.max(0, m.mean - x.act)), f1(m.mean)] }, { l: 'Likely range', k: 'pt-rg', c: ['', '', rng] }] : [])], notes }
     : { cols: ['Projected'], rows: [{ l: 'ESPN', c: [f1(x.proj)] }, ...(w ? [{ l: `With ${wxWord(w.k)} ${wxPct(w.m)}`, c: [f1(p)] }] : []), ...(m ? [{ l: 'Market', k: 'pt-mk', tag, c: [f1(m.mean)] }, { l: 'Likely range', k: 'pt-rg', c: [rng] }] : [])], notes };
@@ -295,7 +299,7 @@ function projTable(x, p, m) {
 function rowPts(x) {
   if (x.g.state === 'BYE') return `<span class="pts dim" title="Bye week: no game">–</span>`;
   const p = x.g.state === 'PRE' ? (x.wx ? x.live : x.proj) : x.live, m = x.g.state !== 'FINAL' && x.mkt;
-  const sec = x.g.state === 'FINAL' ? '' : m || x.wx ? tableH(`proj ${f1(p)}`, projTable(x, p, m || null), 'lr-p lr-pm' + (x.wx ? ' lr-wx' : '')) : `<span class="lr-p">proj ${f1(p)}</span>`;
+  const sec = x.g.state === 'FINAL' ? '' : m || x.wx || x.done ? tableH(`proj ${f1(p)}`, projTable(x, p, m || null), 'lr-p lr-pm' + (x.wx ? ' lr-wx' : '') + (x.done ? ' lr-done' : '')) : `<span class="lr-p">proj ${f1(p)}</span>`;
   return `<span class="pts${x.g.state === 'PRE' ? ' dim' : ''}">${x.g.state === 'PRE' ? '–' : f1(x.act)}</span>${sec}`;
 }
 function pcell(x, right) {
@@ -380,7 +384,8 @@ function drawWP() {
     const w = h[h.length - 1].wp; let ym = Y(w), yo = Y(1 - w);
     if (Math.abs(ym - yo) < 16) { const mid = (ym + yo) / 2, up = ym < yo ? -1 : 1; ym = mid + up * 8; yo = mid - up * 8; }
     const lab = (y, txt, col) => `<text x="${pl + iw + 10}" y="${y + 4}" font-size="12" font-weight="700" fill="${col}">${esc(txt)}</text>`;
-    ends = lab(ym, `${mine ? 'You' : cut(S.me.name, 11)} ${Math.round(w * 100)}%`, C('me')) + lab(yo, `${mine ? 'Opp' : cut(S.op.name, 11)} ${Math.round((1 - w) * 100)}%`, C('opp'));
+    const dec = matchupDone(S);
+    ends = lab(ym, `${mine ? 'You' : cut(S.me.name, 11)} ${wpPct(w, dec)}`, C('me')) + lab(yo, `${mine ? 'Opp' : cut(S.op.name, 11)} ${wpPct(1 - w, dec)}`, C('opp'));
   }
   let cross = '', tip = '';
   if (wpHover != null && h.length) {
@@ -388,7 +393,7 @@ function drawWP() {
     let q = null; for (const p of h) { if (p.t <= t) q = p; else break; }
     cross = `<line class="hvx" x1="${x}" x2="${x}" y1="${pt}" y2="${pt + ih}" stroke="${C('mut')}" stroke-dasharray="3 3"/>` + rows.map(r => `<circle class="hvx" cx="${x}" cy="${Y(r[2])}" r="4.5" fill="${r[1]}" stroke="${C('ring')}" stroke-width="1.5"/>`).join('');
     const pos = x / W > 0.6 ? `right:${((1 - x / W) * 100).toFixed(2)}%;margin-right:12px` : `left:${(x / W * 100).toFixed(2)}%;margin-left:12px`;
-    tip = `<div class="ctip" style="${pos};top:10px"><div class="mut">${esc(new Date(t).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }))}</div>${rows.map(r => `<div><i style="background:${r[1]}"></i>${esc(r[0])} <b>${Math.round(r[2] * 100)}%</b></div>`).join('')}${q && q.me != null ? `<div class="mut">Score ${f1(q.me)} – ${f1(q.op)}</div>` : ''}</div>`;
+    tip = `<div class="ctip" style="${pos};top:10px"><div class="mut">${esc(new Date(t).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }))}</div>${rows.map(r => `<div><i style="background:${r[1]}"></i>${esc(r[0])} <b>${wpPct(r[2], matchupDone(S) && t >= h[h.length - 1].t)}</b></div>`).join('')}${q && q.me != null ? `<div class="mut">Score ${f1(q.me)} – ${f1(q.op)}</div>` : ''}</div>`;
   }
   setH(wrap, `<div class="segs wpr-segs">${['1H', '3H', '1D', 'ALL'].map(r => `<button class="seg wpr ${r === wpRange ? 'on' : ''}" data-r="${r}"${SEG(r === wpRange)}>${r}</button>`).join('')}</div>
     <div id="wpsvg" class="wpsvg"><svg class="chart-svg" style="height:${H}px" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Win chance over time for both teams">${grid}${ticks}
@@ -491,8 +496,9 @@ function renderStrip() {
     const shown = t => { const ab = t.ab || t.abbrev; return ab && String(t.name).length > LONG_NAME ? ab : t.name; };
     const row = (t, lead) => `<span class="mc-r${lead ? ' lead' : ''}"><span class="mc-n">${t.id === S.myId ? '<i class="mc-you">YOU</i>' : ''}<span class="ell">${esc(shown(t))}</span></span><b>${sc(t)}</b></span>`;
     const lead1 = t1.act >= t2.act;
-    const label = `${t1.name} ${sc(t1)}, ${t2.name} ${sc(t2)}, ${stTxt}${w1 != null ? `, win chance ${pc(w1)} percent for ${t1.name}` : ''}${mine ? ', your matchup' : ''}`;
-    return `<button class="mc${on ? ' on' : ''}${mine ? ' mine' : ''}" data-mu="${esc(mine ? S.myId : m.h.id)}" aria-pressed="${on}" aria-label="${esc(label)}" title="${esc(`${t1.name} ${sc(t1)}, ${t2.name} ${sc(t2)} (${stTxt})${t1.live != null && t2.live != null ? ` · projected ${f1(t1.live)} to ${f1(t2.live)}` : ''}: view this matchup${w1 != null ? ` · win chance ${t1.name} ${pc(w1)}%` : ''}`)}"><span class="mc-st ${st}" role="img" aria-label="${stTxt}"></span><span class="mc-tms">${row(t1, lead1)}${row(t2, !lead1)}</span>${w1 != null ? `<span class="mc-wp" aria-hidden="true"><i style="width:${pc(w1)}%"></i></span>` : ''}</button>`;
+    const wt = w1 != null ? wpPct(w1, st === 'done') : '';   // never 0% / 100% while the matchup is open (RG-04)
+    const label = `${t1.name} ${sc(t1)}, ${t2.name} ${sc(t2)}, ${stTxt}${w1 != null ? `, win chance ${wt} for ${t1.name}` : ''}${mine ? ', your matchup' : ''}`;
+    return `<button class="mc${on ? ' on' : ''}${mine ? ' mine' : ''}" data-mu="${esc(mine ? S.myId : m.h.id)}" aria-pressed="${on}" aria-label="${esc(label)}" title="${esc(`${t1.name} ${sc(t1)}, ${t2.name} ${sc(t2)} (${stTxt})${t1.live != null && t2.live != null ? ` · projected ${f1(t1.live)} to ${f1(t2.live)}` : ''}: view this matchup${w1 != null ? ` · win chance ${t1.name} ${wt}` : ''}`)}"><span class="mc-st ${st}" role="img" aria-label="${stTxt}"></span><span class="mc-tms">${row(t1, lead1)}${row(t2, !lead1)}</span>${w1 != null ? `<span class="mc-wp" aria-hidden="true"><i style="width:${wpW(w1)}%"></i></span>` : ''}</button>`;
   };
   const legend = `<span class="mc-leg" aria-hidden="true"><span><i class="mc-st live"></i>live</span><span><i class="mc-st done"></i>final</span><span><i class="mc-st pre"></i>upcoming</span></span>`;
   // the way back from someone else's matchup: one small button at the start of the strip (my chip, marked YOU, does the same)

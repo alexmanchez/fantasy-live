@@ -78,7 +78,7 @@ test('couch mode: F9 shows the ten-foot view, Esc leaves it and the page is as b
     { send: 'snapshot-full.json' }, { exists: '#hero.sb' },
     { eval: "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'F9', bubbles: true })), document.body.classList.contains('couch')" },
     { visible: '#couch .cz-n' },
-    { text: { sel: '#couch', includes: ['58.3', '45.9', 'ESPN win chance', 'MODEL', 'A. Ashgrove', 'Esc or F9'], notRe: 'NaN|undefined' } },
+    { text: { sel: '#couch', includes: ['58.3', '38.7', 'ESPN win chance', 'MODEL', 'A. Ashgrove', 'Esc or F9'], notRe: 'NaN|undefined' } },
     // no small text: nothing in the layer under 18 CSS px
     { eval: "[...document.querySelectorAll('#couch *')].filter(e => e.childElementCount === 0 && e.textContent.trim()).every(e => parseFloat(getComputedStyle(e).fontSize) >= 18)" },
     { send: 'snapshot-full.json', set: { 'me.act': 61.3 } }, { text: { sel: '#couch .cz-n', includes: ['61.3'] } },
@@ -88,6 +88,25 @@ test('couch mode: F9 shows the ten-foot view, Esc leaves it and the page is as b
     // F9 is a toggle; Settings offers it too
     { eval: "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'F9', bubbles: true })), document.dispatchEvent(new KeyboardEvent('keydown', { key: 'F9', bubbles: true })), document.body.classList.contains('couch')", want: false },
     { click: '#bSet' }, { click: '#sCouch' }, { eval: "document.body.classList.contains('couch')" }
+  ]);
+  expectClean(res);
+});
+
+test('round 3 projections: a near tie prints two decimals and its true margin, win chances never 0% / 100% while open, an empty slot and the market\'s "done" are written from data', () => {
+  const MUT = "s.me.act = 76.94; s.op.act = 76.9; s.me.winProb = 0.996; s.op.winProb = 0.004; s.wp = 0.9991;"
+    + " const b = s.me.S.find(x => x.n === 'B. Fairweather'); b.done = 'market'; delete b.mkt; b.live = b.act; b.rem = 0;"
+    + " s.alerts = [{ lvl: 'red', kind: 'empty', slot: '<b id=xse>FLEX</b>', n: 'W. <img id=xssn src=x>', id: 1, pts: 8 }, { lvl: 'red', kind: 'empty', slot: 'K' }];";
+  const res = run([
+    { send: 'snapshot-full.json', mut: MUT }, { exists: '#hero.sb' },
+    { eval: "[...document.querySelectorAll('#hero .sb-sc')].map(e => e.textContent).join(' ')", want: '76.94 76.90' },
+    { text: { sel: '#hero .sb-mid', includes: ['Leading by 0.04'], notRe: 'Tied' } },
+    { text: { sel: '#hero .sb-wp', includes: ['>99%', '<1%', 'MODEL'], notRe: '100%|\\b0%' } },
+    { text: { sel: '#h2h .lnal', includes: ['slot is empty and scores nothing', 'Start W. <img id=xssn src=x> (8.0) there.', 'Your K slot is empty and scores nothing.'] } },
+    { absent: '#xse' }, { absent: '#xssn' },
+    { eval: "[...document.querySelectorAll('#h2h .lr-done')].some(e => /not injury news/.test(e.dataset.pop) && /^proj /.test(e.textContent))", want: true },
+    { eval: "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'F9', bubbles: true })), document.body.classList.contains('couch')" },
+    { text: { sel: '#couch', includes: ['76.94', '76.90', '>99%', '<1%'], notRe: '100%|NaN|undefined' } },
+    { eval: "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })), document.body.classList.contains('couch')", want: false }
   ]);
   expectClean(res);
 });

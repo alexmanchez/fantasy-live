@@ -59,6 +59,7 @@ const ONE_SIDED = 0.15;                  // a ladder entirely in one tail (lowes
 const REST_SD = { QB: 1.4, RB: 1.8, WR: 1.8, TE: 1.8 }, REST_SD_DEF = 1.8;
 const MKT_SHARE = 0.5;                   // the market must price at least this share of the points still to come, else 'thin'
 const MIN_SPAN = 0.5;                    // yards: the rungs must also cover this much probability (lowest minus highest survival), else 'thin'
+const OPEN_STAKE = 0.25;                 // in-game: a weak ladder makes the projection 'thin' only if it carries this share of the priced points to come
 
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 
@@ -279,6 +280,7 @@ function project(items, opt) { return build(items, opt).r; }
 const SKIP_WORDS = r => (/fewer than/.test(r) ? 'only one price point' : /implausible/.test(r) ? 'implausible' : /no fit/.test(r) ? 'implausible' : /low end/.test(r) ? 'prices only cover the low end' : r);
 function build(items, opt) {
   const w = weightsFor(opt.w, opt.slot, opt.pos);
+  const inGame = opt.frac != null && opt.frac < 1;   // a game under way (frac 1 before kickoff): the quality tests below differ (AM-04)
   const dists = [], keys = [], raws = [], fitted = [], espn = [], seen = new Set(), skip = [];
   for (const it of items || []) {
     const k = BY_SER[it.ser];
@@ -304,7 +306,12 @@ function build(items, opt) {
     // Yards whose highest strike is still very likely reached: the ladder only says "more than that", and the fitted tail undershoots
     // badly (rungs 10+ at 95% and 15+ at 92% read 22 yards where ESPN says 60). The stat stays with ESPN.
     if (S.kind === 'cont' && highS > 1 - ONE_SIDED) { out('prices only cover the low end'); continue; }
-    const open = lowS < ONE_SIDED || highS > 1 - ONE_SIDED || (S.kind === 'cont' && lowS - highS < MIN_SPAN);   // the bulk is left to the fitted tails
+    // the bulk is left to the fitted tails. In a game under way (AM-04 / LD-04) much of what is left sits at "no more" (no further catch),
+    // so the pre-game tests misread healthy ladders: a count ladder whose next rung is unlikely is not open (the mass at the current count
+    // is pinned by that very rung: late in a game "1+ TD" at 6% is the whole answer), only one whose top rung is still likely; a yards
+    // ladder must span half of the mass above its lowest rung (46% -> 4% does), not half of all the mass. Weighed below by the points it carries.
+    const open = !inGame ? lowS < ONE_SIDED || highS > 1 - ONE_SIDED || (S.kind === 'cont' && lowS - highS < MIN_SPAN)
+      : S.kind === 'count' ? highS > 1 - ONE_SIDED : lowS < ONE_SIDED || lowS - highS < MIN_SPAN * lowS;
     dists.push(d); keys.push(k); fitted.push({ ...cov, src: 'market', cur: sc.cur, open });
     // what we read off the ladder, for the breakdown view
     const fairMap = new Map(sc.rs.map(r => [r.t, r.p]));
@@ -402,7 +409,12 @@ function build(items, opt) {
   const tdOnly = keys.every(k => k === 'td' || k === 'passTd');
   const mktToCome = keys.reduce((a, k, i) => a + Math.max(0, unit[i] * (dists[i].mean - raws[i].cur)), 0), allToCome = mktToCome + Math.abs(toCome);
   const mktShare = allToCome > 0.05 ? mktToCome / allToCome : 1;
-  const thin = fitted.some(e => e.n < GOOD_RUNGS[STATS[e.key].kind] || e.open) || nWide * 2 > nInf || tdOnly || mktShare < MKT_SHARE;
+  // In a game under way a weak ladder (too few rungs, or open) makes the projection thin only when it carries at least OPEN_STAKE of the
+  // market-priced points still to come: a running back's receiving yards, or a lone "1+ TD" rung worth one point of fifteen, do not
+  // (AM-04). Before kickoff any weak ladder does. Mostly wide quotes, touchdowns only and a low market share stay thin in both.
+  const stake = i => Math.max(0, unit[i] * (dists[i].mean - raws[i].cur));
+  const weak = (e, i) => (e.n < GOOD_RUNGS[STATS[e.key].kind] || e.open) && (!inGame || stake(i) >= OPEN_STAKE * mktToCome);
+  const thin = fitted.some(weak) || nWide * 2 > nInf || tdOnly || mktShare < MKT_SHARE;
   det.rest.sd = noisy ? r1(restSd) : 0;
   const floor = r1(Math.min(q(out, 0.1), mean)), ceil = r1(Math.max(q(out, 0.9), mean));
   return { r: { mean: r1(mean), floor, ceil, p10: floor, p90: ceil, cov: keys.map(k => STATS[k].label), coverage, quality: thin ? 'thin' : 'good', tdOnly, mktShare: Math.round(mktShare * 100) / 100, det }, skip };
@@ -424,6 +436,34 @@ function projectFull(items, opt) {
   return v;
 }
 
+// "The market prices nothing more for him" (LD-01): in a live game, every rung of his ladders that he has not reached yet is at the floor
+// (no bid, an ask of at most FLOOR_ASK), with at least DONE_RUNGS such rungs across at least two of the stats priced here. scan() drops
+// rungs priced at 1c as saying nothing about the shape, so without this a ladder that has collapsed (a player hurt during the game) counted
+// as no data at all and he kept ESPN's pre-game rate. One unreached rung with a bid, a higher ask or no quote at all (any venue) means no;
+// rungs already reached, hit or settled are skipped. A market signal, not a fact about an injury: callers label it so.
+// items: pickProps() output; opt.a: ESPN's actual stats so far ({ st }, as for project()). The caller checks that the game is live.
+const FLOOR_ASK = 0.02, DONE_RUNGS = 5;
+function marketDone(items, opt = {}) {
+  let n = 0;
+  const stats = new Set();
+  for (const it of items || []) {
+    const k = BY_SER[it && it.ser];
+    if (!k) continue;
+    const S = STATS[k], cur = S.ids.reduce((a, id) => a + ((opt.a && opt.a.st && opt.a.st[id]) || 0), 0);
+    for (const m of it.ladder || []) {
+      if (!m) continue;
+      const r = rung(m, S.kind, S.ser);
+      if (m.hit || m.status === 'finalized' || m.status === 'settled' || m.status === 'determined') continue;   // reached (or decided): says nothing about what is left
+      const t = r ? r.t : null;
+      if (t != null && t <= cur) continue;   // reached already: says nothing about what is left
+      const bid = Number(m.bid) || 0, ask = m.ask == null || m.ask === '' ? null : Number(m.ask);
+      if (bid > 0 || ask == null || !isFinite(ask) || ask > FLOOR_ASK + 1e-9) return false;
+      n++; stats.add(k);
+    }
+  }
+  return n >= DONE_RUNGS && stats.size >= 2;
+}
+
 const STAT_IDS = [...new Set(KEYS.flatMap(k => STATS[k].ids))];
 // Sum of the negative entries of an ESPN appliedStats map (interceptions, lost fumbles...): the lowest the unpriced remainder can be.
 const negPts = ap => { let s = 0; if (ap) for (const k in ap) if (typeof ap[k] === 'number' && ap[k] < 0) s += ap[k]; return s; };
@@ -434,4 +474,4 @@ function pickStats(o) {
   for (const id of STAT_IDS) { if (o.stats && o.stats[id] != null) st[id] = o.stats[id]; if (o.appliedStats && o.appliedStats[id] != null) ap[id] = o.appliedStats[id]; }
   return { st, ap, neg: negPts(o.appliedStats) };
 }
-module.exports = { project, projectCached, projectFull, weightsFrom, weightsFor, negPts, pickStats, STAT_IDS, STATS, BOUNDS, _t: { ladderFor, scan, contDist, countDist, monotone, rung, RHO } };
+module.exports = { project, projectCached, projectFull, marketDone, weightsFrom, weightsFor, negPts, pickStats, STAT_IDS, STATS, BOUNDS, _t: { ladderFor, scan, contDist, countDist, monotone, rung, RHO } };

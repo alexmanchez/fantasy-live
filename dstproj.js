@@ -268,14 +268,18 @@ function projectLive(o) {
   const pm = pmfRemaining(frac > 0 ? remPts : 0);
   const paAt = k => W(tierOf(Math.min(MAXS, k))[0]);
   const sumAp = ids => { let s = 0, any = false; if (ap) for (const id of ids) if (ap[id] != null) { s += Number(ap[id]) || 0; any = true; } return any ? s : null; };
-  const paBank = sumAp(PA_IDS) != null ? sumAp(PA_IDS) : paAt(paNow);
+  // ESPN has posted no stat line for this defense yet (a game just under way): its points so far hold no points-allowed or yards-allowed
+  // tier, so none is taken out of them. Banking the tier of the score now from 0 points read about -20 in a league whose shutout tier is
+  // worth 20 (AS-07).
+  const noLine = ap == null && act === 0;
+  const paBank = sumAp(PA_IDS) != null ? sumAp(PA_IDS) : noLine ? 0 : paAt(paNow);
   const ePa = pm.reduce((a, p, r) => a + p * paAt(paNow + r), 0);
   // yards allowed, only when the league scores those tiers
   const yaOn = YA_TIERS.some(t => W(t[0])), fullYds = S(127) != null ? S(127) : TYP.yds;
   const ydNow = num(ast[127]) != null ? num(ast[127]) : (1 - frac) * fullYds, ydMu = ydNow + frac * fullYds, ydSd = Math.max(1, YDS_SD * Math.sqrt(frac));
   let yaBank = 0, eYa = 0;
   if (yaOn) {
-    yaBank = sumAp(YA_IDS) != null ? sumAp(YA_IDS) : W(yaTierOf(ydNow)[0]);
+    yaBank = sumAp(YA_IDS) != null ? sumAp(YA_IDS) : noLine ? 0 : W(yaTierOf(ydNow)[0]);
     for (const t of YA_TIERS) eYa += W(t[0]) * (frac > 0 ? Phi((t[2] + 0.5 - ydMu) / ydSd) - (t[1] > 0 ? Phi((t[1] - 0.5 - ydMu) / ydSd) : 0) : (ydNow >= t[1] && ydNow <= t[2] ? 1 : 0));
   }
   const banked = act - paBank - yaBank;

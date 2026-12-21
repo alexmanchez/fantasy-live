@@ -66,7 +66,8 @@ Main process (repo root):
   pure market helpers (Kalshi event/prop matching, spread/total ladders, Polymarket parsing, candles). Its "MARKET CONTRACT" comment
   documents the price fields (`p`, `src`, `wide`, `chg`, `chgBase`, `venue`, …). Tested by `test/markets.test.js`.
 - `mktproj.js` — market-implied projections: Kalshi prop ladders → per-stat distributions → correlated Monte Carlo scored with the
-  league's settings (mean, P10/P90, quality, coverage). Needs two informative rungs per stat, otherwise that stat uses ESPN. `test/mktproj.test.js`.
+  league's settings (mean, P10/P90, quality, coverage). Needs two informative rungs per stat, otherwise that stat uses ESPN. In a game under way a
+  weak ladder (few rungs, or open) makes the projection 'thin' only when it carries a quarter of the priced points to come. `test/mktproj.test.js`.
 - `freeagents.js` — free agents: the ESPN player-pool filter, parsing, and the rows of the Free agents tab (one headline number per player, `src` says
   whether it is market, model, ESPN or final; "vs your starter"). `dstproj.js` — D/ST model: opponent score distribution from Kalshi team totals
   (or spread/total), touchdowns scaled by the game's D/ST-TD market, the rest from ESPN's projected stats, league scoring. Both pure, `test/freeagents.test.js`.
@@ -99,7 +100,10 @@ Main process (repo root):
   market projections are never adjusted (`player.wx` = `{ m, k }` says when a factor was applied). Pure, `test/weather.test.js`.
 - `mathutil.js` — the shared numeric helpers (`erf`, `Phi`, seeded `rng`, `hash`, `cholesky`) used by `mktproj.js`, `dstproj.js` and main.js. Pure, `test/mathutil.test.js`.
 - `liveproj.js` — the one rule for "projected" points (player and team): points so far + ESPN's projection for the time left, a live D/ST from
-  the live D/ST model in `dstproj.js`. ESPN's own team projection is a separate number, always labelled ESPN's. Tested by `test/freeagents.test.js`.
+  the live D/ST model in `dstproj.js`. A starter ruled OUT, or whom the market prices at nothing more in a live game (`mktproj.marketDone`: every
+  unreached Kalshi rung at the floor; `player.done = 'market'`, labelled as a market reading), counts only his points so far once his game is on.
+  `playerSd` is the one spread rule behind `snap.wp` and "Who swings it" (mirrored in `gameday.js`): (0.5 × full-game projection + 2.5) × √(share
+  of the game left), a live D/ST from its model's P10-P90. ESPN's own team projection is a separate number, always labelled ESPN's. Tested by `test/freeagents.test.js`.
 - `seasonsim.js` — season Monte Carlo (any playoff size or none, ties, divisions: winners seeded first, multi-week matchups and rounds from
   `scheduleSettings.matchupPeriods`, real playoff results and scores once played, a complete season after the final), week-in-progress standings,
   game-log rows, K and D/ST breakdowns. Each week still to come is scored from ESPN's projection for that week (`weekly`, fetched by
@@ -114,7 +118,8 @@ Main process (repo root):
   It also scales the page for large windows (`webFrame` zoom 1.15 from 1900 px window width, 1.4 from 2400 px), so CSS widths are CSS px after that zoom.
 
 Renderer (`index.html` loads `theme.js`, `morphdom.js` and one ES-module entry, `src/renderer/main.js`):
-- `core.js` (`setH`, `$`, `esc`, formatters), `state.js` (shared state: `S`, `view`, selections; other modules read the live bindings
+- `core.js` (`setH`, `$`, `esc`, formatters; `scorePair` for two totals and their margin: tied only to the cent, two decimals when one would print
+  them alike, the margin as printed; `wpPct` for a win chance: never 0% / 100% while the matchup is open), `state.js` (shared state: `S`, `view`, selections; other modules read the live bindings
   and change them through setters), `main.js` (entry: snapshot wiring, document-level listeners, init order).
 - Features: `matchup.js` (render loop, scorebug hero of about 160 px with the win-chance bar (ESPN's number, the app's model `snap.wp` as a tick)
   and a one-line copy that stays under the header once it scrolls away, win chart, strip, lineup alerts on top of the Lineups card,

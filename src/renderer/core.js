@@ -49,6 +49,24 @@ export function pct(p) {
   if (p < 1 && t > 990) return '>99%';
   return (t % 10 === 5 ? (t / 10).toFixed(1) : String(Math.round(t / 10))) + '%';
 }
+/* A win chance as text (RG-04): the percent rule above, and never "0%" or "100%" while the matchup is still open (ESPN sends 0.996, even 1.0,
+   with players still to play): an open matchup prints ">99%" / "<1%" at the ends. decided: every starter of both teams is done. */
+export function wpPct(p, decided) {
+  if (p == null || typeof p !== 'number' || !isFinite(p)) return '–';
+  return pct(decided ? p : Math.min(0.999, Math.max(0.001, p)));
+}
+/* the width of a win-chance bar in % (0..100, one decimal): a number for a style, never printed */
+export const wpW = p => Math.round(Math.min(1, Math.max(0, Number(p) || 0)) * 1000) / 10;
+/* Two totals side by side and the margin between them (RG-02 / DC-05 / AL-04). Totals carry two decimals (0.04 a passing yard): a tie is
+   only a tie to the cent; when one decimal would print two different totals alike, both print with two; the margin is the difference
+   of the two numbers as printed, so "115.7 – 98.8" says 16.9 and "76.94 – 76.90" says 0.04.
+   Returns { a, b: the totals as text, m: the margin as text (no sign), tie, lead: 1 | 0 | -1 (a ahead, tied, b ahead) }. */
+export function scorePair(a, b) {
+  const A = Math.round((Number(a) || 0) * 100), B = Math.round((Number(b) || 0) * 100);
+  const two = A !== B && Math.round(A / 10) === Math.round(B / 10), k = two ? 100 : 10;
+  const ra = Math.round(A / (100 / k)), rb = Math.round(B / (100 / k)), d = two ? 2 : 1;
+  return { a: (ra / k).toFixed(d), b: (rb / k).toFixed(d), m: (Math.abs(ra - rb) / k).toFixed(d), tie: A === B, lead: Math.sign(A - B) };
+}
 /* A price change (a fraction of $1) in whole points for an arrow: half away from zero, the same up and down (Math.round sent -0.5 to 0 and
    +0.5 to 1), and a move of under three quarters of a point is no move. null stays null. */
 export function chgRound(chg) {

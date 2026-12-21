@@ -68,6 +68,7 @@ function world(now) {
       [20, mkPlayer('WR', t === 1 ? 'DEN' : a(0), 1.3)], [20, mkPlayer('RB', t === 1 ? 'KC' : a(3))], [21, mkPlayer('TE', a(4), 0.5, { injuryStatus: 'OUT' })]
     ];
     if (t <= 6) ros.find(r => r[1].defaultPositionId === 16)[1] = mkPlayer('D/ST', DSTS[t - 1]);
+    if (t === 2) ros.find(r => r[0] === 23)[0] = 20;   // MC-04: the opponent's FLEX slot is empty (its player sits on the bench)
     teams.push({ id: t, name: 'Team ' + LETTERS[t - 1], abbrev: 'T' + LETTERS[t - 1], logo: '', owners: [t === 1 ? SWID : `{OWNER-${t}}`], ros,
       record: { overall: { wins: 13 - t, losses: t, ties: t === 6 ? 1 : 0, pointsFor: 1500 - t * 20, pointsAgainst: 1400 + t * 5, streakType: t % 2 ? 'WIN' : 'LOSS', streakLength: 1 + (t % 3) } } });
   }

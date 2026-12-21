@@ -4,7 +4,7 @@
    the red-zone rows. No tables and no small text. Nothing else on the page is changed, so leaving it puts the normal or the command-center
    (body.cmd) layout back as it was. Motion follows reduced(): no transition on the bar, no pulsing dot. */
 
-import { setH, $, esc, f1, pc, clockQ } from './core.js';
+import { setH, $, esc, f1, wpPct, wpW, scorePair, clockQ } from './core.js';
 import { S, viewingOther } from './state.js';
 import { mg } from './games.js';
 import { redZone } from './gameday.js';
@@ -68,9 +68,12 @@ function draw() {
   const me = d.me, op = d.op, mine = !viewingOther(d), all = [...me.S, ...op.S];
   const anyLive = all.some(x => x.g.state === 'LIVE'), allDone = !(d.weeksLeft > 0) && all.length > 0 && all.every(x => x.g.state === 'FINAL' || x.g.state === 'BYE');
   const state = anyLive ? 'LIVE' : allDone ? 'FINAL' : all.some(x => x.g.state === 'FINAL') ? 'IN PROGRESS' : 'UPCOMING';
-  const w = me.winProb != null ? pc(me.winProb) : null, mw = !allDone && typeof d.wp === 'number' && isFinite(d.wp) ? pc(d.wp) : null;
-  const lead = me.act - op.act;
-  const win = w == null ? '' : `<div class="cz-wp"><div class="cz-wpn"><span><b class="cme">${w}%</b> <span class="cz-src">ESPN win chance</span></span>${mw != null ? `<span class="cz-mdl"><span class="cz-src">MODEL</span> <b>${mw}%</b></span>` : ''}<span><b class="copp">${100 - w}%</b></span></div><div class="cz-bar" role="img" aria-label="${esc(`ESPN's win chance: ${mine ? 'you' : me.name} ${w}%, ${mine ? 'opponent' : op.name} ${100 - w}%${mw != null ? `. Fantasy Live's model: ${mw}%` : ''}`)}"><i style="width:${w}%"></i>${mw != null ? `<u style="left:${mw}%"></u>` : ''}</div></div>`;
+  // the hero's rules: the app's percent rule, never 0% / 100% while the matchup is open (RG-04); scores tied only to the cent and printed
+  // with two decimals when one would show them alike (scorePair, RG-02)
+  const wp0 = me.winProb != null ? me.winProb : null, w = wp0 != null ? wpPct(wp0, allDone) : null, wo = wp0 != null ? wpPct(1 - wp0, allDone) : null;
+  const mw = !allDone && typeof d.wp === 'number' && isFinite(d.wp) ? wpPct(d.wp, false) : null;
+  const sc = scorePair(me.act, op.act), lead = sc.lead;
+  const win = w == null ? '' : `<div class="cz-wp"><div class="cz-wpn"><span><b class="cme">${w}</b> <span class="cz-src">ESPN win chance</span></span>${mw != null ? `<span class="cz-mdl"><span class="cz-src">MODEL</span> <b>${mw}</b></span>` : ''}<span><b class="copp">${wo}</b></span></div><div class="cz-bar" role="img" aria-label="${esc(`ESPN's win chance: ${mine ? 'you' : me.name} ${w}, ${mine ? 'opponent' : op.name} ${wo}${mw != null ? `. Fantasy Live's model: ${mw}` : ''}`)}"><i style="width:${wpW(wp0)}%"></i>${mw != null ? `<u style="left:${wpW(d.wp)}%"></u>` : ''}</div></div>`;
   const rz = redZone((d.games || []).map(mg), d.byGame).map(r => `<div class="cz-rz ${r.me.length && r.op.length ? 'both' : r.me.length ? 'mine' : 'opp'}"><span class="cz-rzt">RED ZONE</span><b>${esc(r.ab)}</b> <span>${esc(r.dd)}</span>${r.me.length ? `<span><span class="cme">${mine ? 'Yours' : esc(me.name)}:</span> ${r.me.map(esc).join(', ')}</span>` : ''}${r.op.length ? `<span><span class="copp">${mine ? 'Theirs' : esc(op.name)}:</span> ${r.op.map(esc).join(', ')}</span>` : ''}</div>`).join('');
   const feed = (d.feed || []).filter(x => x && side(d, x) && !x.catchup && Math.abs(x.d) >= 0.05).slice(0, 2).map(x => {
     const n = feedNote(x), up = x.d > 0, s = side(d, x);
@@ -79,9 +82,9 @@ function draw() {
   setH(el, `<div class="cz">
     <div class="cz-top"><span class="cz-st ${state === 'LIVE' ? 'live' : ''}"><i></i>${state}</span><span class="cz-wk">Week ${esc(d.week)}</span></div>
     <div class="cz-sc">
-      <div class="cz-tm"><div class="cz-nm cme">${esc(me.name)}</div><div class="cz-n ${lead >= 0 ? 'lead' : ''}">${f1(me.act)}</div></div>
+      <div class="cz-tm"><div class="cz-nm cme">${esc(me.name)}</div><div class="cz-n ${lead >= 0 ? 'lead' : ''}">${sc.a}</div></div>
       <div class="cz-vs">–</div>
-      <div class="cz-tm r"><div class="cz-nm copp">${esc(op.name)}</div><div class="cz-n ${lead <= 0 ? 'lead' : ''}">${f1(op.act)}</div></div>
+      <div class="cz-tm r"><div class="cz-nm copp">${esc(op.name)}</div><div class="cz-n ${lead <= 0 ? 'lead' : ''}">${sc.b}</div></div>
     </div>
     ${win}
     ${rz ? `<div class="cz-rzs">${rz}</div>` : ''}

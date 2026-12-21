@@ -1229,10 +1229,10 @@ test('the standings card fits its card at 1280 and 1920, with short headers and 
 test('the projection popovers are small tables (ESPN / Market / Likely range), not a paragraph', () => {
   const res = run([
     { send: 'snapshot-full.json' },
-    { eval: `(() => { const t = [...document.querySelectorAll('#h2h .lr-pm')].find(x => /^proj 22\\.3/.test(x.textContent)); t.click(); const p = document.getElementById('flpop'); const tx = [...p.querySelectorAll('.popt tr')].map(r => [...r.children].map(c => c.textContent.trim()).join('|')); p.remove; return tx.join(' / ') === '|So far|Rest|Total / ESPN + weather|17.0|5.3|22.3 / Market thin|17.0|10.0|27.0 / Likely range|||18.7–36.8' && p.querySelectorAll('.popn').length === 3 && /heavy rain takes −27% for a QB/.test(p.textContent) && /Kalshi props \\(TD, Pass yds, Pass TD\\)/.test(p.textContent) || tx.join(' / '); })()` },
+    { eval: `(() => { const t = [...document.querySelectorAll('#h2h .lr-pm')].find(x => /^proj 22\\.3/.test(x.textContent)); t.click(); const p = document.getElementById('flpop'); const tx = [...p.querySelectorAll('.popt tr')].map(r => [...r.children].map(c => c.textContent.trim()).join('|')); p.remove; return tx.join(' / ') === '|So far|Rest|Total / ESPN + weather|17.0|5.3|22.3 / Market|17.0|10.0|27.0 / Likely range|||18.7–36.8' && p.querySelectorAll('.popn').length === 3 && /heavy rain takes −27% for a QB/.test(p.textContent) && /Kalshi props \\(TD, Pass yds, Pass TD\\)/.test(p.textContent) || tx.join(' / '); })()` },
     { eval: `(document.body.click(), !document.getElementById('flpop'))` },
     { eval: `(() => { const t = [...document.querySelectorAll('#h2h .lr-pm')].find(x => /^proj 11\\.5/.test(x.textContent)); t.click(); const tx = [...document.querySelectorAll('#flpop .popt tr')].map(r => [...r.children].map(c => c.textContent.trim()).join('|')).join(' / '); return tx === '|Projected / ESPN|13.5 / With cold −15%|11.5 / Market|14.0 / Likely range|4.6–25.3' || tx; })()` },
-    { eval: `(() => { document.querySelector('#hero .sb-pjl').click(); const tx = [...document.querySelectorAll('#flpop .popt tr')].map(r => [...r.children].map(c => c.textContent.trim()).join('|')).join(' / '); return /^\\|Projected\\|ESPN\\|Market \\/ You\\|106\\.7\\|111\\.0\\|[0-9.]+ \\/ Opponent\\|98\\.9\\|112\\.0\\|/.test(tx) || tx; })()` },
+    { eval: `(() => { document.querySelector('#hero .sb-pjl').click(); const tx = [...document.querySelectorAll('#flpop .popt tr')].map(r => [...r.children].map(c => c.textContent.trim()).join('|')).join(' / '); return /^\\|Projected\\|ESPN\\|Market \\/ You\\|106\\.7\\|111\\.0\\|[0-9.]+ \\/ Opponent\\|91\\.7\\|112\\.0\\|/.test(tx) || tx; })()` },
   ]);
   assert.ok(res.ok, res.msg);
 });
@@ -1281,8 +1281,8 @@ test('game day: who swings it, the red-zone strip, the win-chance move on a feed
     // who swings it: the app's model, named; every row has a quiet-game and a big-game win chance and the track
     { text: { sel: '#swings', includes: ['Who swings it', 'model'], notRe: 'Plays that could flip it' } },
     { count: { sel: '#swings .swt tr', min: 3 } },
-    { eval: `[...document.querySelectorAll('#swings .swg')].every(e => /^\\d+%\\s*\\d+%$/.test(e.textContent.trim().replace(/\\s+/g, ' ')) && e.querySelector('.swb i') && e.querySelector('.swb u'))` },
-    { eval: `(() => { const r = [...document.querySelectorAll('#swings .swt tr')].map(tr => { const b = tr.querySelectorAll('.swg b'); return [tr.querySelector('.who').textContent, parseInt(b[0].textContent), parseInt(b[1].textContent)]; }); return r.every(([w, lo, hi]) => w === 'YOU' ? lo <= hi : lo >= hi) || JSON.stringify(r); })()` },
+    { eval: `[...document.querySelectorAll('#swings .swg')].every(e => /^(<1|>99|\\d+(\\.5)?)%\\s*(<1|>99|\\d+(\\.5)?)%$/.test(e.textContent.trim().replace(/\\s+/g, ' ')) && e.querySelector('.swb i') && e.querySelector('.swb u'))` },
+    { eval: `(() => { const r = [...document.querySelectorAll('#swings .swt tr')].map(tr => { const b = tr.querySelectorAll('.swg b'); const n = e => parseFloat(e.textContent.replace(/[<>]/g, '')); return [tr.querySelector('.who').textContent, n(b[0]), n(b[1])]; }); return r.every(([w, lo, hi]) => w === 'YOU' ? lo <= hi : lo >= hi) || JSON.stringify(r); })()` },
     // red zone: the team with the ball, the down, and whose players are in the game; it opens the game
     { exists: '#rz:not(.hid) .rzr.both' },
     { text: { sel: '#rz', includes: ['RED ZONE', 'BUF', '1st & Goal at MIA 8', 'yours:', 'A. Ashgrove', 'theirs:', 'P. Dunmore'] } },
