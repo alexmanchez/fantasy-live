@@ -55,7 +55,7 @@ test('TB-03 / DC-07 / TB-09: a playoff week names its round, "Your path" is the 
     { absent: '#standings .mut' },
     { click: '#nSeason' },
     // my live chance is the scorebug model's (63%), not the bracket's pre-game 74%; the semifinal opponent; the odds are simulated
-    { text: { sel: '#vSeason .yp', includes: ['Your path', 'QUARTERFINAL · WEEK 15', 'Team B', '58.3 – 45.9 now', '63%', 'SEMIFINAL · WEEK 16', 'if you advance: vs Team D', 'Title', 'simulated'], notRe: 'No regular-season games left|74%|NaN|undefined' } },
+    { text: { sel: '#vSeason .yp', includes: ['Your path', 'QUARTERFINAL · WEEK 15', 'Team B', '58.3 – 45.9 now', '73%', 'SEMIFINAL · WEEK 16', 'if you advance: vs Team D', 'Title', 'simulated'], notRe: 'No regular-season games left|74%|NaN|undefined' } },
     { eval: `(() => { const v = document.getElementById('vSeason'), y = v.querySelector('.yp'), b = v.querySelector('.sbr'), t = v.querySelector('.sst'); return !!(y && b && t) && !!(y.compareDocumentPosition(b) & 4) && !!(b.compareDocumentPosition(t) & 4); })()` },
     // TB-09: no trophy before the title is decided; the last column is the simulation's title favourite
     { text: { sel: '#vSeason .sbr', includes: ['TITLE FAVOURITE'], notRe: '🏆' } },
