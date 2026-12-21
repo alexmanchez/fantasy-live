@@ -640,6 +640,8 @@ tr.clk2:hover td{background:var(--row-hov)}
 .bigfield .poss{color:var(--warn)}
 .gcgrid{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
 @container (min-width:880px){.gcgrid{grid-template-columns:minmax(0,1fr) 340px}}
+/* command center (GC-08): the field keeps the column's whole width, line score and drives below it, so it never shrinks as the window grows */
+body.cmd .gcgrid{grid-template-columns:minmax(0,1fr)}
 .gcstats{display:grid;grid-template-columns:repeat(4,1fr);gap:0;margin-top:10px;border:1px solid var(--ctl);border-radius:10px;overflow:hidden}
 .gcstats div{padding:10px 12px;border-right:1px solid var(--line2);text-align:center;min-width:0}
 .gcstats div:last-child{border-right:0}

@@ -6,10 +6,13 @@ import { spot, field, toPips, kl, mg, renderGames } from './games.js';
 import { renderMarket } from './markets.js';
 import { renderPlayers } from './players.js';
 import { GC } from './gcengine.js';
+import { endWord } from './gcplay.js';
 import { gsTab, setGsTab, setBoxSide, tabsH, statsPanel } from './gstats.js';
 
 /* ---------- GameCast (big field + drive panel) ---------- */
 let gcDrive = {}; const driveFetch = {};
+// GC-12: every overtime period has its own name (OT, 2OT, ...) and the line score's OT cell sums them
+const otName = q => q > 5 ? `${q - 4}OT` : q > 4 ? 'OT' : ORD(q);
 // Big field: a canvas that gcengine.js animates on its own frame loop. We only hand it the latest state here.
 export function gcField(id, G, viewing, mini, pre) {
   if (!window.GC) return field(G);
@@ -53,17 +56,17 @@ export function gamecast(g, pre = 'g') {
   const sp = G.state === 'in' ? spot(G) : null;
   const toN = t => K && G0.state === 'in' ? (t === G0.away ? K.toA : K.toH) : null;
   const sc = t => `<div class="bft"><img src="${esc(t.logo)}" alt=""><div><div class="ab">${esc(t.ab)}</div><div class="rec">${esc(t.rec)}</div>${toN(t) != null ? `<div class="tos" title="Timeouts left: ${toN(t)}"><span class="tol">TIMEOUTS</span> ${toPips(toN(t))}</div>` : ''}</div></div>`;
-  const ls = (t) => { const a = t.ls || []; return [0, 1, 2, 3].map(i => `<td>${a[i] != null ? a[i] : ''}</td>`).join('') + `<td>${a[4] != null ? a[4] : ''}</td><td><b>${G0.state === 'pre' ? '' : t.score}</b></td>`; };
+  const ls = (t) => { const a = t.ls || []; return [0, 1, 2, 3].map(i => `<td>${a[i] != null ? a[i] : ''}</td>`).join('') + `<td>${a.slice(4).some(v => v != null) ? a.slice(4).reduce((x, y) => x + (Number(y) || 0), 0) : ''}</td><td><b>${G0.state === 'pre' ? '' : t.score}</b></td>`; };
   const cur = G0.drive;
   const ballOn = (() => { const p = sp ? sp.pos : null; if (p == null) return '–'; return p === 50 ? '50' : p < 50 ? `${G0.away.ab} ${p}` : `${G0.home.ab} ${100 - p}`; })();
   const dd = (G0.sit.dd || '').split(' at ')[0];
-  const resultTxt = viewing ? (viewing.result || 'In progress') : cur && cur.result ? cur.result : G0.state === 'in' ? 'In progress' : G0.state === 'post' ? 'Final' : '–';
+  const resultTxt = viewing ? (viewing.result || 'In progress') : cur && cur.result ? cur.result : G0.state === 'in' ? 'In progress' : G0.state === 'post' ? endWord(G0) : '–';
   const drives = (g.drives || []).slice().reverse();
   const dfilter = gcFilter[g.id] || 'all';
   const dl = drives.filter(d => dfilter === 'all' || (dfilter === 'score' && d.isScore) || (dfilter === 'q' + d.q));
   const qs = [...new Set(drives.map(d => d.q).filter(Boolean))].sort();
   return `<div class="bigfield gcast${window.GC && GC.opt.skin === 'retro' ? ' arc' : ''}" data-gcg="${esc(g.id)}" data-gck="${pre}"${pre === 'p' ? ' style="margin:0"' : ''}>
-    <div class="bfh">${sc(G0.away)}<div class="bfs"><span class="bfn">${G0.state === 'pre' ? '' : G0.away.score}</span>${sp && sp.possAway && !viewing ? '<span class="poss">●</span>' : ''}<div class="bfc">${G0.state === 'in' ? `<span class="tlive">${esc(clockQ(G0.detail))}</span>` : G0.state === 'post' ? 'Final' : esc(new Date(G0.date).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }))}<div class="mut sm">${esc(G0.tv || '')}</div></div>${sp && sp.possHome && !viewing ? '<span class="poss">●</span>' : ''}<span class="bfn">${G0.state === 'pre' ? '' : G0.home.score}</span></div>${sc(G0.home).replace('class="bft"', 'class="bft r"')}</div>
+    <div class="bfh">${sc(G0.away)}<div class="bfs"><span class="bfn">${G0.state === 'pre' ? '' : G0.away.score}</span>${sp && sp.possAway && !viewing ? '<span class="poss">●</span>' : ''}<div class="bfc">${G0.state === 'in' ? `<span class="tlive">${esc(clockQ(G0.detail))}</span>` : G0.state === 'post' ? endWord(G0) : esc(new Date(G0.date).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }))}<div class="mut sm">${esc(G0.tv || '')}</div></div>${sp && sp.possHome && !viewing ? '<span class="poss">●</span>' : ''}<span class="bfn">${G0.state === 'pre' ? '' : G0.home.score}</span></div>${sc(G0.home).replace('class="bft"', 'class="bft r"')}</div>
     ${tabsH()}
     ${gsTab() !== 'cast' ? statsPanel(G0, gcRedraw) : `<div class="gcgrid">
       <div>
@@ -81,8 +84,8 @@ export function gamecast(g, pre = 'g') {
       <div class="gcside">
         <table class="lsc"><thead><tr><th></th><th>1</th><th>2</th><th>3</th><th>4</th><th>OT</th><th>T</th></tr></thead><tbody>
           <tr><td><b>${esc(G0.away.ab)}</b></td>${ls(G0.away)}</tr><tr><td><b>${esc(G0.home.ab)}</b></td>${ls(G0.home)}</tr></tbody></table>
-        <div class="segs dtabs"><button class="seg ${dfilter === 'all' ? 'on' : ''}" data-gcf="all"${SEG(dfilter === 'all')}>All drives</button><button class="seg ${dfilter === 'score' ? 'on' : ''}" data-gcf="score"${SEG(dfilter === 'score')}>Scoring</button>${qs.map(q => `<button class="seg ${dfilter === 'q' + q ? 'on' : ''}" data-gcf="q${q}"${SEG(dfilter === 'q' + q)}>${q > 4 ? 'OT' : ORD(q)}</button>`).join('')}</div>
-        <div class="dlist">${dl.map((d, i) => `<div class="drow ${d.id === selId ? 'on' : ''} ${d.isScore ? 'score' : ''}" ${RB} aria-expanded="${d.id === selId}" data-gcd="${esc(d.id)}">${d.logo ? `<img src="${esc(d.logo)}" alt="">` : ''}<div><b>${esc(d.ab)}</b> <span class="mut">${esc(d.desc)}</span><div class="sm"><span class="${d.isScore ? 'gold' : 'mut'}">${esc(d.result || (i === 0 && G0.state === 'in' ? 'In progress' : ''))}</span> <span class="dim">· ${d.q > 4 ? 'OT' : ORD(d.q || 1)} Qtr · ${esc(d.startText)}${d.endText ? ' → ' + esc(d.endText) : ''}</span></div></div><span class="dchev">${d.id === selId ? '▾' : '▸'}</span></div>${d.id === selId ? drivePlays(g.id, viewing, failed) : ''}`).join('') || `<div class="mut sm">${G0.state === 'post' ? 'No drive list for this game.' : G0.state === 'in' ? 'The first drive shows up as soon as it starts.' : 'Drives show up once the game starts.'}</div>`}</div>
+        <div class="segs dtabs"><button class="seg ${dfilter === 'all' ? 'on' : ''}" data-gcf="all"${SEG(dfilter === 'all')}>All drives</button><button class="seg ${dfilter === 'score' ? 'on' : ''}" data-gcf="score"${SEG(dfilter === 'score')}>Scoring</button>${qs.map(q => `<button class="seg ${dfilter === 'q' + q ? 'on' : ''}" data-gcf="q${q}"${SEG(dfilter === 'q' + q)}>${otName(q)}</button>`).join('')}</div>
+        <div class="dlist">${dl.map((d, i) => `<div class="drow ${d.id === selId ? 'on' : ''} ${d.isScore ? 'score' : ''}" ${RB} aria-expanded="${d.id === selId}" data-gcd="${esc(d.id)}">${d.logo ? `<img src="${esc(d.logo)}" alt="">` : ''}<div><b>${esc(d.ab)}</b> <span class="mut">${esc(d.desc)}</span><div class="sm"><span class="${d.isScore ? 'gold' : 'mut'}">${esc(d.result || (i === 0 && G0.state === 'in' ? 'In progress' : ''))}</span> <span class="dim">· ${d.q > 4 ? otName(d.q) : ORD(d.q || 1) + ' Qtr'} · ${esc(d.startText)}${d.endText ? ' → ' + esc(d.endText) : ''}</span></div></div><span class="dchev">${d.id === selId ? '▾' : '▸'}</span></div>${d.id === selId ? drivePlays(g.id, viewing, failed) : ''}`).join('') || `<div class="mut sm">${G0.state === 'post' ? 'No drive list for this game.' : G0.state === 'in' ? 'The first drive shows up as soon as it starts.' : 'Drives show up once the game starts.'}</div>`}</div>
       </div>
     </div>`}
   </div>`;

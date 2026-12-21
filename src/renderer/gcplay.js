@@ -21,8 +21,11 @@ export function kind(pl) {
   const tdType = /touchdown/i.test(T);
   // the type field wins: a penalty or "no play" is never a completed pass or run, whatever its text says. Without a type (Kalshi's
   // live last play) a "- No Play." anywhere in the text means the same: the pass or run before it was wiped out.
-  if (/penalty|no play/i.test(T) || /\bno play\b/i.test(t)) k = 'pen';
-  else if (/kickoff/i.test(T) || /\bkicks\b.*\byards?\b/i.test(t)) k = 'kick';
+  // (the "no play" test reads the whole final ruling: "TOUCHDOWN NULLIFIED by Penalty ... - No Play" would lose it to playHead's cut)
+  if (/penalty|no play/i.test(T) || /\bno play\b/i.test(finalText(pl.t))) k = 'pen';
+  // nothing happened on the field: end of a period or game, a timeout, the two-minute warning, an injury note (also untyped, from Kalshi)
+  else if (/^(end (of )?(period|quarter|half|game)|timeout|two-minute)/i.test(T.trim()) || /^\s*(end (of )?(the )?(\w+ )?(quarter|period|half|game)\b|timeout\b|two[- ]minute warning|injury update\b)/i.test(t)) k = 'none';
+  else if (/kickoff/i.test(T) || /\bkicks\b.*\byards?\b|\bkicks off\b/i.test(t)) k = 'kick';
   else if (/punt/i.test(T) || /\bpunts\b/i.test(t)) k = 'punt';
   else if (/field goal/i.test(ty)) k = 'fg';
   else if (!tdType && /extra point|two[- ]point|\b2pt\b|coin toss|official timeout/i.test(ty)) k = 'none';
@@ -38,11 +41,25 @@ export function kind(pl) {
 }
 // Field frame (x = yards from the away goal line) <-> offense frame (the offense always drives toward 100). dir: 1 = away team has the ball, -1 = home.
 export const toOff = (x, dir) => (dir > 0 ? x : 100 - x);
+// ESPN's play text names six teams with NFL codes the scoreboard does not use (GC-05): text code -> scoreboard code.
+export const TEXT_AB = { BLT: 'BAL', CLV: 'CLE', HST: 'HOU', ARZ: 'ARI', LA: 'LAR', WAS: 'WSH', JAC: 'JAX' };
 // "MIA 32" -> yards from the away goal line; "end zone" is 3 yards deep; null for a team that is not in this game.
 export function yardLine(ab, n, awayAb, homeAb) {
   n = /end/i.test(String(n)) ? -3 : Number(n);
+  if (ab !== awayAb && ab !== homeAb && Object.hasOwn(TEXT_AB, ab)) ab = TEXT_AB[ab];
   const x = ab === awayAb ? n : ab === homeAb ? 100 - n : null;
   return x == null || isNaN(x) ? null : x;
+}
+// What an over game is called: ESPN sends a postponed or cancelled game as state 'post' (GC-09)
+export const endWord = g => /POSTPONED/.test((g && g.stName) || '') ? 'Postponed' : /CANCELED/.test((g && g.stName) || '') ? 'Canceled' : 'Final';
+// Possession from the drive when the scoreboard has none (ESPN sends possession: null right after a kickoff, GC-07): the drive is live, has
+// no result yet, its last play ended at the ball's spot `pos` and did not hand the ball over (a punt, a turnover, a kick at the posts, any
+// 4th-down play). Otherwise possession stays unknown: false.
+export function driveHasBall(D, pos) {
+  const lp = D && D.live && !D.result && D.plays && D.plays.length ? D.plays[D.plays.length - 1] : null;
+  if (!lp || typeof lp.e !== 'number' || typeof pos !== 'number' || Math.abs(lp.e - pos) > 1 || /^4th/i.test(lp.dd || '')) return false;
+  if (/punt|intercept|fumble|blocked|missed|field goal|safety|touchdown/i.test(lp.ty || '')) return false;
+  return !['punt', 'int', 'fg', 'none'].includes(kind(lp));
 }
 // Which play of a drive is new since the last look: its index, or -1. prev: { n, last, spot } from the previous call (null on the first).
 // Counts plays first, so an edited text of the previous play ("** Injury Update") or two identical plays in a row still give the new one.

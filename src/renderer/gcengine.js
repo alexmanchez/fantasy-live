@@ -434,7 +434,12 @@ function item(m, p, i, fast) { const dir = m.drive.away ? 1 : -1, a = prep(p, m,
 // explicit requests from the drive list: animate one play, or the whole drive
 function show(id, from, to, fast) {
   const st = states[id], D = st && st.m && st.m.drive; if (!D) return;
-  try { st.queue = reduced() ? [] : D.plays.slice(from, to).map((p, j) => item(st.m, p, from + j, fast)); st.cur = null; st.dirty = true; } catch (e) { st.queue = []; }
+  try {
+    st.queue = reduced() ? [] : D.plays.slice(from, to).map((p, j) => item(st.m, p, from + j, fast)); st.cur = null; st.dirty = true;
+    // reduced motion (GC-10): the clicked play (the last one of a replay) is drawn at once in its final state and stays until the next live play
+    const i = Math.min(D.plays.length, to == null ? D.plays.length : to) - 1;
+    if (reduced() && i >= from) { const x = item(st.m, D.plays[i], i, false); st.cur = { ...x, still: true }; st.t = x.pre + x.a.dur; }
+  } catch (e) { st.queue = []; st.cur = null; }
   wake();
 }
 // A live play waits at most this long to be drawn: one that arrived while its tab or card was hidden is stale by the time the field shows again.
@@ -445,7 +450,7 @@ function set(id, m) {
   const dk = D ? D.id + '|' + (m.viewing ? 'v' : 'l') : 'none';
   // Only ever the newest live play: it replaces whatever is still waiting (plays that came in while the field was hidden are never
   // replayed one after another). A clicked play or "Replay drive" (show) is the only way to queue more than one.
-  const latest = () => { const i = plays.length - 1, x = item(m, plays[i], i, false); st.queue = x.a.k !== 'none' && !reduced() ? [{ ...x, auto: Date.now() }] : st.queue.filter(q => !q.auto); };
+  const latest = () => { const i = plays.length - 1, x = item(m, plays[i], i, false); st.queue = x.a.k !== 'none' && !reduced() ? [{ ...x, auto: Date.now() }] : st.queue.filter(q => !q.auto); if (st.cur && st.cur.still) st.cur = null; };
   try {
     if (st.dk !== dk) {
       const first = st.dk === undefined; st.queue = []; st.cur = null;
@@ -483,12 +488,12 @@ function frame(now) {
     if (sk !== sizeKey || cv !== st.cv) { st.dirty = true; st.cv = cv; }
     const next = () => { while (st.queue.length) { const x = st.queue.shift(); if (!x.auto || Date.now() - x.auto <= AUTO_MAX_MS) { st.cur = x; st.t = 0; return; } } };
     if (!st.cur) next();
-    if (st.cur) { st.t += dt * st.cur.speed; if (st.t > st.cur.pre + st.cur.a.dur + st.cur.post) { st.cur = null; st.dirty = true; next(); } }
+    if (st.cur && !st.cur.still) { st.t += dt * st.cur.speed; if (st.t > st.cur.pre + st.cur.a.dur + st.cur.post) { st.cur = null; st.dirty = true; next(); } }
     if (!st.cur && !st.dirty) continue;
     st.dirty = false;
     U = st.U;
     try { draw(cv, st, reduced() ? 0 : clock); } catch (e) { st.cur = null; st.queue = []; if (!warned) { warned = true; console.error('GameCast draw failed', e); } }
-    if (st.cur) busy = true;
+    if (st.cur && !st.cur.still) busy = true;
   }
   sizeKey = sk;
   if (busy) requestAnimationFrame(frame); else looping = false;

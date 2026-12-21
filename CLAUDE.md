@@ -61,6 +61,10 @@ Main process (repo root):
   start, then every 6 h, never in the tick). A newer one is `snap.update` / `cfg:get` `update` = `{ v, url }`: a small "New version" link in the
   top bar and a line in Settings (which also shows the app version) open the release page via the `open` IPC. Nothing is downloaded or
   installed; a failed check is silent (logged once). `test/update.test.js`.
+- `drives.js` — ESPN's drive list (game summary) → the app's drives, every play's start / end spot in the field frame (yards from the away
+  goal line). ESPN measures some spots from the team that has the ball after the play (punts, kickoffs, turnovers on downs, interceptions,
+  lost fumbles): each spot is read in the frame its label names (the play's "at BAL 40", the next play's start), else by that rule. A final
+  game keeps its drive list (`snap.games[].drives`) while it is on the scoreboard. Pure, `test/drives.test.js`.
 - `logfile.js` — the log writer for `main.log` / `renderer.log` (repeat counting, rotation by size). Pure Node, `test/logfile.test.js`.
 - `mktprice.js` — the one pricing rule (`fair()`: mid of a two-sided book, else last trade clamped into the quote, else no price) and the
   pure market helpers (Kalshi event/prop matching, spread/total ladders, Polymarket parsing, candles). Its "MARKET CONTRACT" comment
@@ -129,10 +133,11 @@ Renderer (`index.html` loads `theme.js`, `morphdom.js` and one ES-module entry, 
 - Features: `matchup.js` (render loop, scorebug hero of about 160 px with the win-chance bar (ESPN's number, the app's model `snap.wp` as a tick)
   and a one-line copy that stays under the header once it scrolls away, win chart, strip, lineup alerts on top of the Lineups card,
   insights, 44 px lineup rows, standings; `body.cmd` = the three-column command center from 1800 CSS px or in full screen from 1500,
-  where the columns scroll and the page does not), `games.js` (sidebar game cards, SVG field),
+  where the columns scroll and the page does not; there the GameCast is one column, line score and drives under the field), `games.js` (sidebar game cards, SVG field),
   `gamecast.js` + `gcengine.js` (animated canvas field: Sky Cam / Cartridge mode, choreographed from play-by-play, not tracking data;
   it animates only the newest play or a clicked one and its frame loop rests when nothing moves) + `gcplay.js` (pure play reading:
-  `kind()`, yard-line and direction helpers, `test/gcplay.test.js`),
+  `kind()`, yard-line and direction helpers with the play text's team codes `TEXT_AB` (BLT, CLV, HST, ARZ, LA, WAS, JAC),
+  `driveHasBall` (possession from the live drive when ESPN sends none, right after a kickoff), `endWord` (Final / Postponed), `test/gcplay.test.js`),
   `gstats.js` (the GameCast's tabs: GameCast / Leaders / Team stats / Box score / Scoring; team bars use `--chart-a` away and `--chart-b` home),
   `markets.js` (game market chart/table, chart modal), `props.js`, `players.js`, `mktview.js` (Projections tab), `freeagents.js` (Free agents tab), `season.js`,
   `gameday.js` (pure game-day maths, `test/gameday.test.js`: `swingRows` for "Who swings it" on the model behind `snap.wp`, `wpMove` for the

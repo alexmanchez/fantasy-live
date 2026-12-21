@@ -14,6 +14,7 @@ const LP = require('./liveproj');
 const { logFile } = require('./logfile');
 const G = require('./guards');
 const GST = require('./gamestats');
+const DRV = require('./drives');
 const UPD = require('./update');
 const WX = require('./weather');
 const fs = require('fs'), fsp = fs.promises;
@@ -503,18 +504,12 @@ async function boxFor(g) {
       const dv = d.drives || {};
       const all = [...(dv.previous || [])];
       if (dv.current && !all.some(x => x.id === dv.current.id)) all.push(dv.current);
-      const conv = dr => {
-        const tid = String(dr.team && dr.team.id), away = tid === String(g.away.id);
-        const P = y => y == null ? null : (away ? 100 - y : y);
-        const plays = (dr.plays || []).filter(pl => pl.start && pl.end && pl.start.yardsToEndzone != null && !/timeout|end (of )?(quarter|period|half|game)|two-minute/i.test(((pl.type && pl.type.text) || '') + ' ' + (pl.text || '')))
-          .map(pl => ({ s: P(pl.start.yardsToEndzone), e: P(pl.end.yardsToEndzone), y: pl.statYardage || 0, t: (pl.text || '').trim(), ty: (pl.type && pl.type.text) || '', dd: pl.start.downDistanceText || '', sc: !!pl.scoringPlay }));
-        const st = dr.start || {};
-        return { id: dr.id, team: tid, ab: (dr.team && dr.team.abbreviation) || '', logo: dr.team && dr.team.logos && dr.team.logos[0] && dr.team.logos[0].href, away, desc: dr.description || '', result: dr.displayResult || '', isScore: !!dr.isScore, q: st.period && st.period.number, startText: st.text || '', endText: (dr.end && dr.end.text) || '', start: st.yardLine != null && plays.length ? plays[0].s : null, plays };
-      };
-      const list = all.map(conv);
-      const cur = dv.current ? conv(dv.current) : list[list.length - 1];
+      // drives.js puts every spot in the field frame (GC-01: ESPN measures some from the team that has the ball after the play)
+      const list = all.map(dr => DRV.conv(dr, g));
+      const cur = dv.current ? DRV.conv(dv.current, g) : list[list.length - 1];
       if (cur) driveCache[g.id] = { ...cur, plays: cur.plays.slice(-18), live: !!dv.current && !cur.result };
-      drivesCache[g.id] = list; drivesAt[g.id] = Date.now();
+      // the last good list is kept when a later reading has none (GC-06: a final game keeps its drives)
+      if (list.length || !drivesCache[g.id]) { drivesCache[g.id] = list; drivesAt[g.id] = Date.now(); }
     } catch {}
     { const gs = GST.parse(d, g); if (gs && (!GST.empty(gs) || !statsCache[g.id])) statsCache[g.id] = gs; }
     for (const t of (d.boxscore && d.boxscore.players) || []) for (const cat of t.statistics || []) {
@@ -1618,6 +1613,8 @@ function resetLeagueData(why) {
 //              league for the auto season, so seasonYear is the season before (CO-12); with auth 'leagueNotFound' both seasons were tried.
 //   player.g   ppd: true for a game ESPN lists as postponed: state 'PRE', frac 1, the projection kept (a cancelled game is 'FINAL'; RL-13).
 //   update     { v, url } when GitHub has a newer release than this app (update.js; checked at start and every 6 h); absent otherwise.
+//   game.drive / game.drives  every play's s / e is in the field frame (yards from the away goal line; drives.js). drives (the list, no plays)
+//              is also sent for a final game whose list was read while it was on the scoreboard (GC-06); drive (the current one) only live.
 // Weather (weather.js; Open-Meteo forecast by stadium, read every 30 minutes):
 //   game.wx    absent when unknown (neutral site, no reading yet, game over). { roof: 'dome' | 'retract' } indoors.
 //              { roof: 'open', temp (°F), wind (mph, sustained), rain (mm over the game), snow (inches over the game), k } outdoors:
@@ -1634,7 +1631,10 @@ async function buildSnapshot() {
   const nflByAb = {};
   for (const g of nfl) { nflByAb[g.home.ab] = g; nflByAb[g.away.ab] = g; const wx = wxOf(g, t0); if (wx) g.wx = wx; g.kalshi = kalshiFor(g, kal); if (g.kalshi) g.kalshi.asOf = kalC.t; if (g.state === 'in' || (g.state === 'pre' && new Date(g.date) - Date.now() < 900000)) g.klive = kliveCached(g, kliveTtl); }
 
-  for (const g of nfl) if (g.state === 'in') { const c = boxCache[g.id]; if ((!c || Date.now() - c.t > 8000) && !boxBusy[g.id]) { boxBusy[g.id] = 1; boxFor(g).catch(() => {}).finally(() => { delete boxBusy[g.id]; }); } if (driveCache[g.id]) g.drive = driveCache[g.id]; if (drivesCache[g.id]) g.drives = drivesCache[g.id].map(x => ({ id: x.id, ab: x.ab, logo: x.logo, away: x.away, desc: x.desc, result: x.result, isScore: x.isScore, q: x.q, startText: x.startText, endText: x.endText, n: x.plays.length })); }
+  const driveRows = g => drivesCache[g.id].map(x => ({ id: x.id, ab: x.ab, logo: x.logo, away: x.away, desc: x.desc, result: x.result, isScore: x.isScore, q: x.q, startText: x.startText, endText: x.endText, n: x.plays.length }));
+  for (const g of nfl) if (g.state === 'in') { const c = boxCache[g.id]; if ((!c || Date.now() - c.t > 8000) && !boxBusy[g.id]) { boxBusy[g.id] = 1; boxFor(g).catch(() => {}).finally(() => { delete boxBusy[g.id]; }); } if (driveCache[g.id]) g.drive = driveCache[g.id]; if (drivesCache[g.id]) g.drives = driveRows(g); }
+    // GC-06: a final game keeps its drive list (the plays come over the drive IPC) for as long as the game is on the scoreboard
+    else if (g.state === 'post' && drivesCache[g.id] && drivesCache[g.id].length) g.drives = driveRows(g);
   for (const g of nfl) if (g.state !== 'pre') ringUpdate(g, t0);
   feedSettle(t0);
   const ck = await espnCookies();
