@@ -6,7 +6,7 @@ import { S, view, setView, setSelGame, viewingOther } from './state.js';
 import { renderGames, mg } from './games.js';
 import { renderMarket, refreshModal } from './markets.js';
 import { termH, tableH } from './pop.js';
-import { swingRows } from './gameday.js';
+import { swingRows, bestLineup } from './gameday.js';
 import { renderRedzone } from './redzone.js';
 import { swapMktNote, mktSwapText } from './dis.js';
 import { renderProps } from './props.js';
@@ -44,6 +44,10 @@ export function render() {
   for (const [name, fn] of steps) { try { fn(); } catch (e) { ok = false; logOnce(name, e); } }
   return ok;
 }
+
+/* RG-08: a theme switch redraws at once. The charts' colours are SVG attributes read from the theme (core.js C(), cached per theme),
+   so without this the win chart and the market charts kept the old theme's colours until the next snapshot changed something. */
+new MutationObserver(() => { if (S) render(); }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
 /* the sidebar heading follows the matchup on screen; whose matchup it is shows in the strip (the selected chip) and the scorebug, and
    the strip's "My matchup" button is the way back */
@@ -116,9 +120,14 @@ function renderHero() {
   // app's own model (snap.wp, the two teams' projected totals and their spread), named, only while the matchup is still open.
   const mw = !allDone && typeof d.wp === 'number' && isFinite(d.wp) ? wpPct(d.wp, false) : null;
   const wc = w == null ? '' : `<div class="sb-wp"><span class="sb-wpl">${termH('Win chance', `ESPN's chance to win for ${mine ? 'you' : me.name}: ${w}, ${mine ? 'your opponent' : op.name} ${wo}.${mw != null ? ` The tick on the bar is Fantasy Live's own model: ${mw}.` : ''} Select the bar for the chart.`, 'sb-wl')} <b class="cme">${w}</b> <span class="sb-src">ESPN</span>${mw != null ? `<span class="sb-mdl"><span class="sb-src">MODEL</span> <b>${mw}</b></span>` : ''}</span><button class="sb-wpb" id="tWP" aria-expanded="${showWP}" aria-controls="wpcv" aria-label="${showWP ? 'Hide' : 'Show'} the win chance chart" title="${showWP ? 'Hide' : 'Show'} the win chance chart"><span class="wpbar"><i style="width:${wpW(wp0)}%"></i>${mw != null ? `<u style="left:${wpW(d.wp)}%"></u>` : ''}</span></button><b class="copp sb-wpo">${wo}</b></div>`;
+  // DC-14: once the matchup is over the row says the result, not a chance ("Won by 4.2", the winner's colour), and the bench check's
+  // one number when the whole roster is final (bench.js has the details in the Lineups card)
+  const resW = sc.tie ? 'Tied' : mine ? `${sc.lead > 0 ? 'Won' : 'Lost'} by ${sc.m}` : `${esc(ldr)} won by ${sc.m}`;
+  const bl = allDone ? bestLineup(me.S, me.bn) : null, blT = bl && bl.left > 0 ? scorePair(bl.best, bl.scored) : null;
+  const res = allDone ? `<div class="sb-res"><span class="sb-src">RESULT</span><b class="${sc.tie ? '' : sc.lead > 0 ? 'cme' : 'copp'}">${resW}</b>${blT ? `<span class="mut ell">Best lineup ${blT.a}: <b class="bnr-left">${blT.m}</b> left on the bench</span>` : bl ? `<span class="mut ell">Best possible lineup started</span>` : ''}</div>` : '';
   const pjLbl = tableH('Projected', projSpec(me, op, mine ? 'You' : me.name, mine ? 'Opponent' : op.name), 'sb-pjl');
   const pj = allDone ? `<span class="sb-pj"></span>` : `<span class="sb-pj">${pjLbl} <b>${pp.a}</b> – <b>${pp.b}</b> <span class="${pp.lead >= 0 ? 'up' : 'dn'}">(${pp.lead >= 0 ? '+' : '−'}${pp.m})</span></span>`;
-  const mini = `<div class="sbmini" aria-hidden="true">${pill}<b class="ell">${a}</b><b class="sb-ms">${sc.a}</b><span class="sb-mdash mut">–</span><b class="sb-ms">${sc.b}</b><b class="ell">${b}</b>${w != null ? `<span class="sb-mw"><span class="mut">Win</span> <b class="cme">${w}</b></span>` : ''}</div>`;
+  const mini = `<div class="sbmini" aria-hidden="true">${pill}<b class="ell">${a}</b><b class="sb-ms">${sc.a}</b><span class="sb-mdash mut">–</span><b class="sb-ms">${sc.b}</b><b class="ell">${b}</b>${allDone ? `<span class="sb-mw"><b class="${sc.tie ? '' : sc.lead > 0 ? 'cme' : 'copp'}">${resW}</b></span>` : w != null ? `<span class="sb-mw"><span class="mut">Win</span> <b class="cme">${w}</b></span>` : ''}</div>`;
   setH(el, `
     <h1 class="vh">${a} vs ${b}, ${esc(titleOf(d))}</h1>
     <div class="sb-r1">${pill}<span class="sb-wk">${esc(titleOf(d))}</span>${champH(d)}</div>
@@ -128,9 +137,9 @@ function renderHero() {
       <div class="sb-tm r">${logo(op)}<div class="tmb"><div class="nm">${b}</div><div class="rc">${rec(op)}</div></div><span class="sb-sc ${lead ? 'trail' : 'lead'} copp-u">${sc.b}</span></div>
     </div>
     <div class="sb-r3"><span class="sb-lf">${left(me)}</span>${pj}<span class="sb-lf r">${left(op)}</span></div>
-    ${wc}
+    ${allDone ? res : wc}
     ${lastChange(d)}
-    ${showWP && w != null ? '<div id="wpcv"></div>' : ''}
+    ${showWP && w != null && !allDone ? '<div id="wpcv"></div>' : ''}
     ${mini}`);
   drawWP();
   stickHero();

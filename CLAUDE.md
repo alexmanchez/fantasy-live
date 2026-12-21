@@ -126,7 +126,7 @@ Renderer (`index.html` loads `theme.js`, `morphdom.js` and one ES-module entry, 
 - `core.js` (`setH`, `$`, `esc`, formatters; `scorePair` for two totals and their margin: tied only to the cent, two decimals when one would print
   them alike, the margin as printed; `wpPct` for a win chance: never 0% / 100% while the matchup is open), `state.js` (shared state: `S`, `view`, selections; other modules read the live bindings
   and change them through setters), `main.js` (entry: snapshot wiring, document-level listeners, init order).
-- Features: `matchup.js` (render loop, scorebug hero of about 160 px with the win-chance bar (ESPN's number, the app's model `snap.wp` as a tick)
+- Features: `matchup.js` (render loop, scorebug hero of about 160 px with the win-chance bar (ESPN's number, the app's model `snap.wp` as a tick; once the matchup is over the row is the result, "Won by 4.2", with the bench check's number)
   and a one-line copy that stays under the header once it scrolls away, win chart, strip, lineup alerts on top of the Lineups card,
   insights, 44 px lineup rows, standings; `body.cmd` = the three-column command center from 1800 CSS px or in full screen from 1500,
   where the columns scroll and the page does not), `games.js` (sidebar game cards, SVG field),
@@ -147,7 +147,7 @@ Renderer (`index.html` loads `theme.js`, `morphdom.js` and one ES-module entry, 
 - Wave 3 to 5 of the December UI plan: `core.js` `pausedH(names)` writes the one "prices paused, refreshing" tag of a block (game card, Markets card);
   stale numbers are dimmed with `.stl`, never tagged per number; `THIN_TIP` / `DIS_THIN_TIP` are the one wording of a thin market. `props.js`: a chip
   shows its change arrow only for a move of more than `CHIP_MOVE` (3) points, the baseline stated once in the card header; Kalshi's Sleeper line is
-  "Fantasy pts*" with one footnote under the card. `status.js`: dots only, a source's name shows only while it is failing.
+  "Fantasy pts*" with one footnote under the card. `status.js`: dots only, a source's name shows only while it is failing; the dot follows `snap.sources` (ok / backoff / failing) and never ages a source itself (a source with no answer yet is a neutral ring).
   `boards.js` — pure helpers of the Players, Season, Free agents and Projections tabs (sorting, TD % and yards from props, `gameWord`, columns with data,
   `myPath`, `groupSkips`), `test/tabs.test.js`. `tabs.css` — the Players board (a sortable table per team), the one Season standings table and "Your path",
   the player page, the Free agents rail and the Projections hero; every tab uses the 1840 px frame (full width in `body.cmd`), and the strip turns `idle`
@@ -163,7 +163,7 @@ Renderer (`index.html` loads `theme.js`, `morphdom.js` and one ES-module entry, 
   In `styles.css` the light-only rules live in one DAYLIGHT block at the end (elevation `--elev`, header fill `--thead`, zebra `--zebra`, white-on-solid `--on-fill`).
 - Styles: `styles.css` (theme variables for Primetime dark / Daylight light, size tokens: five-step type scale `--fs-*`, numbers `--num-*`,
   spacing `--sp-*`, radii `--r-*`; base and widgets; its PALETTE ROLES comment gives each
-  colour token one meaning, and every text token passes WCAG AA in both themes, pinned by a smoke test), `onboarding.css`, `markets.css`.
+  colour token one meaning ("on field" / possession is `--field`, a bright neutral, never the caution yellow or the opponent's orange; a smoke test keeps `--opp` ΔE2000 20 from the state colours), and every text token passes WCAG AA in both themes, pinned by smoke tests: token pairs, and every text of the Matchup page against what is really behind it, dimmed `.stl` numbers included, `test/smoke/design-w3.test.js`), `onboarding.css`, `markets.css`.
 - `morphdom.js` is vendored (2.7.4); `theme.js` applies the saved theme before first paint.
 
 ## Data sources (all fetched in the main process; renderer has CSP script-src 'self')

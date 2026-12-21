@@ -846,14 +846,15 @@ test('win chart: thinned history (a point every 121 s) is one line, a real gap i
   const hist = `s.hist = []; for (let i = 0; i < 300; i++) s.hist.push({ t: now - 66 * 3.6e6 + i * 121070, wp: 0.5 + 0.2 * Math.sin(i / 20), me: 10, op: 12 });
     const base = now - 300 * 2000; for (let i = 0; i < 300; i++) s.hist.push({ t: base + i * 2000, wp: 0.6, me: 20, op: 12 });`;
   const moves = `(document.querySelector('#wpsvg path').getAttribute('d').match(/M/g) || []).length`;
+  // a matchup still being played (snapshot-live.json is finished: its scorebug shows the result and no win chart, DC-14)
   const res = run([
     { eval: `(localStorage.setItem('showWP', '1'), true)` },
-    { send: 'snapshot-live.json', mut: hist },
+    { send: 'snapshot-full.json', mut: hist },
     { click: '#tWP' }, { exists: '#wpsvg path' },
     { eval: `document.querySelector('#tWP').getAttribute('aria-expanded')`, want: 'true' },
     { eval: moves, want: 2 },                                // the thinned part, then the long stretch with no samples before the recent part
     { eval: `[...document.querySelectorAll('#wpsvg svg text')].map(t => t.textContent).filter(t => /AM|PM/.test(t)).map(t => /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) \\d/.test(t)).join()`, want: 'true,true,true,true,true' },
-    { send: 'snapshot-live.json', mut: `s.hist = []; for (let i = 0; i < 100; i++) s.hist.push({ t: now - 2600000 + i * 20000 + (i >= 50 ? 600000 : 0), wp: 0.5, me: 1, op: 2 });` },
+    { send: 'snapshot-full.json', mut: `s.hist = []; for (let i = 0; i < 100; i++) s.hist.push({ t: now - 2600000 + i * 20000 + (i >= 50 ? 600000 : 0), wp: 0.5, me: 1, op: 2 });` },
     { eval: moves, want: 2 },                                // ten minutes asleep: the solid line stops there
     { eval: `document.querySelectorAll('#wpsvg path.wpgap').length`, want: 2 },   // and a dashed stretch carries each team's last reading across, so the line is in one piece
     { eval: `/^M[\\d.]+,[\\d.]+H[\\d.]+V[\\d.]+$/.test(document.querySelector('#wpsvg path.wpgap').getAttribute('d'))`, want: true },
@@ -1028,7 +1029,7 @@ const CONTRAST = `(() => {
   const card = rgba('card'), bad = [];
   const pairs = [['tx','card'],['tx2','card'],['mut','card'],['mut','bg'],['dim','card'],['dim','card2'],['dim','bg'],['me','card'],['opp','card'],['live','card'],['live','live-bg'],
     ['up','up-bg'],['up-mark','card'],['dn','card'],['mkt','card'],['mkt','mkt-bg'],['warn','card'],['warn','warn-bg'],['alert-tx','card'],['pre','card'],['axis','card'],['chart-a','card'],['chart-b','card'],
-    ['me2','me-bg'],['warn-box-tx','warn-box'],['alert-box-tx','alert-box'],['good-box-tx','good-box'],['focus','card',3],['focus','bg',3],['ctl','card',3]];
+    ['me2','me-bg'],['field','card'],['field','field-bg'],['mut','up-bg'],['mut','me-bg'],['mut','opp-bg'],['warn','card2'],['rz','card'],['warn-box-tx','warn-box'],['alert-box-tx','alert-box'],['good-box-tx','good-box'],['focus','card',3],['focus','bg',3],['ctl','card',3]];
   for (const [f, b, min = 4.5] of pairs) { const bg = over(rgba(b), card), r = cr(over(rgba(f), bg), bg); if (r < min) bad.push(f + ' on ' + b + ' ' + r.toFixed(2)); }
   probe.remove(); return bad;
 })()`;

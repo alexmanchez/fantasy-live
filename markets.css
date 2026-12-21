@@ -44,6 +44,8 @@
 
 tr.stl td.ct,tr.stl td.ct *,tr.stl td.sm,tr.stl td.sm *{color:var(--dim) !important}
 .stl .age.delayed{color:var(--warn) !important}
+/* a dimmed change chip keeps its fill: its text takes --mut, which passes AA on --up-bg in both themes (--dim does not, AC-10) */
+.stl .up,.stl.up,.stl .up *{color:var(--mut) !important}
 
 /* Kalshi live tag next to the clock, only when its values are the ones on screen */
 .ktag{display:inline-block;font-style:normal;font-size:11px;font-weight:800;letter-spacing:.06em;margin-left:5px;padding:2px 4px;border-radius:4px;background:var(--live-bg);color:var(--live);vertical-align:1px}
@@ -141,3 +143,9 @@ tr.stl td.ct,tr.stl td.ct *,tr.stl td.sm,tr.stl td.sm *{color:var(--dim) !import
 
 /* the Props card's one footnote (the asterisk on "Fantasy pts*") */
 .pfoot{margin-top:10px;padding-top:8px;border-top:1px solid var(--line)}
+
+/* DC-08: Projections tab charts: text in CSS px on the type scale whatever the chart's width (mktview.js sets --k, user units per px) */
+svg.mvc text{font-size:calc(var(--fs-2) * var(--k, 1))}
+/* DC-15: the game's market table, Win rows then a "Lines" part (spread and total) under its own small heading */
+.mkt-t tr.mk-sec th{padding-top:14px;text-align:left;font-size:var(--fs-over);font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);background:none}
+.mkt-t tr.mk-sec th .sm{text-transform:none;letter-spacing:0;font-weight:400;margin-left:6px}

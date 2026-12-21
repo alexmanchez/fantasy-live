@@ -49,7 +49,7 @@ function mktHist(det, mean, espn, avg) {
   let lx = P;
   const legend = leg.map(([v, col, lab, dash]) => { const t = `<line x1="${lx}" x2="${lx + 16}" y1="9" y2="9" stroke="${col}" stroke-width="2" stroke-dasharray="${dash}"/><text x="${lx + 21}" y="13" fill="${col}" font-size="11">${lab} ${f1(v)}</text>`; lx += 34 + (lab.length + 5) * 6.2; return t; }).join('');
   const ticks = [0, 0.25, 0.5, 0.75, 1].map(f => { const v = lo + f * step * bins.length; return `<text x="${X(v)}" y="${H - 6}" fill="var(--dim)" font-size="12" text-anchor="middle">${f1(v)}</text>`; }).join('');
-  return `<svg viewBox="0 0 ${W} ${H}" width="100%" style="display:block">${bars}${legend}${mark(avg, 'var(--tx2)', '2 3')}${mark(espn, 'var(--mut)', '4 3')}${mark(mean, 'var(--mkt)', '')}${ticks}</svg>`;
+  return `<svg class="mvc" viewBox="0 0 ${W} ${H}" width="100%" style="display:block">${bars}${legend}${mark(avg, 'var(--tx2)', '2 3')}${mark(espn, 'var(--mut)', '4 3')}${mark(mean, 'var(--mkt)', '')}${ticks}</svg>`;
 }
 
 function mktLineChart(h, avg) {
@@ -64,7 +64,7 @@ function mktLineChart(h, avg) {
     h.slice().reverse().map((p, i, r) => `L${X(i ? r[i - 1].t : t1).toFixed(1)},${Y(p.floor).toFixed(1)}L${X(p.t).toFixed(1)},${Y(p.floor).toFixed(1)}`).join('') + 'Z';
   const tm = t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   const yt = [lo, (lo + hi) / 2, hi].map(v => `<text x="${W - 2}" y="${Y(v) + 3}" fill="var(--dim)" font-size="12" text-anchor="end">${f1(v)}</text>`).join('');
-  return `<svg viewBox="0 0 ${W} ${H}" width="100%" style="display:block"><path d="${band}" fill="var(--mkt-bg)"/><path d="${step('espn')}" fill="none" stroke="var(--mut)" stroke-width="1.5" stroke-dasharray="4 3"/><path d="${step('mean')}" fill="none" stroke="var(--mkt)" stroke-width="2"/>${avg != null ? `<line x1="${P}" x2="${W - P}" y1="${Y(avg).toFixed(1)}" y2="${Y(avg).toFixed(1)}" stroke="var(--tx2)" stroke-width="1.5" stroke-dasharray="2 3"/>` : ''}${yt}
+  return `<svg class="mvc" viewBox="0 0 ${W} ${H}" width="100%" style="display:block"><path d="${band}" fill="var(--mkt-bg)"/><path d="${step('espn')}" fill="none" stroke="var(--mut)" stroke-width="1.5" stroke-dasharray="4 3"/><path d="${step('mean')}" fill="none" stroke="var(--mkt)" stroke-width="2"/>${avg != null ? `<line x1="${P}" x2="${W - P}" y1="${Y(avg).toFixed(1)}" y2="${Y(avg).toFixed(1)}" stroke="var(--tx2)" stroke-width="1.5" stroke-dasharray="2 3"/>` : ''}${yt}
     <text x="${P}" y="${H - 6}" fill="var(--dim)" font-size="12">${tm(t0)}</text><text x="${W - P}" y="${H - 6}" fill="var(--dim)" font-size="12" text-anchor="end">${tm(t1)}</text></svg>
     <div class="sm mut" style="display:flex;gap:14px;margin-top:4px"><span class="cmk">━ market</span><span>┅ ESPN</span>${avg != null ? `<span class="tx2">┄ season avg ${f1(avg)}</span>` : ''}<span><span style="display:inline-block;width:10px;height:10px;background:var(--mkt-bg);vertical-align:-1px"></span> likely range</span></div>`;
 }
@@ -212,7 +212,7 @@ function mktLogChart(rows, avg, m, wk) {
   const now = `<rect x="${(x + 2).toFixed(1)}" y="${Y(m.ceil).toFixed(1)}" width="${(bw - 4).toFixed(1)}" height="${(Y(m.floor) - Y(m.ceil)).toFixed(1)}" rx="2" fill="var(--mkt-bg)" stroke="var(--mkt)" stroke-dasharray="3 2"><title>This week: market ${f1(m.mean)} (P10 ${f1(m.floor)}, P90 ${f1(m.ceil)})</title></rect>
     <line x1="${(x + 2).toFixed(1)}" x2="${(x + bw - 2).toFixed(1)}" y1="${Y(m.mean).toFixed(1)}" y2="${Y(m.mean).toFixed(1)}" stroke="var(--mkt)" stroke-width="2.5"/><text x="${x + bw / 2}" y="${H - 6}" fill="var(--mkt)" font-size="11" text-anchor="middle">${wk}</text>`;
   const avgL = avg != null ? `<line x1="${P}" x2="${W - P}" y1="${Y(avg).toFixed(1)}" y2="${Y(avg).toFixed(1)}" stroke="var(--tx2)" stroke-width="1.5" stroke-dasharray="2 3"/><text x="${W - P + 2}" y="${Y(avg) + 3}" fill="var(--tx2)" font-size="12">${f1(avg)}</text>` : '';
-  return `<svg viewBox="0 0 ${W + 10} ${H}" width="100%" style="display:block">${bars}${now}${avgL}</svg>
+  return `<svg class="mvc" viewBox="0 0 ${W + 10} ${H}" width="100%" style="display:block">${bars}${now}${avgL}</svg>
     <div class="sm mut" style="display:flex;gap:14px;flex-wrap:wrap;margin-top:4px"><span><span class="upm">■</span>/<span class="dn">■</span> above / below season avg</span><span>─ ESPN that week</span><span class="tx2">┄ season avg</span><span class="cmk">▭ this week: market likely range, line = projection</span></div>`;
 }
 
@@ -364,11 +364,14 @@ function renderMkt() {
   </div>`);
 }
 
+// DC-08: the charts scale with their card (viewBox), so their text would too (26 px at 3440). Each chart gets --k, its user units per
+// CSS px (at most 1: a chart narrower than drawn shrinks its labels as before), and markets.css sets its text to 12 CSS px through it.
+const fitText = () => document.querySelectorAll('#vMarket svg.mvc').forEach(s => { const w = s.clientWidth, vb = s.viewBox && s.viewBox.baseVal; if (w && vb && vb.width) s.style.setProperty('--k', Math.min(1, vb.width / w).toFixed(3)); });
 // Draw the tab, never leaving it blank: any failure shows a message instead.
 function safeRender() {
   const el = $('vMarket');
   if (!el) return;
-  try { renderMkt(); }
+  try { renderMkt(); fitText(); }
   catch (e) { logOnce('market tab', e); setH(el, `<div class="card empty">The Market tab hit an error (${esc(e && e.message)}). Details are in renderer.log.</div>`); }
 }
 
@@ -377,4 +380,5 @@ export function initMktView() {
   // Own data listener (preload allows several): record history, then redraw if the tab is open.
   window.fl.onData(d => { try { recordMkt(d); } catch (e) { logOnce('market rec', e); } if (typeof view !== 'undefined' && view === 'market') safeRender(); });
   window.mktView = { render: safeRender, select: id => { selMkt = id; } };
+  window.addEventListener('resize', fitText);
 }
