@@ -640,7 +640,9 @@ async function seasonSim(liveMs) {
   if (!SIM.hasSchedule(proMap) && seasonCache) return { ...seasonCache, degraded: 'no NFL schedule' };
   const B = `https://lm-api-reads.fantasy.espn.com/apis/v3/games/ffl/seasons/${cfg.season}/segments/0/leagues/${cfg.leagueId}`;
   const d = await getJSON(`${B}?view=mMatchup&view=mSettings&view=mRoster&view=mTeam&view=mStatus`, lastH, 20000);
-  return SIM.simulate({ d, liveMs, proMap, log: LOG, weekly: await weeklyProj(B, d) });
+  const P = SIM.capPeriod(d);   // AL-01: the same effective week as the rest of the app
+  const dd = P.over ? { ...d, scoringPeriodId: P.sp, status: { ...d.status, currentMatchupPeriod: P.mp } } : d;
+  return SIM.simulate({ d: dd, liveMs, proMap, log: LOG, weekly: await weeklyProj(B, dd) });
 }
 
 // ---------- player game log (league scoring) ----------
@@ -736,8 +738,11 @@ async function fetchFantasyMeta(ck) {
   const v = await getJSON(`${B}?view=mStatus&view=mSettings&view=mTeam`, H, T_META, 1);
   if (ep !== epoch) return;
   if (!v || !Array.isArray(v.teams) || !v.teams.length) throw incomplete();   // a 200 with the wrong shape is a failure: the last good data stays
-  lastH = H; stCache = { t: Date.now(), v }; noteLeagueOk();
-  const sp = v.scoringPeriodId;
+  // AL-01: past the league's last week (week 18, the off-season, a past season) every reader of the league uses its final week and the
+  // matchup period that holds it, so the last game shows its real final score; `over` says the season is over (snap.seasonOver).
+  const P = SIM.capPeriod(v), vv = P.over ? { ...v, scoringPeriodId: P.sp, status: { ...v.status, currentMatchupPeriod: P.mp } } : v;
+  lastH = H; stCache = { t: Date.now(), v: vv, over: P.over }; noteLeagueOk();
+  const sp = vv.scoringPeriodId;
   if (!proMap || proSp !== sp) {
     try {
       const ps = await getJSON(`${G}?view=proTeamSchedules_wl`, H, T_META, 1);
@@ -757,7 +762,7 @@ async function fetchFantasyScore(ck) {
   if (ep !== epoch) return;
   const mp = (stCache.v.status && stCache.v.status.currentMatchupPeriod) || sp, inPeriod = x => (x && Array.isArray(x.schedule) ? x.schedule : []).some(m => m.matchupPeriodId === mp);
   if (!d || !Array.isArray(d.schedule) || (!inPeriod(d) && scoreC && inPeriod(scoreC.d))) throw incomplete();
-  scoreC = { t: Date.now(), sp, st: stCache.v, d };
+  scoreC = { t: Date.now(), sp, st: stCache.v, d, over: !!stCache.over };
 }
 // ---------- free agents ----------
 // faC: { t, sp, rows } the available skill players and kickers (best projected first, per position) plus every D/ST, parsed by freeagents.js.
@@ -988,10 +993,10 @@ function assembleFantasy(raw, ck, nflByAb) {
     let wp = 0.5, sd = 0;
     // a step only when nothing is left to play: a small spread late in a game still gives a chance, so the number runs on to 0 or 1 (AS-02)
     if (h && a) { sd = Math.sqrt(h.varr + a.varr); const diff = h.live - a.live; wp = sd < 1e-3 ? (diff > 0 ? 1 : diff < 0 ? 0 : 0.5) : phi(diff / sd); }
-    return { h, a, wp, sd };
+    return { h, a, wp, sd, tier: m.playoffTierType };
   });
   // playoffTeamCount 0 is a league without playoffs (only a missing count defaults to 6)
-  return { sp, mp, mpWeeks, restN, teams, myId, ms, playoff: typeof ss.playoffTeamCount === 'number' ? ss.playoffTeamCount : 6, leagueName: (st.settings && st.settings.name) || '' };
+  return { sp, mp, mpWeeks, restN, teams, myId, ms, over: !!raw.over, regN: ss.matchupPeriodCount, playoff: typeof ss.playoffTeamCount === 'number' ? ss.playoffTeamCount : 6, leagueName: (st.settings && st.settings.name) || '' };
 }
 
 // ---------- point-change feed: the play behind a change ----------
@@ -1548,6 +1553,10 @@ function resetLeagueData(why) {
 //   week       the NFL week (scoring period). matchupPeriod: the fantasy matchup period (keys of the win-chance history). mpWeeks: the NFL
 //              weeks of that matchup period; weeksLeft: how many come after this one (>0: the matchup is not over even when every starter
 //              is done; side.live and the win chance then include one week of ESPN's projection of the current starters per week left).
+//              Never past the league's last week (status.finalScoringPeriod, SIM.capPeriod): after it, week / matchupPeriod are that last
+//              week's, and seasonOver is true (the game shown is the last one, with its final score). round: the playoff round of the focused
+//              matchup ('Quarterfinal' … 'Championship', 'Round of 16', 'Consolation'; SIM.roundOf), null in the regular season.
+//   season.standings[].sure  the odds of that row that are settled ('po', 'bye', 'fin', 'champ'): only those may print 0% / 100%.
 //   player.slotName  from the one slot table (freeagents.js SLOTS): every ESPN slot has a label, an unknown id is "Slot N".
 //   player.el  (me/op rosters) the league's starting slot ids (lineupSlotCounts, not bench or IR) this player may fill (FA.canPlay): the
 //              renderer's "points left on the bench" recap (bench.js) finds the best lineup with it. [] when the league sends no slot counts.
@@ -1655,6 +1664,10 @@ async function buildSnapshot() {
     const my = fid == null ? null : F.ms.find(m => (m.h && m.h.id === fid) || (m.a && m.a.id === fid));
     snap.week = F.sp; snap.matchupPeriod = F.mp; snap.mpWeeks = F.mpWeeks; snap.weeksLeft = F.restN; snap.leagueName = F.leagueName; snap.myId = F.myId; snap.needTeam = F.myId == null;
     snap.teams = Object.values(T).map(t => ({ id: t.id, name: t.name, abbrev: t.abbrev, logo: t.logo }));
+    // AL-01: ESPN is past the league's last week (the matchup shown is the last real one, with its final score). TB-03 / DC-07: the
+    // playoff round of the focused matchup ('Quarterfinal' … 'Championship', 'Consolation'; null in the regular season).
+    snap.seasonOver = F.over;
+    snap.round = my && my.h && my.a ? SIM.roundOf({ mp: F.mp, regN: F.regN, nPO: F.playoff, tier: my.tier && my.tier !== 'NONE' ? my.tier : F.ms.some(m => m.tier === 'WINNERS_BRACKET') ? 'CONSOLATION' : my.tier, pair: [my.h.id, my.a.id], bracket: seasonCache && seasonCache.bracket }) : null;
     if (my && my.h && my.a) {
       const meHome = my.h.id === fid, me = meHome ? my.h : my.a, op = meHome ? my.a : my.h;
       const wp = meHome ? my.wp : 1 - my.wp;
@@ -1720,7 +1733,7 @@ async function buildSnapshot() {
     if (feed.length > FEED_MAX) feed.length = FEED_MAX;
     snap.feed = feed;
     if (Date.now() - feedSaved > 10000) { feedSaved = Date.now(); feedSave(); }
-    const ls = SIM.liveStandings(T, F.ms, seasonCache, seasonCache && Object.fromEntries(seasonCache.standings.map(r => [r.id, r.t || 0])));
+    const ls = SIM.liveStandings(T, F.ms, seasonCache || { regN: F.regN, cur: F.mp }, seasonCache && Object.fromEntries(seasonCache.standings.map(r => [r.id, r.t || 0])));
     snap.standings = ls.rows; snap.standingsOff = ls.off;
     snap.playoff = F.playoff;
     if ((!seasonCache || Date.now() - seasonCache.t > 120000) && !seasonBusy && Date.now() - seasonTried > 20000) {

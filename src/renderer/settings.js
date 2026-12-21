@@ -10,6 +10,7 @@ import { motionPref, setMotionPref } from './motion.js';
 import { tickerOn, setTickerOn } from './feed.js';
 import { parseLeague, nflSeason } from './leagueid.js';
 import { setCouch } from './couch.js';
+import { resetLayout } from './layout.js';
 
 // the switch is on when Daylight is on (its moon and sun say which theme is which; no word beside it)
 const themeLbl = () => { const light = document.documentElement.dataset.theme === 'light'; $('thFlip').setAttribute('aria-checked', light ? 'true' : 'false'); };
@@ -97,7 +98,7 @@ export async function openSettings(focusId) {
     else if (b.id === 'sOutYes') { await window.fl.logout(); close(); }
     else if (b.id === 'sLay') { setH($('sLayRow'), layHtml(true)); $('sLayNo').focus(); }
     else if (b.id === 'sLayNo') { setH($('sLayRow'), layHtml(false)); $('sLay').focus(); }
-    else if (b.id === 'sLayYes') { try { localStorage.removeItem('fl.layout'); localStorage.removeItem('fl.layout2'); localStorage.removeItem('fl.gameOrder'); } catch {} location.reload(); }
+    else if (b.id === 'sLayYes') { resetLayout(); location.reload(); }
     else if (b.id === 'sTour') { close(); startTour(); }
     else if (b.id === 'sCouch') { close(); setCouch(true); }
     else if (b.id === 'sCel') { close(); const p = (S && S.me && S.me.S.find(x => x.head)) || {}; celebrate({ n: p.n || 'Your player', pos: p.pos || 'WR', ab: (p.g && p.g.ab) || '', head: p.head, d: 6.0, play: `${p.full || p.n || 'Player'} 34 Yd pass reception, TOUCHDOWN`, team: S && S.me ? S.me.name : '', tot: S && S.me ? S.me.act : 0, oppTot: S && S.op ? S.op.act : 0, oppName: S && S.op ? S.op.name : '', kind: 'TOUCHDOWN!' }); }

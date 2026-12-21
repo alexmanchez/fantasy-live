@@ -478,3 +478,72 @@ test('the bracket scores each round from that week\'s own projections', () => {
   assert.strictEqual(of(Z, R - 2, id), of(base, R - 2, id));
   assert.notStrictEqual(of(Z, R - 1, id), of(Z, R - 2, id));
 });
+
+// AS-04 / TB-02: in a real playoff week the bracket showed the pre-game numbers (74%) while the scorebug's model had 90%
+const asLive = [{ h: { id: 6, live: 120, varr: 400, act: 60 }, a: { id: 3, live: 160, varr: 500, act: 80 } }, { h: { id: 5, live: 110, varr: 300, act: 55 }, a: { id: 4, live: 150, varr: 300, act: 70 } },
+  { h: { id: 7, live: 140, varr: 300, act: 70 }, a: { id: 8, live: 90, varr: 300, act: 40 } }];
+const scorebugP = (x, y) => SIM.phi((x.live - y.live) / Math.sqrt(x.varr + y.varr));
+test('AS-04: the round in progress finds its live matchup whichever team ESPN lists at home, with the scorebug model\'s chance', () => {
+  const po = [wbGame(11, 3, 6, { winner: 'UNDECIDED' }), wbGame(11, 4, 5, { winner: 'UNDECIDED' })];   // the live matchups list 6 v 3 and 5 v 4
+  const Z = sim(league({ nPO: 6, regN: 10, cur: 11, playoff: po }), { liveMs: asLive });
+  const g36 = Z.bracket.rounds[0].games.find(g => [g.a, g.b].includes(3)), g45 = Z.bracket.rounds[0].games.find(g => [g.a, g.b].includes(4));
+  for (const g of [g36, g45]) assert.ok(g.live, 'the game in progress is live');
+  const p3 = g36.a === 3 ? g36.p : 1 - g36.p;
+  assert.ok(Math.abs(p3 - scorebugP(asLive[0].a, asLive[0].h)) < 1e-9, `bracket ${p3} vs scorebug model ${scorebugP(asLive[0].a, asLive[0].h)}`);
+  assert.strictEqual(g36.a === 3 ? g36.as : g36.bs, 80, 'team 3 has its own points so far, not its opponent\'s');
+  assert.ok(Math.abs((g36.a === 3 ? g36.am : g36.bm) - 160) < 1e-9);
+});
+
+test('AS-04: without ESPN\'s winners-bracket entries the live matchups still drive the round in progress; one count-only log line', () => {
+  const lines = [];
+  for (const playoff of [[], [{ matchupPeriodId: 11, playoffTierType: 'NONE', home: { teamId: 6 }, away: { teamId: 3 } }]]) {
+    const Z = sim(league({ nPO: 6, regN: 10, cur: 11, playoff }), { liveMs: asLive, log: s => lines.push(s) });
+    const r0 = Z.bracket.rounds[0].games;
+    assert.ok(r0.every(g => g.live), 'both quarterfinals use the live scores');
+    const g36 = r0.find(g => [g.a, g.b].includes(3));
+    assert.ok(Math.abs((g36.a === 3 ? g36.p : 1 - g36.p) - scorebugP(asLive[0].a, asLive[0].h)) < 1e-9);
+    assert.ok(!r0.some(g => [g.a, g.b].includes(7)), 'a consolation game between non-playoff teams is never taken');
+    // title odds follow: team 6 trails 160 to 120 with a combined sd of 30, so it rarely survives
+    assert.ok(Z.standings.find(r => r.id === 6).fin < 0.15);
+  }
+  assert.strictEqual(lines.length, 1, 'logged once per season and period');
+  assert.match(lines[0], /^season: playoff period 11: 2 bracket games not decided, 0 live through ESPN's winners bracket, 2 through the live matchups, 0 without a live matchup/);
+  assert.ok(!/Team/.test(lines[0]), 'no names');
+});
+
+test('AL-01: the effective week is capped at the league\'s final scoring period, with the matchup period that holds it', () => {
+  const st = (sp, extra = {}, ss = {}) => ({ scoringPeriodId: sp, status: { currentMatchupPeriod: 17, finalScoringPeriod: 17, ...extra }, settings: { scheduleSettings: { matchupPeriodCount: 14, playoffTeamCount: 6, ...ss } } });
+  assert.deepStrictEqual(SIM.capPeriod(st(17)), { sp: 17, mp: 17, over: false, raw: 17 });
+  assert.deepStrictEqual(SIM.capPeriod(st(18)), { sp: 17, mp: 17, over: true, raw: 18 });
+  assert.deepStrictEqual(SIM.capPeriod(st(18, { currentMatchupPeriod: 18 })), { sp: 17, mp: 17, over: true, raw: 18 }, 'regular season + 3 rounds');
+  // two-week rounds: matchupPeriods says which matchup period holds week 17
+  assert.strictEqual(SIM.capPeriod(st(18, { currentMatchupPeriod: 18 }, { matchupPeriodCount: 13, matchupPeriods: { 13: [13], 14: [14, 15], 15: [16, 17] } })).mp, 15);
+  assert.deepStrictEqual(SIM.capPeriod(st(9, { currentMatchupPeriod: 9 })), { sp: 9, mp: 9, over: false, raw: 9 });
+  assert.strictEqual(SIM.capPeriod({ scoringPeriodId: 18, status: { currentMatchupPeriod: 17 } }).over, false, 'no final period known: nothing is capped');
+});
+
+test('TB-03: roundOf names the playoff round of a matchup from ESPN\'s tier or the bracket, else Consolation', () => {
+  const bracket = { rounds: [{ games: [{ a: 4, b: 5 }, { a: 3, b: 6 }] }, { games: [{ a: 1, b: 4 }] }, { games: [] }] };
+  const R = o => SIM.roundOf({ regN: 14, nPO: 6, bracket, ...o });
+  assert.strictEqual(R({ mp: 14, pair: [4, 5] }), null, 'regular season');
+  assert.strictEqual(R({ mp: 15, pair: [5, 4] }), 'Quarterfinal', 'from the bracket, either order');
+  assert.strictEqual(R({ mp: 15, pair: [7, 8], tier: 'NONE' }), 'Consolation');
+  assert.strictEqual(R({ mp: 15, pair: [7, 8], tier: 'LOSERS_CONSOLATION_LADDER', bracket: null }), 'Consolation');
+  assert.strictEqual(R({ mp: 16, pair: [9, 10], tier: 'WINNERS_BRACKET', bracket: null }), 'Semifinal');
+  assert.strictEqual(R({ mp: 17, pair: [1, 3], tier: 'WINNERS_BRACKET' }), 'Championship');
+  assert.strictEqual(R({ mp: 18, pair: [1, 3], tier: 'WINNERS_BRACKET' }), null, 'past the last round');
+  assert.strictEqual(R({ mp: 15, pair: [7, 8], bracket: null }), null, 'nothing says which game it is');
+  assert.strictEqual(SIM.roundOf({ mp: 11, regN: 10, nPO: 0, pair: [1, 2] }), null, 'no playoffs');
+});
+
+test('AC-04: a row lists the odds that are settled (sure); everything else may only be what the simulations produced', () => {
+  const reg = sim(league({ nPO: 6 }));
+  assert.ok(reg.standings.every(r => !r.sure.includes('po') && !r.sure.includes('champ')), 'regular season: nothing is settled');
+  assert.ok(sim(league({ n: 4, nPO: 4 })).standings.every(r => r.sure.includes('po') && r.sure.includes('bye')), 'every team in, no byes');
+  // semifinals played (1 beat 4, 3 beat 2): the finalists are settled at final 1, the losers and the teams outside at 0
+  const po = [wbGame(11, 1, 4, { winner: 'HOME', home: { teamId: 1, totalPoints: 120 }, away: { teamId: 4, totalPoints: 100 } }), wbGame(11, 2, 3, { winner: 'AWAY', home: { teamId: 2, totalPoints: 95 }, away: { teamId: 3, totalPoints: 105 } }), wbGame(12, 1, 3)];
+  const Z = sim(league({ n: 8, nPO: 4, regN: 10, cur: 12, playoff: po })), by = id => Z.standings.find(r => r.id === id);
+  for (const id of [1, 3]) { assert.strictEqual(by(id).fin, 1); assert.ok(by(id).sure.includes('fin')); assert.ok(!by(id).sure.includes('champ'), 'the final is still to play'); }
+  for (const id of [2, 4, 7]) { assert.strictEqual(by(id).champ, 0); assert.ok(by(id).sure.includes('champ') && by(id).sure.includes('fin')); }
+  assert.ok(Z.standings.every(r => r.sure.includes('po') && r.sure.includes('bye')), 'postseason seeds are real');
+});

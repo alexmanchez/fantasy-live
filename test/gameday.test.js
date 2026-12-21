@@ -111,7 +111,7 @@ test('consensus: the average of two live two-sided books, otherwise nothing', as
 
 test('redZone: live games inside the 20 with players of the matchup, the team with the ball named', async () => {
   const G = await load();
-  const g = (id, red, state = 'in') => ({ id, state, away: { id: '1', ab: 'BUF' }, home: { id: '2', ab: 'MIA' }, sit: { red, poss: '1', dd: '1st & Goal at MIA 8' } });
+  const g = (id, red, state = 'in') => ({ id, state, away: { id: '1', ab: 'BUF' }, home: { id: '2', ab: 'MIA' }, sit: { red, poss: '1', down: 1, dd: '1st & Goal at MIA 8' } });
   const by = { a: { me: [{ n: 'A. One' }], op: [] }, b: { me: [], op: [] }, c: { me: [], op: [{ n: 'B. Two' }] } };
   const rows = G.redZone([g('a', true), g('b', true), g('c', true, 'post'), g('c', false), g('z', true)], by);
   assert.deepStrictEqual(rows, [{ gid: 'a', ab: 'BUF', dd: '1st & Goal at MIA 8', me: ['A. One'], op: [] }]);
@@ -121,4 +121,10 @@ test('redZone: live games inside the 20 with players of the matchup, the team wi
   const r2 = G.redZone([g('a', true)], by2);
   assert.deepStrictEqual([r2[0].me, r2[0].op], [['Off'], ['Facing D']]);
   assert.deepStrictEqual(G.redZone([g('a', true)], { a: { me: [{ n: 'Own D', ab: 'BUF', pos: 'D/ST' }], op: [] } }), []);
+  // GC-02: after a touchdown and the extra point the try's spot stays (Kalshi down null, ESPN down -1, its flag still on): no red zone,
+  // and no team is named without the ball
+  for (const down of [null, undefined, -1, 0, 5, '1']) assert.deepStrictEqual(G.redZone([{ ...g('a', true), sit: { ...g('a', true).sit, down, dd: '' } }], by), [], `down ${down}`);
+  for (const down of [1, 4]) assert.strictEqual(G.redZone([{ ...g('a', true), sit: { ...g('a', true).sit, down } }], by).length, 1, `down ${down}`);
+  assert.deepStrictEqual(G.redZone([{ ...g('a', true), sit: { ...g('a', true).sit, poss: null } }], by), [], 'nobody has the ball');
+  assert.deepStrictEqual(G.redZone([{ ...g('a', true), sit: { ...g('a', true).sit, poss: '9' } }], by), [], 'a possession id of neither team');
 });

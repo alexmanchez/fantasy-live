@@ -109,7 +109,12 @@ Main process (repo root):
   game-log rows, K and D/ST breakdowns. Each week still to come is scored from ESPN's projection for that week (`weekly`, fetched by
   `weeklyProj` in main.js: kona_player_info with `filterIds` of the rostered players, every 10 min), else the rest-of-season figure per game.
   A standings row carries the average record (`projW`, shown to one decimal, never rounded to a whole record) and `now` (chance to win this
-  week's matchup, playoff odds with a win / with a loss). Pure, tested by `test/season.test.js`.
+  week's matchup, playoff odds with a win / with a loss) and `sure` (which of po / bye / fin / champ are settled: the Season tab prints an
+  unsettled 0 or 1 as <1% / >99%, `boards.js` `simPct`). Past `status.finalScoringPeriod` ESPN's period is capped (`capPeriod`; `snap.seasonOver`,
+  the scorebug says "Season over", never a 0–0 tie); `roundOf` names a playoff round (`snap.round`, in the scorebug title). The bracket reads
+  live scores from the live matchups in either team order, with or without ESPN's winners-bracket tier, and logs one count-only line
+  ("season: playoff period …") when a bracket game finds none. During the playoffs the Season tab shows "Your path" (`boards.js` `playoffPath`)
+  and the bracket above the standings; the trophy only once the final is played. Pure, tested by `test/season.test.js`, `test/main-season.test.js`.
 - `preload.js` — exposes `window.fl` (onData, refresh, focus, login, logout, getCfg, setCfg, player, gamelog, faopen, faview, mhist, history, drive, gstats, fullscreen, open).
   `faopen(id | null)` opens / closes a free agent's page (`snap.faPlayer`); `faview()` says the Free agents tab or such a page is on screen
   (sent when it comes up and once a minute while it stays up).
@@ -131,9 +136,9 @@ Renderer (`index.html` loads `theme.js`, `morphdom.js` and one ES-module entry, 
   `gstats.js` (the GameCast's tabs: GameCast / Leaders / Team stats / Box score / Scoring; team bars use `--chart-a` away and `--chart-b` home),
   `markets.js` (game market chart/table, chart modal), `props.js`, `players.js`, `mktview.js` (Projections tab), `freeagents.js` (Free agents tab), `season.js`,
   `gameday.js` (pure game-day maths, `test/gameday.test.js`: `swingRows` for "Who swings it" on the model behind `snap.wp`, `wpMove` for the
-  ESPN win-chance move under a feed item (from the reading before the change to the reading that holds it: items are stamped with the tick's time), `consensus` for the MARKETS row of a game card, `redZone`), `redzone.js` (the red-zone strip under the
+  ESPN win-chance move under a feed item (from the reading before the change to the reading that holds it: items are stamped with the tick's time), `consensus` for the MARKETS row of a game card, `redZone`: only with a live down 1–4 and a team in possession, as on the game card), `redzone.js` (the red-zone strip under the
   matchup strip and its optional sound, `localStorage` `fl.rzSound`, off by default),
-  `feed.js` (point updates + bottom ticker), `celebrations.js`, `layout.js` (drag-and-drop), `settings.js`, `onboarding.js`
+  `feed.js` (point updates + bottom ticker), `celebrations.js`, `layout.js` (drag-and-drop; `resetLayout` drops `fl.layout3` and the older keys, used by Settings), `settings.js`, `onboarding.js`
   (welcome panel with the league box, team picker, banner, tour), `leagueid.js` (what the league box accepts, pure, `test/leagueid.test.js`), `status.js` (per-source status dots), `dialog.js` (shared modal behaviour),
   `dis.js` (the words and chips for `player.dis`, the lineup advice from the market and the `snap.acc` scorecard; used by the Projections tab, Free agents and Matchup),
   `pop.js` (click/focus popovers for term explanations; `tableH` for one that is a small table, as behind "proj" in the lineups and "Projected" in the scorebug), `a11y.js` (keyboard: Enter/Space on role=button, arrow keys on the view tablist
