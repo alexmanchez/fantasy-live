@@ -5,6 +5,9 @@
 // A connection-level failure (fetch rejected: DNS, refused, reset, connect timeout) or a timeout is retried once after a short random
 // pause, in the same queue slot: every request here is an idempotent GET. HTTP answers (4xx/5xx) are never retried; 429/503 back off.
 // The retry is for blips: once a host's last opts.retryWhileFails calls in a row have failed it is skipped, so an outage costs no extra time.
+// Only a failure of the host counts here (no connection, timeout, unreadable body, 5xx, 429): any other HTTP answer (404 for a series
+// not listed yet, 400, 401, 403) proves the host is up, so it re-arms the retry like a success and is counted apart (h4xx), never as a
+// failure in the stats or in hostState (RL-02). The error itself still carries its status for the caller.
 // Every error keeps what is known about its cause: e.code (ENOTFOUND, ECONNRESET, UND_ERR_CONNECT_TIMEOUT, ETIMEDOUT, ...), e.ms (how long
 // the failed attempt took) and e.tries.
 // Pure Node (global fetch), no Electron, so it can be unit-tested with a stubbed fetch.
@@ -13,7 +16,9 @@ const CAPS = [[/kalshi\.com$/, 2], [/polymarket\.com$/, 2], [/espn(cdn)?\.com$/,
 const capFor = host => (CAPS.find(c => c[0].test(host)) || [null, 4])[1];
 const hosts = new Map(), inflight = new Map();
 
-const hostOf = h => { let s = hosts.get(h); if (!s) hosts.set(h, s = { active: 0, queue: [], until: 0, until0: 0, active0: 0, backoff: 0, lastOk: null, lastErrAt: 0, lastErr: null, fails: 0, failSince: 0, n: { ok: 0, fail: 0, retried: 0, ms: [] } }); return s; };
+const hostOf = h => { let s = hosts.get(h); if (!s) hosts.set(h, s = { active: 0, queue: [], until: 0, until0: 0, active0: 0, backoff: 0, lastOk: null, lastErrAt: 0, lastErr: null, fails: 0, failSince: 0, n: { ok: 0, fail: 0, retried: 0, h4xx: 0, ms: [] } }); return s; };
+// a failure of the host itself, as opposed to an HTTP answer that only refuses this one request
+const hostFail = e => !!(e.net || e.timeout || e.unreadable || !e.status || e.status >= 500 || e.status === 429);
 const coolUntil = (s, prio) => (prio >= 1 ? s.until : Math.max(s.until, s.until0));
 const cooling = (s, prio) => Date.now() < coolUntil(s, prio);
 function coolErr(host, s, prio) {
@@ -72,6 +77,7 @@ async function exec(host, s, j) {
     s.n.ok++; if (s.n.ms.length < 500) s.n.ms.push(Date.now() - t0);
     return v;
   } catch (e) {
+    if (!hostFail(e)) { s.fails = 0; s.failSince = 0; s.n.h4xx++; throw e; }
     s.lastErrAt = Date.now(); s.lastErr = { status: e.status || 0, timeout: !!e.timeout, net: !!e.net, unreadable: !!e.unreadable, code: e.code || null };
     s.fails++; if (!s.failSince) s.failSince = s.lastErrAt;
     s.n.fail++;
@@ -126,14 +132,14 @@ function hostState() {
   for (const [h, s] of hosts) o[h] = { active: s.active, queued: s.queue.length, backoff: now < Math.max(s.until, s.until0), cooldownMs: Math.max(0, Math.max(s.until, s.until0) - now), cooldown0Ms: Math.max(0, s.until0 - now), lastOk: s.lastOk, lastErrAt: s.lastErrAt || null, lastErr: s.lastErr, fails: s.fails, failSince: s.failSince || null };
   return o;
 }
-// Per-host counters since the last call (for one log line a minute): { host: { ok, fail, retried, p50, max } }; hosts with no traffic are left out.
+// Per-host counters since the last call (for one log line a minute): { host: { ok, fail, retried, h4xx, p50, max } }; hosts with no traffic are left out.
 function takeStats() {
   const o = {};
   for (const [h, s] of hosts) {
-    const n = s.n; if (!(n.ok || n.fail || n.retried)) continue;
+    const n = s.n; if (!(n.ok || n.fail || n.retried || n.h4xx)) continue;
     const ms = n.ms.sort((a, b) => a - b);
-    o[h] = { ok: n.ok, fail: n.fail, retried: n.retried, p50: ms.length ? ms[ms.length >> 1] : null, max: ms.length ? ms[ms.length - 1] : null };
-    s.n = { ok: 0, fail: 0, retried: 0, ms: [] };
+    o[h] = { ok: n.ok, fail: n.fail, retried: n.retried, h4xx: n.h4xx, p50: ms.length ? ms[ms.length >> 1] : null, max: ms.length ? ms[ms.length - 1] : null };
+    s.n = { ok: 0, fail: 0, retried: 0, h4xx: 0, ms: [] };
   }
   return o;
 }
