@@ -33,10 +33,12 @@ function cmp(a, b) {
   }
   return 0;
 }
-// The release page to open: the release's own html_url when it is a page of this repository, else the Releases page.
+// The release page to open: the release's own html_url when it is a page under this repository's Releases (compared on the parsed,
+// dot-segment-free path: guards.js releasePage, SR-10), else the Releases page. guards.js is required here, not at the top: it reads REPO.
 function pageOf(rel) {
   const u = rel && typeof rel.html_url === 'string' ? rel.html_url : '';
-  return u.startsWith(PAGE + '/') && !/[\s"'<>]/.test(u) ? u : PAGE;
+  const ok = require('./guards').releasePage(u);
+  return ok && ok !== PAGE ? ok : PAGE;
 }
 // Asks GitHub for the latest release. Resolves { v, url } when it is newer than `current`, null when it is not (or is a draft or a
 // pre-release, or the answer is not a release). Rejects when the request fails: the caller stays silent and keeps its last answer.

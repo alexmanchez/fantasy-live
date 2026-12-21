@@ -429,7 +429,7 @@ test('ESPN: a 200 with the wrong shape is a failure and the last good data stays
 });
 
 test('ESPN: a first load with an empty schedule array is accepted (a league with no matchups yet)', async () => {
-  fresh({ default: { status: L100.status, score: { schedule: [] } } }, A);
+  set({ leagueId: 100, teamId: 0 }); fresh({ default: { status: L100.status, score: { schedule: [] } } }, A);
   const s = await load();
   assert.strictEqual(s.sources.espn.ok, true); assert.strictEqual(s.teams.length, 4);
 });
@@ -437,7 +437,7 @@ test('ESPN: a first load with an empty schedule array is accepted (a league with
 // ---------- BR2-05: watchdogs ----------
 test('watchdog: a hung cookie read returns the last known cookies after the limit', async () => {
   const w = { ...M.WD }; M.WD.cookieMs = 60;
-  fresh(F, A); await M.buildSnapshot();
+  set({ leagueId: 100, teamId: 0 }); fresh(F, A); await M.buildSnapshot();
   cookieHang = true; const t = Date.now();
   const s = await M.buildSnapshot();
   assert.ok(Date.now() - t < 1000, 'the snapshot was built'); assert.ok(s.seq > 0);
@@ -455,17 +455,19 @@ test('watchdog: a loop run that never returns is given up and the loop is free a
 
 test('watchdog: busy never stays true past the limit; a failed build repeats the last good snapshot with an error, never a blank one', async () => {
   const w = { ...M.WD }; M.WD.busyMs = 80; sent.length = 0;
+  // the app's own snapshot counter, whatever ran before (TQ-09: run alone, it is still near 0)
+  set({ leagueId: 100, teamId: 0 }); fresh(F, A); const s0 = await M.buildSnapshot();
   M.setWin({ isDestroyed: () => false, webContents: { send: (c, d) => sent.push(d) } });
   M.hook(() => new Promise(() => {}));
   await M.tickReal(); assert.strictEqual(M.state().busy, false, 'released after the limit'); assert.strictEqual(sent.length, 0, 'nothing sent before the first good snapshot');
-  M.hook(async () => ({ seq: 41, t: Date.now(), errors: [], games: [{ id: 'g' }], me: { id: 1 } }));
+  M.hook(async () => ({ seq: s0.seq, t: Date.now(), errors: [], games: [{ id: 'g' }], me: { id: 1 } }));
   await M.tickReal(); assert.strictEqual(sent.length, 1);
   M.hook(() => { throw new Error('boom'); });
   await M.tickReal();
   assert.ok(sent.every(x => typeof x === 'string'), 'snapshots travel as one JSON string (RL-03)');
   const last = JSON.parse(sent[sent.length - 1]);
   assert.strictEqual(sent.length, 2); assert.ok(last.games.length === 1 && last.me.id === 1, 'the previous data is still there');
-  assert.ok(last.errors.length === 1 && /problem/.test(last.errors[0])); assert.ok(last.seq > 41);
+  assert.ok(last.errors.length === 1 && /problem/.test(last.errors[0])); assert.ok(last.seq > s0.seq);
   M.hook(() => new Promise(() => {})); await M.tickReal(); assert.strictEqual(M.state().busy, false); assert.strictEqual(sent.length, 3);
   M.unhook(); Object.assign(M.WD, w); M.setWin(null);
 });
@@ -560,9 +562,10 @@ test('BR-09: mhist, player, gamelog, drive, history and open refuse a malformed 
     assert.strictEqual(urls.length, 0, 'nothing was requested: ' + urls[0]);
     assert.strictEqual(await handlers.drive({}, '__proto__', 1), null); assert.strictEqual(await handlers.drive({}, { a: 1 }, 1), null); assert.strictEqual(await handlers.drive({}, 'nope', 1), null);
     assert.strictEqual(await handlers.history({}, '__proto__'), null); assert.strictEqual(await handlers.history({}, null), null);
-    for (const u of ['https://user:pass@espn.com/', 'https://example.com/', 'http://espn.com/', 'file:///etc/passwd', 'ms-settings:', null, {}]) await handlers.open({}, u);
+    for (const u of ['https://user:pass@espn.com/', 'https://example.com/', 'http://espn.com/', 'https://www.espn.com/nfl/', 'https://github.com/o/r/releases', 'https://github.com/alexmanchez/fantasy-live/releases/../../../x', 'file:///etc/passwd', 'ms-settings:', null, {}]) await handlers.open({}, u);
     assert.deepStrictEqual(opened, [], 'no link outside the allow-list was opened');
-    await handlers.open({}, 'https://www.espn.com/nfl/'); assert.deepStrictEqual(opened, ['https://www.espn.com/nfl/']);
+    // SR-10: the only link the app opens is its releases page (the "New version" notice)
+    await handlers.open({}, 'https://github.com/alexmanchez/fantasy-live/releases/tag/v9.0.0'); assert.deepStrictEqual(opened, ['https://github.com/alexmanchez/fantasy-live/releases/tag/v9.0.0']);
     // a well-formed ticker is fetched, with the ticker in the path as given
     await handlers.mhist({}, 'KXNFLGAME-26DEC13AAABBB-AAA');
     assert.ok(urls.length > 0 && urls.every(u => u.startsWith('https://api.elections.kalshi.com/trade-api/v2/series/KXNFLGAME/markets/KXNFLGAME-26DEC13AAABBB-AAA/candlesticks?')), urls[0]);
@@ -598,9 +601,10 @@ test('cfg:set refuses a league id that is not a safe integer (BR-09)', () => {
 
 test('NFL scores: a 403 from one ESPN host falls back to the other and is never called a sign-in problem', async () => {
   const real = globalThis.fetch, hits = [];
+  await M.LOOPS.nfl.p;   // a scoreboard run still going from start-up (when this test runs alone) would add its own hits (TQ-09)
   try {
     globalThis.fetch = async url => { if (/\/sports\/football\/nfl\/scoreboard/.test(url)) { hits.push(new URL(url).host); return /site\.api\.espn\.com/.test(url) ? bad(403) : ok({ events: [] }); } return real(url); };
-    fresh(L100, A); M.nflHostSet(0);
+    set({ leagueId: 100, teamId: 0 }); fresh(L100, A); M.nflHostSet(0);
     await M.LOOPS.nfl.go();
     assert.deepStrictEqual(hits, ['site.api.espn.com', 'site.web.api.espn.com']);
     assert.strictEqual(M.SRC.nfl.ok, true, 'the other host answered');

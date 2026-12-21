@@ -1,0 +1,24 @@
+# Dependabot (SR-04): Electron is the app's whole runtime (Chromium + Node) but a devDependency, so `npm audit --omit=dev` never sees it.
+# These pull requests bring each Electron patch or minor release (Chromium security fixes) within a week; nothing merges by itself:
+# the owner tests an Electron upgrade on his PC before merging. Majors come as their own pull request.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      electron:
+        patterns: [electron]
+        update-types: [minor, patch]
+      build-tools:
+        patterns: [electron-builder, playwright-core]
+        update-types: [minor, patch]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ['*']

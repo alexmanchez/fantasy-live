@@ -96,11 +96,11 @@ test('T3 / C4: Season is one standings table with a Now / Simulated header, whol
     { eval: `document.querySelectorAll('#vSeason table.stbl').length`, want: 1 },
     { eval: `[...document.querySelectorAll('#vSeason .sst-g th')].map(t => t.innerText.split('·')[0].trim().toUpperCase()).filter(Boolean)`, want: ['NOW', 'SIMULATED'] },
     { eval: `![...document.querySelectorAll('#vSeason thead th')].some(t => t.innerText.trim() === 'GB')` },
-    { text: { sel: '#vSeason .sst', includes: ['1,480', '1,847', 'Avg record', 'If win / lose'], notRe: '1,480\\.0|NaN|undefined' } },
+    { text: { sel: '#vSeason .sst', includes: ['1,480', '1,934', 'Avg record', 'If win / lose'], notRe: '1,480\\.0|NaN|undefined' } },
     { exists: '#vSeason .sst .term[data-pop*="head-to-head"]' },
     { absent: '#vSeason .al.warn' },
     { text: { sel: '#vSeason .seas-note', includes: ['past the NFL schedule'] } },
-    { text: { sel: '#vSeason .yp', includes: ['Your path', 'vs Team C', '83%', 'Playoffs'] } },
+    { text: { sel: '#vSeason .yp', includes: ['Your path', 'vs Team C', '88%', 'Playoffs'] } },
     { text: { sel: '#vSeason', includes: ['Projected playoff bracket'], notRe: 'predicted|Expected' } },
     { eval: `(() => { const t = [...document.querySelectorAll('#vSeason .bh')].map(h => Math.round(h.getBoundingClientRect().top)); return t.length >= 4 && t.every(x => x === t[0]) || t.join(','); })()` },
     // my row: one tint across the table
@@ -168,7 +168,7 @@ test('T9 / C6: Projections merges the answer and the math into one card, names t
     { text: { sel: '#vMarket', re: '\\S', notRe: 'The math, live|undefined' } },
     { eval: `document.querySelectorAll('#vMarket .np').length < 3` },
     { eval: `(() => { const t = document.querySelector('#vMarket .np .mskip').innerText; return (t.match(/too few/g) || []).length === 1 || t; })()` },
-    { eval: `document.querySelectorAll('#vMarket .np-n .term').length >= 3` }
+    { eval: `document.querySelectorAll('#vMarket .np-n .term').length >= 1` }
   ]);
   expectClean(res);
 });

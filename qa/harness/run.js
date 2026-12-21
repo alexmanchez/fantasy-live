@@ -86,7 +86,9 @@ app.whenReady().then(async () => {
     shot: async (name, o = {}) => {
       const file = path.join(OUT, name + '.png');
       let img;
-      if (o.full) { const h = await js('Math.max(document.documentElement.scrollHeight, document.body.scrollHeight)'); const [w, oh] = win.getContentSize(); win.setContentSize(w, Math.min(h, 8000)); await sleep(350); img = await win.webContents.capturePage(); win.setContentSize(w, oh); await sleep(150); }
+      // the window takes DIPs, the page height is CSS px: at the preload's zoom (1.15 from 1900 px, 1.4 from 2400 px) multiply by the
+      // zoom (window width in DIPs over CSS px), else the shot is cut short at the bottom (DC-23)
+      if (o.full) { const h = await js('Math.max(document.documentElement.scrollHeight, document.body.scrollHeight)'); const [w, oh] = win.getContentSize(); const z = w / ((await js('window.innerWidth')) || w); win.setContentSize(w, Math.min(Math.ceil(h * z), 9000)); await sleep(350); img = await win.webContents.capturePage(); win.setContentSize(w, oh); await sleep(150); }
       else img = await win.webContents.capturePage();
       fs.writeFileSync(file, img.toPNG()); return path.relative(QA_ROOT, file).replace(/\\/g, '/');
     },

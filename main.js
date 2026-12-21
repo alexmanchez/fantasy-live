@@ -13,6 +13,8 @@ const DST = require('./dstproj');
 const LP = require('./liveproj');
 const { logFile } = require('./logfile');
 const G = require('./guards');
+// one main.log line of counts (props, market projections, kickoff prices, Kalshi live, Polymarket, free agents, weekly projections) when they change
+const covLog = (t => (snap, now) => { try { const l = t(snap, now); if (l) LOG(l); } catch {} })(require('./coverage').tracker());
 const GST = require('./gamestats');
 const DRV = require('./drives');
 const UPD = require('./update');
@@ -232,7 +234,7 @@ async function espnCookies() {
     ckBusy = (async () => {
       try {
         const all = await within(session.fromPartition(PART).cookies.get({}), WD.cookieMs, 'cookie read');
-        const pick = n => all.filter(c => c.name === n && /espn\.com$/.test(c.domain.replace(/^\./, ''))).map(c => c.value)[0];
+        const pick = n => all.filter(c => c.name === n && G.espnCookieDomain(c.domain)).map(c => c.value)[0];
         lastCk = { s2: pick('espn_s2') || cfg.espn_s2, swid: pick('SWID') || cfg.swid };
         if (gen === ckGen) ckAt = Date.now();   // a change during the read: this value may be the old one, read again next time
       } catch {}
@@ -243,7 +245,7 @@ async function espnCookies() {
 }
 
 // ---------- NFL scoreboard ----------
-const team = x => ({ id: x.team.id, ab: x.team.abbreviation, name: x.team.shortDisplayName || x.team.name, loc: x.team.location, color: '#' + (x.team.color || '444444'), alt: '#' + (x.team.alternateColor || '888888'), logo: x.team.logo, score: Number(x.score || 0), rec: (x.records && x.records[0] && x.records[0].summary) || '', ls: (x.linescores || []).map(l => l.value) });
+const team = x => ({ id: x.team.id, ab: x.team.abbreviation, name: x.team.shortDisplayName || x.team.name, loc: x.team.location, color: G.hexColor(x.team.color, '#444444'), alt: G.hexColor(x.team.alternateColor, '#888888'), logo: x.team.logo, score: Number(x.score || 0), rec: (x.records && x.records[0] && x.records[0].summary) || '', ls: (x.linescores || []).map(l => l.value) });
 // ESPN serves the same public NFL data from two hosts. Its CDN sometimes refuses one of them outright (403 "Access Denied", nothing to
 // do with the fantasy sign-in), so on a 403 try the other host and stay on whichever one answered.
 const NFL_HOSTS = ['site.api.espn.com', 'site.web.api.espn.com'];
@@ -549,7 +551,7 @@ async function athleteBio(id) {
   const a = d.athlete || d;
   const v = {
     id, name: a.displayName, jersey: a.displayJersey || (a.jersey ? '#' + a.jersey : ''), pos: a.position && a.position.displayName, posAb: a.position && a.position.abbreviation,
-    team: a.team && a.team.displayName, teamAb: a.team && a.team.abbreviation, teamLogo: a.team && a.team.logos && a.team.logos[0] && a.team.logos[0].href, color: a.team && a.team.color ? '#' + a.team.color : '',
+    team: a.team && a.team.displayName, teamAb: a.team && a.team.abbreviation, teamLogo: a.team && a.team.logos && a.team.logos[0] && a.team.logos[0].href, color: G.hexColor(a.team && a.team.color),
     head: a.headshot && a.headshot.href, height: a.displayHeight, weight: a.displayWeight, age: a.age, dob: a.displayDOB, exp: a.displayExperience, college: a.college && a.college.name, draft: a.displayDraft, birth: a.displayBirthPlace,
     status: a.status && a.status.name,
     stats: ((a.statsSummary && a.statsSummary.statistics) || []).map(x => ({ name: x.displayName, abbr: x.abbreviation, v: x.displayValue, rank: x.rankDisplayValue })),
@@ -923,7 +925,7 @@ function assembleFantasy(raw, ck, nflByAb) {
   if (!proMap) proMap = {};
   const swid = normSwid(ck.swid);
   const teams = {};
-  for (const t of st.teams) teams[t.id] = { id: t.id, name: (t.name || `${t.location || ''} ${t.nickname || ''}`).trim(), abbrev: t.abbrev, logo: t.logo || '', w: t.record.overall.wins, l: t.record.overall.losses, pf: t.record.overall.pointsFor, pa: t.record.overall.pointsAgainst, t: t.record.overall.ties || 0, streak: t.record.overall.streakType ? (t.record.overall.streakType === 'WIN' ? 'W' : t.record.overall.streakType === 'LOSS' ? 'L' : 'T') + t.record.overall.streakLength : '', owners: t.owners || [] };
+  for (const t of st.teams) teams[t.id] = { id: t.id, name: (t.name || `${t.location || ''} ${t.nickname || ''}`).trim(), abbrev: t.abbrev, logo: G.teamLogo(t.logo), w: t.record.overall.wins, l: t.record.overall.losses, pf: t.record.overall.pointsFor, pa: t.record.overall.pointsAgainst, t: t.record.overall.ties || 0, streak: t.record.overall.streakType ? (t.record.overall.streakType === 'WIN' ? 'W' : t.record.overall.streakType === 'LOSS' ? 'L' : 'T') + t.record.overall.streakLength : '', owners: t.owners || [] };
   // my team: a valid explicit pick (this league, season and account, team exists), else the team owned by the signed-in SWID, else none
   const byOwner = swid ? Object.keys(teams).find(id => teams[id].owners.some(o => String(o).toLowerCase() === swid)) : null;
   if (cfg.teamId != null) {   // legacy bare teamId: kept only when this account itself owns that team; otherwise dropped (the picker asks)
@@ -1509,7 +1511,7 @@ function resetLeagueData(why) {
 //              | 'error' (another failure and no last good data). needLogin === (auth === 'signedOut').
 //   stale      true when the league part is served from last good data because ESPN is failing (sources.espn.ok === false, so sustained).
 //              snap.league, standings, me/op, feed, season stay populated from that last good data.
-//   teams      [{ id, name, abbrev, logo }] whenever the league has loaded.
+//   teams      [{ id, name, abbrev, logo }] whenever the league has loaded. logo (also me/op/league/season) is '' unless ESPN serves it (guards.js teamLogo).
 //   myId       the valid pick (cfg.pick: this league, season and account, team exists), else the team owned by the signed-in ESPN account, else null (never a default).
 //   needTeam   true when the league loaded but myId is null. Then me/op/alerts/swings/props/byGame are only present for a matchup picked
 //              from the strip (focusId); league, standings, games, season and feed (mine/opp false) are still populated.
@@ -1917,7 +1919,7 @@ function sendSnap(snap, force) {
   const send = live && (force || key !== sentKey || now - sentAt >= HEARTBEAT_MS);
   if (!send && !dueWrite) return;
   const body = JSON.stringify(snap);
-  if (dueWrite) { lastWrite = now; lastIO = lastIO.then(() => fsp.writeFile(ud('last.json'), body)).catch(() => {}); }
+  if (dueWrite) { lastWrite = now; lastIO = lastIO.then(() => fsp.writeFile(ud('last.json'), body)).catch(() => {}); covLog(snap, now); }
   if (send) { sentKey = key; sentAt = now; win.webContents.send('data', body); }
 }
 async function tick(force) {
@@ -1967,10 +1969,12 @@ function openLogin() {
   loginWin.on('closed', () => { loginWin = null; ckDirty(); tick(true); });
 }
 
-// The only way a link leaves the app: https, no credentials, a host on the short list in guards.js. Anything else is dropped and logged.
+// The only way a link leaves the app: this app's GitHub releases page or a page under it (guards.js releasePage), opened as the URL
+// parser reads it. Anything else is dropped and logged.
 function openExternal(u) {
-  if (!G.okExternalUrl(u)) { LOGK('open refused', 'refused to open a link outside the allowed sites'); return false; }
-  shell.openExternal(u); return true;
+  const ok = G.releasePage(u);
+  if (!ok) { LOGK('open refused', 'refused to open a link outside the allowed sites'); return false; }
+  shell.openExternal(ok); return true;
 }
 let goneAt = [];
 function createWindow() {
@@ -2053,27 +2057,33 @@ else {
       if (c && (c.name === 'espn_s2' || c.name === 'SWID')) ckDirty();
       if (!removed && c.name === 'espn_s2' && loginWin && !loginWin.isDestroyed()) setTimeout(() => { if (loginWin && !loginWin.isDestroyed()) loginWin.close(); }, 2500);
     });
-    ipcMain.handle('refresh', () => { LOOPS.fa.go(); return tick(true); });
+    // Every IPC channel answers only the main window's top frame showing index.html (guards.js okIpcSender, SR-11). Under plain node
+    // (the unit tests call the handlers directly) there is no window to compare with, so the check applies inside Electron only.
+    const H = (ch, fn) => ipcMain.handle(ch, !process.versions.electron ? fn : (e, ...a) => {
+      if (G.okIpcSender(e, win, isAppPage)) return fn(e, ...a);
+      LOGK('ipc refused ' + ch, 'IPC refused: not from the app page', ch); return null;
+    });
+    H('refresh', () => { LOOPS.fa.go(); return tick(true); });
     // Ids from the renderer are checked before they are used as a cache key or in a request (guards.js); a bad one gets the empty answer.
-    ipcMain.handle('drive', (_e, gid, id) => { const k = G.okKey(gid), L = k && Object.hasOwn(drivesCache, k) && Array.isArray(drivesCache[k]) ? drivesCache[k] : []; return L.find(x => x.id === id) || null; });
+    H('drive', (_e, gid, id) => { const k = G.okKey(gid), L = k && Object.hasOwn(drivesCache, k) && Array.isArray(drivesCache[k]) ? drivesCache[k] : []; return L.find(x => x.id === id) || null; });
     // Game stats tabs: the summary boxFor already reads (its own 9 s / 10 min cache, never in the tick). Before kickoff there is nothing to show.
-    ipcMain.handle('gstats', async (_e, gid) => {
+    H('gstats', async (_e, gid) => {
       const k = G.okKey(gid), g = k && nflC ? nflC.v.find(x => String(x.id) === k) : null;
       if (!g) return null;
       if (g.state === 'pre') return { pre: true };
       try { await boxFor(g); } catch {}
       return Object.hasOwn(statsCache, k) ? statsCache[k] : null;
     });
-    ipcMain.handle('focus', (_e, tid) => { focusTid = Number(tid) || null; tick(true); });
-    ipcMain.handle('gamelog', async (_e, id) => { try { const n = G.intId(id); if (!n) return { error: 'bad id', rows: [] }; return await gameLog(n); } catch (e) { return { error: e.message, rows: [] }; } });
-    ipcMain.handle('faopen', (_e, id) => { faOpenId = id == null ? null : G.intId(id); if (faOpenId != null) faSeen = Date.now(); if (!busy) tick(); });
+    H('focus', (_e, tid) => { focusTid = Number(tid) || null; tick(true); });
+    H('gamelog', async (_e, id) => { try { const n = G.intId(id); if (!n) return { error: 'bad id', rows: [] }; return await gameLog(n); } catch (e) { return { error: e.message, rows: [] }; } });
+    H('faopen', (_e, id) => { faOpenId = id == null ? null : G.intId(id); if (faOpenId != null) faSeen = Date.now(); if (!busy) tick(); });
     // the Free agents tab or a free agent's page is on screen (sent when it comes up and once a minute while it stays up): keeps the view warm
-    ipcMain.handle('faview', () => { const was = faWarm(Date.now()); faSeen = Date.now(); if (!was && !busy) tick(); });
-    ipcMain.handle('mhist', async (_e, t) => { try { return G.okTicker(t) ? await marketCandles(t) : []; } catch { return []; } });
-    ipcMain.handle('player', async (_e, id) => { try { const n = G.posInt(id); if (!n) return { error: 'bad id' }; return await athleteBio(n); } catch (e) { return { error: e.message }; } });
-    ipcMain.handle('history', async (_e, gid) => { const k = G.okKey(gid), g = k && prevSnap && (prevSnap.games || []).find(x => String(x.id) === k); return g ? marketHistory(g) : null; });
-    ipcMain.handle('login', () => openLogin());
-    ipcMain.handle('logout', async () => {
+    H('faview', () => { const was = faWarm(Date.now()); faSeen = Date.now(); if (!was && !busy) tick(); });
+    H('mhist', async (_e, t) => { try { return G.okTicker(t) ? await marketCandles(t) : []; } catch { return []; } });
+    H('player', async (_e, id) => { try { const n = G.posInt(id); if (!n) return { error: 'bad id' }; return await athleteBio(n); } catch (e) { return { error: e.message }; } });
+    H('history', async (_e, gid) => { const k = G.okKey(gid), g = k && prevSnap && (prevSnap.games || []).find(x => String(x.id) === k); return g ? marketHistory(g) : null; });
+    H('login', () => openLogin());
+    H('logout', async () => {
       await session.fromPartition(PART).clearStorageData();
       cfg.espn_s2 = ''; cfg.swid = ''; saveCfg(); const scrubbed = scrubCfgFiles(); curSwid = null; lastCk = { s2: '', swid: '' }; ckDirty();
       resetLeagueData('logout');
@@ -2081,15 +2091,15 @@ else {
       tick(true);
       await scrubbed;   // the reply means: no cookie is left in config.json or config.json.bak
     });
-    ipcMain.handle('cfg:get', () => pubCfg());
-    ipcMain.handle('cfg:set', (_e, c) => {
+    H('cfg:get', () => pubCfg());
+    H('cfg:set', (_e, c) => {
       const before = [cfg.leagueId, cfg.season];
       applyCfg(cfgPatch(c));
       if (cfg.leagueId !== before[0] || cfg.season !== before[1]) resetLeagueData('league or season changed');
       saveCfg(); tick(true); return pubCfg();
     });
-    ipcMain.handle('fullscreen', () => win && win.setFullScreen(!win.isFullScreen()));
-    ipcMain.handle('open', (_e, u) => openExternal(u));
+    H('fullscreen', () => win && win.setFullScreen(!win.isFullScreen()));
+    H('open', (_e, u) => openExternal(u));
     createWindow();
     startLoops();
   });

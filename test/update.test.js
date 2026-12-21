@@ -33,6 +33,9 @@ test('check: a newer release gives { v, url }; same, older, draft, pre-release o
   assert.strictEqual((await U.check(rel({ html_url: 'https://evil.example/x' }), '1.1.0')).url, U.PAGE);
   assert.strictEqual((await U.check(rel({ html_url: 'https://github.com/someone/else/releases/tag/v9' }), '1.1.0')).url, U.PAGE);
   assert.strictEqual((await U.check(rel({ html_url: undefined }), '1.1.0')).url, U.PAGE);
+  // SR-10: the path is compared after dot segments are resolved, so a release URL cannot climb out of this repository
+  for (const u of ['https://github.com/alexmanchez/fantasy-live/releases/../../../attacker/repo/x', 'https://github.com/alexmanchez/fantasy-live/releases/%2e%2e/%2e%2e/%2e%2e/a/b', 'https://github.com/alexmanchez/fantasy-live/releases/..%2f..%2fx'])
+    assert.strictEqual((await U.check(rel({ html_url: u }), '1.1.0')).url, U.PAGE, u);
 });
 
 test('check: a failed request rejects (the caller stays silent), and the request goes to the GitHub API through net.getJSON', async () => {
