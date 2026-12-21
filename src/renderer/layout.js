@@ -40,6 +40,8 @@ function applyLayout() {
   for (const [cid, ids] of Object.entries(L)) { const c = $(cid); for (const id of ids) c.appendChild($(id)); }
   let n = 0; for (const cid of ['c-left', 'c-right']) { const c = $(cid); if (c) for (const w of c.querySelectorAll(':scope > .wdg')) w.style.order = ++n; }
 }
+// RG-01: Settings > Reset widget layout. The keys are named here only: the widget layout (LAY and the older keys) and the game-card order.
+export function resetLayout() { for (const k of [LAY, 'fl.layout', 'fl.layout2', 'fl.gameOrder']) lsDrop(k); }
 function saveLayout() {
   const L = {}; for (const c of document.querySelectorAll('.wcol')) L[c.id] = [...c.querySelectorAll(':scope > .wdg')].map(w => w.id);
   lsSet(LAY, L); applyLayout();
