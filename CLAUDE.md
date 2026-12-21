@@ -3,8 +3,11 @@
 Standalone Electron desktop app: a live game-day viewer for an ESPN fantasy football league, styled like Kalshi.
 There is no default league: the welcome panel asks for it (the league ID, or the league's ESPN web address pasted whole, from which
 `leagueId` and `seasonId` are taken; `src/renderer/leagueid.js`), and Settings changes it. Users of versions before 1.1, which defaulted to
-league 1330096, keep that league (`loadCfg`, `LEGACY_LEAGUE`). Each user's team is detected from their ESPN login or picked from a list
-(there is no default team). No AI runs at runtime; the app talks to ESPN, Kalshi and Polymarket directly, and checks GitHub for a newer release.
+league 1330096, keep that league (`loadCfg`, `LEGACY_LEAGUE`: a config.json without `leagueId`, or none but a `last.json` / `feed.json` of
+that league). A link to another sport's league is refused; an older `seasonId` in a link pasted in the welcome box is ignored (a past season
+chosen in Settings is named in the banner and the header). Each user's team is detected from their ESPN login or picked from a list
+(there is no default team; a login that manages several teams picks among them). Leagues that are not head-to-head points (`snap.leagueType`)
+and leagues before their draft (`snap.predraft`) get an honest panel instead of a matchup. No AI runs at runtime; the app talks to ESPN, Kalshi and Polymarket directly, and checks GitHub for a newer release.
 
 ## Run, test, release
 - Electron 45 (`npm start` or the first `npm test` downloads the binary: since Electron 42 `npm ci` alone does not; `node node_modules/electron/install.js` fetches it explicitly). Node 22.12+.
@@ -28,12 +31,14 @@ league 1330096, keep that league (`loadCfg`, `LEGACY_LEAGUE`). Each user's team 
 - App icon and logo: `build/logo.js` draws the mark as SVG (a striped sunset behind a palm tree and a football, over a teal and a hot-pink line, on a navy tile;
   a heavier version with fewer parts below 48 px, a cream Daylight tile, a one-colour glyph). `npx electron build/make-icon.js` (Linux: under `xvfb-run -a`)
   writes `build/icon.ico` (16 to 256), `build/icon.png` (1024, the Mac icon), the SVG masters and the top-bar mark `src/renderer/img/mark-*.svg`.
-- Logs and data: `%APPDATA%\fantasy-live\` holds `main.log`, `renderer.log` (console errors), `last.json` (last snapshot, every 30 s),
+- Logs and data: `%APPDATA%\fantasy-live\` holds `main.log`, `renderer.log` (console errors), `last.json` (last snapshot, every 30 s when it changed),
   `config.json` (+ `config.json.bak`, the previous good settings, never with cookie fields), `feed.json`, `history\*.jsonl`,
-  `accuracy.json` (the market vs ESPN vs actual log, `acclog.js`). The folder name is pinned in main.js so packaged and dev builds share it.
+  `accuracy.json` (the market vs ESPN vs actual log, `acclog.js`; + `.bak`, an unreadable one is kept as `.bad`). Every rewritten file goes
+  through `atomicWrite` (temp file + rename); `feed.json` and `last.json` only when their content changed. The folder name is pinned in main.js so packaged and dev builds share it.
   Both logs go through `logfile.js`: a repeated line is counted ("(+41 more since …)") instead of written again, and each file is
   capped at 1 MB with one `.1`. A failed request is logged with its cause code (`ENOTFOUND`, `ECONNRESET`, `UND_ERR_CONNECT_TIMEOUT`,
-  `HTTP 403` …), tries and elapsed ms; a minute with failures or retries adds one `net 60s:` line per host (ok / failed / retried, p50, max).
+  `HTTP 403` …), tries and elapsed ms; a minute with failures or retries adds one `net 60s:` line per host (ok / failed / retried, 4xx, p50, max).
+  Once an hour a `health:` line (uptime, RSS / heap, build p50 / max, snapshot KB, requests per host) and at quit a `quit:` line with the reason.
 - QA: `qa/harness/run.js` replays mocked snapshots through the real renderer and takes screenshots (see `qa/harness/README.md`);
   `qa/TRIAGE.md` and `qa/<persona>.md` are the test-panel reports. `qa/fixtures/` and `qa/shots/` are gitignored (real league names).
 
@@ -51,11 +56,13 @@ Main process (repo root):
   is celebrated once. Teams on a playoff bye have no feed rows; tested by `test/feed.test.js`, `test/smoke/feed-r3.test.js`.
 - `net.js` — request scheduler behind `getJSON`: per-host concurrency caps, exponential backoff on 429/503 (honours Retry-After),
   in-flight de-duplication, timeout (per attempt), one quick retry of a connection failure or timeout (never of an HTTP answer), and the
-  cause code on every error. Pure Node, tested by `test/net.test.js`.
+  cause code on every error. A 4xx answer other than 429 (a 404 for a prop series not listed yet) proves the host is up: it is counted apart
+  (`h4xx`), never as a host failure, and keeps the quick retry armed. Pure Node, tested by `test/net.test.js`.
 - `guards.js` — input guards of the main process: the sign-in window's host list (exact host or sub-domain), the one page the main window may
   show (this app's own `index.html`), the hosts a link may be opened on in the system browser (`open` IPC and `window.open`: https, espn.com,
   kalshi.com, polymarket.com, github.com), and the shape of ids from the renderer (Kalshi ticker, ESPN ids). Pure, `test/guards.test.js`.
-  main.js also refuses every browser permission request on both sessions and reloads a crashed renderer (at most 3 times a minute).
+  main.js also refuses every browser permission request on both sessions and reloads a crashed renderer (at once up to 3 times a minute,
+  then after a 2 minute pause, at most 6 times an hour).
 - `update.js` — "new version available": GitHub's latest release of alexmanchez/fantasy-live (`api.github.com/repos/…/releases/latest`)
   against `package.json`'s version (semver, drafts and pre-releases ignored), through `net.getJSON` on its own timer in main.js (30 s after
   start, then every 6 h, never in the tick). A newer one is `snap.update` / `cfg:get` `update` = `{ v, url }`: a small "New version" link in the
@@ -175,11 +182,13 @@ Renderer (`index.html` loads `theme.js`, `morphdom.js` and one ES-module entry, 
   Stats: statSourceId 0 actual / 1 projection; statSplitTypeId 1 weekly, 0 season/ROS. `appliedStats` = per-stat fantasy points.
   Side fields: `totalProjectedPointsLive` (ESPN proj), `winProbability` (ESPN chance to win). Season 0 in config = current season (auto).
 - ESPN NFL (public): scoreboard `site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard`; summary `.../summary?event=ID` (box score + drives).
+  The same data comes from `site.web.api.espn.com`: `nflJSON` switches to it on a 403, or once two calls in a row could not connect or
+  timed out (one attempt there, no retry), and stays on the host that answers. A team with no known pro schedule is `PRE` with `g.unk`, never on bye.
 - ESPN athlete bio: `site.web.api.espn.com/apis/common/v3/sports/football/nfl/athletes/{id}`.
-- Kalshi (public, no CORS → main only): `api.elections.kalshi.com/trade-api/v2`. The game list alone has a second host,
-  `external-api.kalshi.com/trade-api/v2`. It is UNVERIFIED: nobody has confirmed it serves this API and it never rescued a run in the
-  owner's logs. It is tried only after the primary failed to connect three runs in a row, with one 4 s attempt and no retry, its answer
-  must have an `events` array, and main.log says when it is used ("game list now from …") or did not help. Remove it if that line never appears.
+- Kalshi (public, no CORS → main only): `api.elections.kalshi.com/trade-api/v2` (one host: the unverified second host was removed after
+  16 days of logs in which it never answered for the primary). Props are polled by time to kickoff (15 s live; 60 s within 3 h; 5 min within
+  24 h; 15 min beyond) and a series answering 404 (not listed yet) is not asked again for 15 min (2 within 3 h of kickoff). With no game on and
+  none within 3 h, the scoreboard, fantasy scores and the game list run every 30 s (`quiet`).
   games `events?series_ticker=KXNFLGAME&status=open&with_nested_markets=true`; props `events/{SERIES}-{datepair}` for
   KXNFLTD, KXNFLRECYDS, KXNFLRSHYDS, KXNFLPASSYDS, KXNFLREC, KXNFLPASSTDS, KXNFLFFPTS (fantasy points on Sleeper full-PPR scoring, not the
   league's: always labelled as such); spread/total `KXNFLSPREAD`, `KXNFLTOTAL`; D/ST model `KXNFLTEAMTOTAL` (per-team ladder), `KXNFLDSTTD` (one market per game, either team); candlesticks `series/{S}/markets/{T}/candlesticks`;

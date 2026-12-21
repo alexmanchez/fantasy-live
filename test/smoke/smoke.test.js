@@ -292,7 +292,8 @@ test('CO-04: with no league the welcome panel asks for it first and takes a past
     typeIn('onbLg', 'https://fantasy.espn.com/football/players/add'), { click: '#hero [data-fl="lgSave"]' },
     { text: { sel: '#onbLgH', includes: ['no league in it'] } },
     typeIn('onbLg', 'https://fantasy.espn.com/football/league/standings?leagueId=424242&seasonId=2025'), { click: '#hero [data-fl="lgSave"]' },
-    { eval: cfgOf('leagueId'), want: 424242 }, { eval: cfgOf('season'), want: 2025 },
+    // AL-03 (round 3): last season's seasonId in an old link is not kept from the welcome box (Settings picks a past season)
+    { eval: cfgOf('leagueId'), want: 424242 }, { eval: `window.fl.getCfg().then(c => c.season !== 2025)` },
     { text: { sel: '#hero', includes: ['424242'] } }
   ]);
   expectClean(res);

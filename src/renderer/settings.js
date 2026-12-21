@@ -43,7 +43,7 @@ export async function openSettings(focusId) {
   const cur = nflSeason(), years = [cur, cur - 1, cur - 2];   // up to the NFL season in progress or last played, never next year's (CO-12)
   if (c.season && !years.includes(c.season)) years.push(c.season);
   const opt = (v, label, cur) => `<option value="${esc(v)}"${Number(v) === Number(cur) ? ' selected' : ''}>${esc(label)}</option>`;
-  const seasonOpts = cur => opt(0, 'Current season (auto)', cur) + years.map(y => opt(y, y + ' season', cur)).join('');
+  const seasonOpts = cur => opt(0, `Current season (auto, ${years[0]})`, cur) + years.map(y => opt(y, y + ' season', cur)).join('');
   // Team names exist only once the league has loaded; until then (or after the league or season is edited) only "Detect" is offered, never a raw team number
   const teamOpts = changed => [opt(0, 'Detect from my ESPN login', changed ? 0 : c.teamId), ...(changed ? [] : teams.map(t => opt(t.id, t.name, c.teamId)))].join('');
   const teamHint = changed => changed ? 'Pick your team after the new league loads.' : teams.length ? '' : 'Your team list appears once your league has loaded. Until then your team is detected from your ESPN login.';

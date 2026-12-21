@@ -27,7 +27,7 @@ const src = fs.readFileSync(file, 'utf8') + `
 module.exports = { cfgIdle: () => cfgIO, ckDirty, espnBad, espnSettle, sweepCaches, sendSnap, FAIL, buildSnapshot, kickAll, loadCfg, saveCfg, resetLeagueData, SRC, WD, mkLoop, tick, LOOPS, loadKalshi, propsForGame, propsCached, propCache, pmFor, pmCache, pmPropsCached, pmPropCache,
   tickReal: () => realTick(), feed, feedChange, feedSettle, ringAdd, ringUpdate, matchPlay, tdRole, playRing, ringSeen, ud, pickTeam,
   getCfg: () => ({ ...cfg }), mhSize: () => Object.keys(mhCache).length, marketHistory, state: () => ({ busy }), setWin: w => { win = w; }, hook: fn => { buildSnapshot = fn; }, unhook: () => { buildSnapshot = realBuild; },
-  focus: v => { focusTid = v; }, nflHostSet: i => { nflHost = i; }, kal: () => ({ kalUse, kalFails }), T_KAL, T_KAL_ALT,
+  focus: v => { focusTid = v; }, nflHostSet: i => { nflHost = i; }, T_KAL, KAL_BUDGET_MS,
   // makes every current run of failures look sustained (old enough, enough runs): the next failing run then marks its source as failing
   age: (ms = 120000) => { for (const o of [...Object.values(SRC), ...Object.values(espnBad)]) if (o.failAt) { o.failAt -= ms; o.fails += 3; } },
   heartbeatDue: () => { sentAt -= HEARTBEAT_MS; },
@@ -329,18 +329,15 @@ test('pmPropsCached: a failed refresh keeps the quotes and their time and waits 
   restoreFetch();
 });
 
-// ---------- SW2-06: Kalshi host fallback ----------
-test('loadKalshi: the second host is only tried after a network error or timeout, never after a 429/503', async () => {
-  const hosts = [];
+// ---------- RL-07 (round 3): the Kalshi game list has one host ----------
+test('RL-07: loadKalshi asks only the primary host, whatever the failure', async () => {
+  const hosts = [], ro = { ...net.opts };
+  Object.assign(net.opts, { retryMinMs: 1, retryMaxMs: 2 });
   const run = fn => { net.reset(); hosts.length = 0; globalThis.fetch = async url => { hosts.push(new URL(url).host); return fn(url); }; return M.loadKalshi(); };
-  await assert.rejects(run(() => bad(429)), e => e.status === 429);
-  assert.deepStrictEqual(hosts, ['api.elections.kalshi.com']);
-  await assert.rejects(run(() => bad(503)), e => e.status === 503);
-  assert.deepStrictEqual(hosts, ['api.elections.kalshi.com']);
-  await assert.rejects(run(() => bad(500)), e => e.status === 500);
-  assert.deepStrictEqual(hosts, ['api.elections.kalshi.com']);
-  assert.strictEqual(M.kal().kalFails, 0, 'an HTTP answer is not a connection failure');
-  restoreFetch();
+  for (const st of [429, 503, 500]) { await assert.rejects(run(() => bad(st)), e => e.status === st); assert.deepStrictEqual(hosts, ['api.elections.kalshi.com']); }
+  for (let i = 0; i < 4; i++) await assert.rejects(run(() => { throw new TypeError('fetch failed'); }), e => e.net === true);
+  assert.ok(hosts.every(h => h === 'api.elections.kalshi.com'), 'no second host after failed runs in a row');
+  Object.assign(net.opts, ro); restoreFetch();
 });
 
 test('SH-17: more than 100 open game events: the game list follows Kalshi\'s cursor; a failed later page keeps the first', async () => {
@@ -358,30 +355,16 @@ test('SH-17: more than 100 open game events: the game list follows Kalshi\'s cur
   restoreFetch();
 });
 
-test('RL-05: the second Kalshi host is tried only after 3 failed runs in a row, with one short attempt, and is remembered while it works', async () => {
-  const P = 'api.elections.kalshi.com', X = 'external-api.kalshi.com', hosts = [], ro = { ...net.opts };
+test('RL-08 (round 3): later game-list pages are one attempt each and stop at the run budget, under the kalshi watchdog', async () => {
+  const urls = [], ro = { ...net.opts };
   Object.assign(net.opts, { retryMinMs: 1, retryMaxMs: 2 });
-  let primaryDown = true, altOk = true;
-  globalThis.fetch = async url => {
-    const h = new URL(url).host; hosts.push(h);
-    if (h === P) { if (primaryDown) throw new TypeError('fetch failed'); return ok({ events: [{ event_ticker: 'P' }] }); }
-    return altOk ? ok({ events: [{ event_ticker: 'X' }] }) : ok({ error: 'not this API' });
-  };
-  const run = () => { hosts.length = 0; return M.loadKalshi(); };
-  net.reset(); M.hardReset();
-  await assert.rejects(run(), e => e.net === true); assert.deepStrictEqual(hosts, [P, P], 'first failure: the primary (one retry) only');
-  await assert.rejects(run(), e => e.net === true); assert.deepStrictEqual(hosts, [P, P]);
-  let ev = await run();
-  assert.deepStrictEqual(hosts, [P, X], 'third failed run in a row: one attempt at the second host'); assert.strictEqual(ev[0].event_ticker, 'X');
-  ev = await run(); assert.deepStrictEqual(hosts, [X], 'the host that works is asked first'); assert.strictEqual(ev[0].event_ticker, 'X');
-  // the second host answers with something that is not the API: not trusted, back to the primary, its failure is the one reported
-  altOk = false;
-  await assert.rejects(run(), e => e.net === true); assert.deepStrictEqual(hosts, [X, P]);
-  assert.strictEqual(M.kal().kalUse, 0);
-  // the primary recovers: the count starts again
-  primaryDown = false; ev = await run(); assert.deepStrictEqual(hosts, [P]); assert.strictEqual(ev[0].event_ticker, 'P'); assert.strictEqual(M.kal().kalFails, 0);
-  // worst case of one run (primary: 2 attempts + pause, second host: 1 short attempt) stays under the kalshi loop watchdog
-  assert.ok(2 * M.T_KAL + ro.retryMaxMs + M.T_KAL_ALT < M.WD.loops.kalshi);
+  net.reset();
+  globalThis.fetch = async url => { urls.push(url); if (/cursor=/.test(url)) throw new TypeError('fetch failed'); return ok({ events: [{ event_ticker: 'A' }], cursor: 'c1' }); };
+  const ev = await M.loadKalshi();
+  assert.strictEqual(ev.length, 1, 'the first page stays');
+  assert.strictEqual(urls.filter(u => /cursor=/.test(u)).length, 1, 'a failed later page is not retried');
+  // worst case: the first page with its retry, then later pages started only while one more attempt fits the budget
+  assert.ok(2 * M.T_KAL + ro.retryMaxMs <= M.KAL_BUDGET_MS && M.KAL_BUDGET_MS < M.WD.loops.kalshi);
   Object.assign(net.opts, ro); restoreFetch();
 });
 
@@ -389,8 +372,8 @@ test('RL-06: every loop watchdog is longer than the longest legitimate run of th
   const two = ms => 2 * ms + net.opts.retryMaxMs, L = M.WD.loops;
   assert.ok(L.fa > 6 * (two(15000) + 150), 'free agents: 6 requests in sequence');
   assert.ok(L.nfl > 2 * two(6000), 'scoreboard: both hosts');
-  assert.ok(L.meta > 2 * two(8000), 'league meta + pro schedule');
-  assert.ok(L.score > two(7000) + 2 * two(8000), 'scoreboard, after a first meta load');
+  assert.ok(L.meta > M.WD.cookieMs + 2 * two(8000), 'cookie read + league meta + pro schedule (RL-08)');
+  assert.ok(L.score > M.WD.cookieMs + two(7000) + 2 * two(8000), 'cookie read + scoreboard, after a first meta load (RL-08)');
 });
 
 test('RL-06: a run the watchdog gave up on cannot write when it comes back late', async () => {
@@ -486,7 +469,8 @@ test('config: written atomically with a .bak of the last good file; a corrupt fi
 test('config: when both files are unreadable the defaults load and one banner message is sent once', async () => {
   const f = path.join(userData, 'config.json');
   fs.writeFileSync(f, '{"leagueId": 77'); fs.writeFileSync(f + '.bak', 'null');
-  M.loadCfg(); assert.strictEqual(M.getCfg().leagueId, 1330096);
+  M.loadCfg(); assert.strictEqual(M.getCfg().leagueId, 0, 'AL-06: no evidence of the legacy league, so no league (the welcome panel asks)');
+  set({ leagueId: 100 });
   fresh(F, A); let s = await M.buildSnapshot();
   assert.ok(s.errors.includes('Settings file was unreadable and has been reset'));
   s = await M.buildSnapshot(); assert.ok(!s.errors.includes('Settings file was unreadable and has been reset'), 'only once');
@@ -511,7 +495,11 @@ test('CO-04: a first run has no league and asks for it; an earlier version\'s us
   wipe(); fs.writeFileSync(f, JSON.stringify({ season: 0, notify: false })); M.loadCfg();
   assert.strictEqual(M.getCfg().leagueId, 1330096); assert.strictEqual(M.getCfg().notify, false, 'the other settings are kept');
   await M.saveCfg(); assert.strictEqual(JSON.parse(fs.readFileSync(f, 'utf8')).leagueId, 1330096, 'written out, so it stays');
-  wipe(); fs.writeFileSync(path.join(userData, 'last.json'), '{}'); M.loadCfg(); assert.strictEqual(M.getCfg().leagueId, 1330096);
+  wipe(); fs.writeFileSync(path.join(userData, 'last.json'), '{"seq":5,"leagueId":1330096,"teams":[]}'); M.loadCfg(); assert.strictEqual(M.getCfg().leagueId, 1330096);
+  wipe(); fs.writeFileSync(path.join(userData, 'feed.json'), '{"week":3,"league":1330096,"feed":[]}'); M.loadCfg(); assert.strictEqual(M.getCfg().leagueId, 1330096);
+  // AL-06: leftovers of another league, or a bare main.log, are no evidence: no league
+  wipe(); fs.writeFileSync(path.join(userData, 'last.json'), '{"seq":5,"leagueId":555777}'); M.loadCfg(); assert.strictEqual(M.getCfg().leagueId, 0);
+  wipe(); fs.writeFileSync(path.join(userData, 'main.log'), 'started v1.2.5\n'); M.loadCfg(); assert.strictEqual(M.getCfg().leagueId, 0);
   wipe(); set({ leagueId: 100, teamId: 0 });
 });
 
