@@ -82,7 +82,7 @@ test('live: free agents tab ranks available players and labels each number', () 
     { send: 'snapshot-live.json' },
     { click: '#nFA' },
     { count: { sel: '#vFA tr.fa-r', min: 8 } },
-    { text: { sel: '#vFA', includes: ['Player A', 'Vs my starter', 'WOULD START FOR YOU', 'BENCH DEPTH', 'ALREADY PLAYED OR ON BYE'], re: 'Mkt[\\s\\S]*ESPN', notRe: 'undefined|NaN|null' } },
+    { text: { sel: '#vFA', includes: ['Player A', 'Vs my starter', 'WOULD START FOR YOU', 'BENCH DEPTH', 'GAME STARTED, PLAYED OR ON BYE'], re: 'Mkt[\\s\\S]*ESPN', notRe: 'undefined|NaN|null' } },
     // DS-04: compact rows, headers aligned like their cells, sort buttons that fill the header, no focusable source tag in a row
     { eval: `[...document.querySelectorAll('#vFA tr.fa-r')].every(r => r.getBoundingClientRect().height <= 46)` },
     { eval: `[...document.querySelectorAll('#vFA .fa-th')].every(b => b.getBoundingClientRect().height >= 32)` },

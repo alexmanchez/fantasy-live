@@ -19,9 +19,11 @@ body.cmd .mk-side{top:12px}
 .pb-h h2{margin:0;font-size:var(--fs-h);font-weight:700}
 .pb-h .pts{font-size:var(--num-s)}
 .pb-scroll{overflow-x:auto}
-.pbt{width:100%;min-width:900px;border-collapse:collapse;table-layout:fixed;font-variant-numeric:tabular-nums;font-size:var(--fs-1)}
-.pbt .c-slot{width:44px} .pbt .c-p{width:auto} .pbt .c-g{width:186px} .pbt .c-pts{width:54px} .pbt .c-pj{width:54px} .pbt .c-mk{width:68px}
-.pbt .c-rg{width:96px} .pbt .c-td{width:52px} .pbt .c-y{width:112px} .pbt .c-dis{width:76px}
+/* DC-03: the numeric columns are sized to their content ("37.5%", "16.8 model", "Rush 60+ 48.5%"); the Player column is capped and a
+   last filler column takes the slack, so the numbers sit next to the names on a wide screen */
+.pbt{width:100%;min-width:1040px;border-collapse:collapse;table-layout:fixed;font-variant-numeric:tabular-nums;font-size:var(--fs-1)}
+.pbt .c-slot{width:44px} .pbt .c-p{width:26%} .pbt .c-g{width:186px} .pbt .c-pts{width:58px} .pbt .c-pj{width:58px} .pbt .c-mk{width:92px}
+.pbt .c-rg{width:96px} .pbt .c-td{width:66px} .pbt .c-y{width:146px} .pbt .c-dis{width:82px} .pbt .c-fill{width:auto}
 .pbt th,.pbt td{padding:0 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pbt .r{text-align:right} .pbt .l{text-align:left}
 .pbt thead th{font-size:var(--fs-2);font-weight:500;color:var(--mut);padding:0;height:32px;border-bottom:1px solid var(--line2)}
@@ -166,3 +168,4 @@ body.cmd .mk-side{top:12px}
 .mk-hero .mcov{margin-top:10px}
 .np-n{font-weight:600;line-height:1.6}
 .np-n .term{font-weight:600}
+.pb-bye{margin:0 0 12px;padding:10px 14px}

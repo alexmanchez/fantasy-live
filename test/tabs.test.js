@@ -38,7 +38,12 @@ test('tdRung reads the Kalshi 1+ rung; yardsItem the first yards prop; Sleeper p
   assert.strictEqual(B.tdRung([{ label: 'TD', ladder: [{ strike: 0.5, hit: true, p: 0.2 }] }]).p, 1);
   assert.strictEqual(B.tdRung([{ label: 'TD', ladder: [{ strike: 0.5, p: null }] }]), null);
   assert.strictEqual(B.tdRung([]), null);
-  assert.deepStrictEqual(B.yardsItem(items), { label: 'Rec yds', line: '60+', rung: { line: '60+', p: 0.5 } });
+  assert.deepStrictEqual(B.yardsItem(items), { label: 'Rec yds', line: '60+', rung: { line: '60+', p: 0.5 }, yds: 60 });
+  // TB-05: the position's main yardage stat, whatever order the props come in; the column sorts by the yards of the line
+  const two = [{ label: 'Rec yds', main: { line: '15+', strike: 14.5, p: 0.5 } }, { label: 'Rush yds', main: { line: '60+', strike: 59.5, p: 0.48 } }, { label: 'Pass yds', main: { line: '250+', strike: 249.5, p: 0.51 } }];
+  assert.strictEqual(B.yardsItem(two, 'RB').label, 'Rush yds'); assert.strictEqual(B.yardsItem(two, 'RB').yds, 60);
+  assert.strictEqual(B.yardsItem(two, 'QB').label, 'Pass yds'); assert.strictEqual(B.yardsItem(two, 'QB').yds, 250);
+  assert.strictEqual(B.yardsItem(two, 'WR').label, 'Rec yds'); assert.strictEqual(B.yardsItem(two.slice(1), 'TE').label, 'Rush yds', 'no receiving line: any other yards prop');
   assert.strictEqual(B.yardsItem([{ label: 'Catches', main: {} }]), null);
 });
 
@@ -137,4 +142,20 @@ test('TB-03: "Your path" in the playoffs: this round with the live chance, the n
   P = B.playoffPath(Zpo(), 7, null);
   assert.ok(P.missed); assert.deepStrictEqual(P.rows, []);
   assert.strictEqual(B.playoffPath({ bracket: null }, 9), null);
+});
+
+// AM-01 / AC-05: the "who has been closer" card states counts and the sample, and names a side only with acc.call (acclog.js rule)
+test('accH: "too early to call" without a call, a percentage only with one, player-games not players', async () => {
+  const { accH } = await import(pathToFileURL(path.join(__dirname, '..', 'src', 'renderer', 'dis.js')).href);
+  const txt = h => h.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ');
+  const even = txt(accH({ n: 107, mkt: 58, espn: 45, tie: 4, maeMkt: 5.5, maeEspn: 5.7, weeks: 2, call: null, flagged: { n: 14, mkt: 8, espn: 6, tie: 0, call: null } }));
+  assert.ok(even.includes("So far it's about even: market closer for 58 player-games, ESPN for 45, 4 tied."), even);
+  assert.ok(even.includes('Too early to call (2 weeks)'));
+  assert.ok(even.includes('Average miss: market 5.5, ESPN 5.7 pts.'));
+  assert.ok(even.includes("Flagged gaps: 8 went the market's way, 6 ESPN's. Too few to judge."));
+  assert.ok(!/%/.test(even), 'no percentage without a call');
+  const sig = txt(accH({ n: 300, mkt: 180, espn: 110, tie: 10, maeMkt: 5.1, maeEspn: 5.9, weeks: 5, call: 'mkt', flagged: { n: 40, mkt: 30, espn: 10, tie: 0, call: 'mkt' } }));
+  assert.ok(sig.includes('Market closer for 180 of 290 player-games (62%), ESPN for 110, 10 tied.'), sig);
+  assert.ok(sig.includes("Flagged gaps: 30 of 40 went the market's way."));
+  assert.ok(txt(accH({ n: 0 })).includes('Nothing logged yet'));
 });

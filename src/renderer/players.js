@@ -16,7 +16,10 @@ import { sortRows, nextSort, ariaSort, bandOf, barPos, tdRung, yardsItem, gameWo
 /* ---------- players page ---------- */
 export const bios = {};
 const pf = { who: 'all', q: '', sort: null };   // sort: { key, dir } or null (roster order)
-const READ_TIP = 'Pts: fantasy points scored so far. Proj: Fantasy Live\'s projection (points so far plus ESPN\'s projection for the game time left; ESPN\'s own number before kickoff). Market: the projection implied by Kalshi player-prop prices in your league\'s scoring (~ marks a thin market: few or wide prices; "model" marks the D/ST model). The bar is the likely range, the 10th to 90th percentile, on one scale for every row; the tick is the projection. TD %: Kalshi\'s fair price for at least one touchdown. Yards: the yards line closest to 50% and its price. Mkt − ESPN: market projection minus ESPN\'s, before kickoff only; a chip marks a flagged gap.';
+// TB-14: where the board was scrolled when a player's page was opened, so Back returns there (not to the top)
+let boardY = 0;
+if (typeof document !== 'undefined') document.addEventListener('click', e => { if (view === 'players' && selPlayer == null && e.target.closest && e.target.closest('#vPlayers [data-pid]')) boardY = window.scrollY || 0; }, true);
+const READ_TIP = 'Pts: fantasy points scored so far. Proj: Fantasy Live\'s projection (points so far plus ESPN\'s projection for the game time left; ESPN\'s own number before kickoff). Market: the projection implied by Kalshi player-prop prices in your league\'s scoring (~ marks a thin market: few or wide prices; "model" marks the D/ST model). The bar is the likely range, the 10th to 90th percentile, on one scale for every row; the tick is the projection. TD %: Kalshi\'s fair price for at least one touchdown. Yards: the position\'s main yards line (QB passing, RB rushing, WR / TE receiving) closest to 50% and its price. Mkt − ESPN: market projection minus ESPN\'s, before kickoff only; a chip marks a flagged gap.';
 // Why the market number differs from ESPN's, stat by stat (before kickoff only: once a game is live the two are no longer like for like).
 function vsEspnH(p) {
   const m = p.mkt, d = m && m.det;
@@ -50,7 +53,9 @@ export function allPlayers() {
   if (!S) return [];
   const tag = (arr, who, bench) => (arr || []).map(x => ({ ...x, who, bench }));
   // with no team picked (or on a bye with no matchup focused) there is no me/op: the league's rosters and the open free agent remain
-  const base = S.me && S.op ? [...tag(S.me.S, 'me', false), ...tag(S.me.bn, 'me', true), ...tag(S.op.S, 'op', false), ...tag(S.op.bn, 'op', true)] : [];
+  // TB-10: on a playoff bye (no matchup of mine, none focused) my roster comes alone as S.byeTeam
+  const base = S.me && S.op ? [...tag(S.me.S, 'me', false), ...tag(S.me.bn, 'me', true), ...tag(S.op.S, 'op', false), ...tag(S.op.bn, 'op', true)]
+    : S.byeTeam ? [...tag(S.byeTeam.S, 'me', false), ...tag(S.byeTeam.bn, 'me', true)] : [];
   const seen = new Set(base.map(x => x.id));
   for (const m of S.league || []) for (const sd of [m.h, m.a]) for (const [arr, bn] of [[sd.S, false], [sd.bn || [], true]]) for (const x of arr) if (!seen.has(x.id)) { seen.add(x.id); base.push({ ...x, who: 'lg', team: sd.name, bench: bn }); }
   // the free agent whose page is open is a player like any other, marked who 'fa'
@@ -67,16 +72,16 @@ const SORTK = {
   name: x => x.n,
   pts: x => (x.g.state === 'LIVE' || x.g.state === 'FINAL' ? x.act : null),
   proj: x => projOf(x),
-  mkt: x => (x.model || x.mkt ? (x.model || x.mkt).mean : null),
-  rng: x => { const b = bandOf(x.model || x.mkt); return b ? b.hi - b.lo : null; },
+  mkt: x => { const m = mdOf(x) || x.mkt; return m ? m.mean : null; },
+  rng: x => { const b = bandOf(mdOf(x) || x.mkt); return b ? b.hi - b.lo : null; },
   td: x => { const r = tdRung(itemsOf(x)); return r ? fairOf(r).p : null; },
-  yds: x => { const y = yardsItem(itemsOf(x)); return y ? fairOf(y.rung).p : null; },
+  yds: x => { const y = yardsItem(itemsOf(x), x.pos); return y ? y.yds : null; },
   dis: x => (x.dis && Number.isFinite(x.dis.d) ? x.dis.d : null),
 };
 const COLS = [['slot', 'Slot', 'l', 'Lineup slot (roster order)'], ['name', 'Player', 'l', 'Name, A to Z'], [null, 'Game', 'l', ''], ['pts', 'Pts', 'r', 'Fantasy points scored so far'],
   ['proj', 'Proj', 'r', 'Fantasy Live\'s projection: points so far plus ESPN\'s projection for the game time left'], ['mkt', 'Market', 'r', 'Projection implied by Kalshi player-prop prices, your league\'s scoring (D/ST: the model)'],
   ['rng', 'Likely range', 'l', 'P10 to P90 of the market or model projection, one scale for every row; sorted by width'], ['td', 'TD %', 'r', 'Kalshi fair price for at least one touchdown'],
-  ['yds', 'Yards', 'l', 'The yards line closest to 50% and its Kalshi fair price'], ['dis', 'Mkt − ESPN', 'r', DIS_TIP]];
+  ['yds', 'Yards', 'l', 'The position\'s main yards line (QB passing, RB rushing, WR / TE receiving) closest to 50% and its Kalshi fair price; sorted by the yards'], ['dis', 'Mkt − ESPN', 'r', DIS_TIP]];
 const itemsOf = x => (S.propsById || {})[x.id] || [];
 const projOf = x => (x.g.state === 'LIVE' ? x.live : x.g.state === 'PRE' ? x.proj : null);
 function gameCell(x) {
@@ -86,17 +91,19 @@ function gameCell(x) {
   const txt = x.g.state === 'BYE' ? '<span class="dim">Bye</span>' : `<span class="mut">${esc(x.g.vs || '')}</span>${x.g.state === 'LIVE' ? ` <span class="nw">${esc(when)}</span>` : ` <span class="dim nw">${esc(w.pill ? x.g.kick || '' : w.t)}</span>`}`;
   return `${pill}${txt}`;
 }
+// TB-06: a D/ST's model number (pre-game model, or the live D/ST model once its game is on) in the Market column, tagged as model output
+const mdOf = x => x.model || (x.pos === 'D/ST' && x.liveModel) || null;
 function mktCell(x) {
-  const md = x.model, m = x.mkt;
-  if (md) return `<span class="cmk" title="Fantasy Live's D/ST model: model output, not a market price">${f1(md.mean)}</span> <i class="pb-tag">model</i>`;
+  const md = mdOf(x), m = x.mkt;
+  if (md) return `<span class="cmk" title="${x.model ? 'Fantasy Live\'s D/ST model' : 'Fantasy Live\'s live D/ST model'}: model output, not a market price">${f1(md.mean)}</span> <i class="pb-tag">model</i>`;
   if (!m) return '<span class="dim">–</span>';
   const thin = m.quality === 'thin';
   return `<span class="cmk pb-mk" data-mkp="${esc(x.id)}" title="${esc(mktTip(m))} Select for the breakdown.">${f1(m.mean)}</span>${thin ? '<span class="pb-thin" title="Thin market: few or wide prices behind this projection">~</span>' : ''}`;
 }
 function rangeCell(x, max) {
-  const b = bandOf(x.model || x.mkt), q = barPos(b, max);
+  const b = bandOf(mdOf(x) || x.mkt), q = barPos(b, max);
   if (!q) return '';
-  return `<span class="pb-bar" title="Likely range (P10 to P90): ${f1(b.lo)} to ${f1(b.hi)}${x.model ? ', model output' : ''}" aria-label="likely range ${f1(b.lo)} to ${f1(b.hi)}"><i style="left:${q.l}%;width:${q.w}%"></i>${q.m != null ? `<b style="left:${q.m}%"></b>` : ''}</span>`;
+  return `<span class="pb-bar" title="Likely range (P10 to P90): ${f1(b.lo)} to ${f1(b.hi)}${mdOf(x) ? ', model output' : ''}" aria-label="likely range ${f1(b.lo)} to ${f1(b.hi)}"><i style="left:${q.l}%;width:${q.w}%"></i>${q.m != null ? `<b style="left:${q.m}%"></b>` : ''}</span>`;
 }
 function pctCell(r, over) {
   if (over && r && !r.hit) return '<span class="dim">–</span>';   // a finished game: only a line already hit is worth showing
@@ -105,7 +112,7 @@ function pctCell(r, over) {
   return `<span class="${soft ? 'dim' : 'cmk'}" title="${esc(chanceTxt(r))}">${r.hit ? '✓' : pct(q.p)}</span>`;
 }
 function rowH(x, max) {
-  const st = x.g.state, live = st === 'LIVE' || st === 'FINAL', pj = projOf(x), y = yardsItem(itemsOf(x));
+  const st = x.g.state, live = st === 'LIVE' || st === 'FINAL', pj = projOf(x), y = yardsItem(itemsOf(x), x.pos);
   const inj = x.inj && x.inj !== 'ACTIVE' ? `<span class="inj" title="${esc(String(x.inj).replace(/_/g, ' ').toLowerCase())}">${esc(x.inj[0])}</span>` : '';
   return `<tr class="pb-r${st === 'LIVE' ? ' on' : ''}${st === 'FINAL' || st === 'BYE' ? ' done' : ''}" ${RB} data-pid="${esc(x.id)}">
     <td class="pb-slot">${esc(x.bench ? 'BN' : x.slotName)}</td>
@@ -117,17 +124,17 @@ function rowH(x, max) {
     <td class="pb-rg">${rangeCell(x, max)}</td>
     <td class="r">${pctCell(tdRung(itemsOf(x)), st === 'FINAL')}</td>
     <td class="pb-y nw">${y ? `<span class="dim">${esc(y.label.replace(/\s*yds$/i, ''))}</span> ${esc(y.line)} ${pctCell(y.rung, st === 'FINAL')}` : '<span class="dim">–</span>'}</td>
-    <td class="r">${disNum(x.dis)}</td></tr>`;
+    <td class="r">${disNum(x.dis)}</td><td></td></tr>`;
 }
 function boardH(who, team, st, bn, max) {
   const srt = pf.sort, k = srt && SORTK[srt.key];
   const ord = xs => (k ? sortRows(xs, k, srt.dir) : xs);
   const th = ([key, lab, al, tip]) => key ? `<th class="${al}" scope="col" aria-sort="${ariaSort(srt, key)}"><button class="pb-th${srt && srt.key === key ? ' on' : ''}" data-psort="${key}" title="${esc(tip)}">${esc(lab)}${srt && srt.key === key ? (srt.dir === 'asc' ? ' ▴' : ' ▾') : ''}</button></th>` : `<th class="${al}" scope="col">${esc(lab)}</th>`;
-  const grp = (lab, n) => `<tr class="pb-grp"><th colspan="${COLS.length}" scope="rowgroup">${lab} <span class="dim">${n}</span></th></tr>`;
+  const grp = (lab, n) => `<tr class="pb-grp"><th colspan="${COLS.length + 1}" scope="rowgroup">${lab} <span class="dim">${n}</span></th></tr>`;
   const tot = team && team.act != null ? `<span class="mut sm">Pts <b class="pts">${f1(team.act)}</b> · Proj <b>${f1(team.live)}</b></span>` : '';
   return `<section class="card pb ${who}" aria-label="${esc(team ? team.name : '')}"><div class="pb-h"><h2 class="${who === 'me' ? 'cme' : 'copp'}">${esc(team ? team.name : '')}</h2>${tot}</div>
-    <div class="pb-scroll"><table class="pbt"><colgroup><col class="c-slot"><col class="c-p"><col class="c-g"><col class="c-pts"><col class="c-pj"><col class="c-mk"><col class="c-rg"><col class="c-td"><col class="c-y"><col class="c-dis"></colgroup>
-    <thead><tr>${COLS.map(th).join('')}</tr></thead><tbody>
+    <div class="pb-scroll"><table class="pbt"><colgroup><col class="c-slot"><col class="c-p"><col class="c-g"><col class="c-pts"><col class="c-pj"><col class="c-mk"><col class="c-rg"><col class="c-td"><col class="c-y"><col class="c-dis"><col class="c-fill"></colgroup>
+    <thead><tr>${COLS.map(th).join('')}<th aria-hidden="true"></th></tr></thead><tbody>
     ${st.length ? grp('Starters', st.length) + ord(st).map(x => rowH(x, max)).join('') : ''}${bn.length ? grp('Bench', bn.length) + ord(bn).map(x => rowH(x, max)).join('') : ''}</tbody></table></div></section>`;
 }
 
@@ -136,7 +143,7 @@ export function renderPlayers() {
   const el = $('vPlayers');
   if (!S) { setH(el, `<div class="card empty">${emptyMsg('players')}</div>`); return; }
   // a free agent's page does not need a team of mine: it is handled before the "pick your team" message
-  if (selPlayer != null && (S.me || faSel === selPlayer)) {
+  if (selPlayer != null && (S.me || S.byeTeam || faSel === selPlayer)) {
     const p = allPlayers().find(x => x.id === selPlayer);
     if (faSel === selPlayer) faSeen();
     // async: a failure must not escape as an unhandled rejection on every snapshot; it is logged once per message (BR-08)
@@ -148,20 +155,24 @@ export function renderPlayers() {
       return;
     }
     setH(el, `<div class="card empty gone"><div>This player is no longer on a roster in this league.</div><div style="margin-top:12px"><button id="pBack">← All players</button></div></div>`);
-    $('pBack').onclick = () => { setSelPlayer(null); renderPlayers(); window.scrollTo(0, 0); };
+    $('pBack').onclick = () => { setSelPlayer(null); renderPlayers(); window.scrollTo(0, boardY); };
     return;
   }
-  if (!S.me) { setH(el, `<div class="card empty">${emptyMsg('players')}</div>`); return; }
+  const mine = S.me || S.byeTeam;   // TB-10: a bye shows my roster alone
+  if (!mine) { setH(el, `<div class="card empty">${emptyMsg('players')}</div>`); return; }
   const P = allPlayers();
   closeFa();
   const q = pf.q.trim().toLowerCase(), keep = x => (pf.who === 'all' || (pf.who === 'live' ? x.g.state === 'LIVE' : x.who === pf.who)) && (!q || `${x.full || x.n} ${x.pos} ${x.g.ab}`.toLowerCase().includes(q));
   const shown = P.filter(x => (x.who === 'me' || x.who === 'op') && keep(x));
   // one scale for every range bar on the page, so two players can be compared by eye
-  const max = Math.max(10, ...shown.map(x => { const b = bandOf(x.model || x.mkt); return b ? b.hi : 0; })) * 1.05;
+  const max = Math.max(10, ...shown.map(x => { const b = bandOf(mdOf(x) || x.mkt); return b ? b.hi : 0; })) * 1.05;
   const board = (who, team) => { const st = shown.filter(x => x.who === who && !x.bench), bn = shown.filter(x => x.who === who && x.bench); return st.length || bn.length ? boardH(who, team, st, bn, max) : ''; };
-  const body = board('me', S.me) + board('op', S.op), seg = (k, lbl) => `<button class="seg${pf.who === k ? ' on' : ''}" data-pf="${k}"${SEG(pf.who === k)}>${lbl}</button>`;
-  setH(el, `<div class="pv-h"><h1>Players</h1><span class="mut">Everyone in this matchup. Select a player for his page; select a column to sort.</span>${termH('How to read this', READ_TIP)}</div>
-    <div class="pfbar"><span class="segs">${seg('all', 'All')}${seg('me', viewingOther(S) && S.me ? esc(S.me.name) : 'Mine')}${seg('op', viewingOther(S) && S.op ? esc(S.op.name) : 'Opponent')}${seg('live', 'Live now')}</span><label class="vh" for="pfQ">Search players</label><input id="pfQ" type="search" placeholder="Search by name, position or team" value="${esc(pf.q)}" autocomplete="off"><span class="sm mut pb-leg"><span class="pb-thin">~</span> thin market · bar = likely range (P10–P90) · TD % and yards = Kalshi price</span></div>
+  const bye = !S.me && !!S.byeTeam;
+  if (bye && pf.who === 'op') pf.who = 'all';
+  const body = board('me', mine) + (bye ? '' : board('op', S.op)), seg = (k, lbl) => `<button class="seg${pf.who === k ? ' on' : ''}" data-pf="${k}"${SEG(pf.who === k)}>${lbl}</button>`;
+  setH(el, `<div class="pv-h"><h1>Players</h1><span class="mut">${bye ? 'Your roster. Select a player for his page; select a column to sort.' : 'Everyone in this matchup. Select a player for his page; select a column to sort.'}</span>${termH('How to read this', READ_TIP)}</div>
+    ${bye ? '<div class="card sm mut pb-bye">Your team has no matchup this week (a bye), so these points count in no matchup of yours. Your players\' NFL games, props and projections are still shown. Click a matchup on the Matchup tab to look at another team.</div>' : ''}
+    <div class="pfbar"><span class="segs">${seg('all', 'All')}${seg('me', viewingOther(S) && S.me ? esc(S.me.name) : 'Mine')}${bye ? '' : seg('op', viewingOther(S) && S.op ? esc(S.op.name) : 'Opponent')}${seg('live', 'Live now')}</span><label class="vh" for="pfQ">Search players</label><input id="pfQ" type="search" placeholder="Search by name, position or team" value="${esc(pf.q)}" autocomplete="off"><span class="sm mut pb-leg"><span class="pb-thin">~</span> thin market · bar = likely range (P10–P90) · TD % and yards = Kalshi price</span></div>
     ${body ? `<div class="pboards">${body}</div>` : '<div class="card empty">No players match.</div>'}`);
   el.onclick = e => {
     const b = e.target.closest('[data-pf]'); if (b) { pf.who = b.dataset.pf; renderPlayers(); return; }
@@ -236,7 +247,7 @@ async function renderPlayer(el, p) {
   };
   const isFa = p.who === 'fa' || (p.fromFa && faSel === p.id), isDst = p.pos === 'D/ST';
   const nm = b.name || p.full || p.n, facts = info.map(([k, v]) => `${k} ${v}`).join(' · ');
-  const teamH = `<span class="${p.who === 'me' ? 'cme' : p.who === 'op' ? 'copp' : 'mut'}">${p.who === 'me' && S.me ? esc(S.me.name) : p.who === 'op' && S.op ? esc(S.op.name) : esc(p.team || '')}</span>`;
+  const teamH = `<span class="${p.who === 'me' ? 'cme' : p.who === 'op' ? 'copp' : 'mut'}">${p.who === 'me' && (S.me || S.byeTeam) ? esc((S.me || S.byeTeam).name) : p.who === 'op' && S.op ? esc(S.op.name) : esc(p.team || '')}</span>`;
   setH(el, `<nav class="pp-crumb" aria-label="Breadcrumb"><button id="pBack" class="pp-back">← ${isFa ? 'Free agents' : 'Players'}</button><span class="dim" aria-hidden="true">/</span><span class="pp-cur" aria-current="page">${esc(nm)}</span></nav>
     ${p.gone ? `<div class="al warn fa-gone"><b>${esc(p.full || p.n)} is no longer available.</b> He was added to a roster or dropped off ESPN's list of available players. The numbers below are the last ones read and no longer update.</div>` : ''}
     <header class="card bio pp-h" style="border-left:4px solid ${esc(col)}">
@@ -264,7 +275,7 @@ async function renderPlayer(el, p) {
     <h2 class="side-h pv-sec">Game log <span class="mut sm">fantasy points in your league's scoring</span></h2>
     <div class="card" id="glog">${glogHtml(id, p)}</div>`);
   if (!logs[id] || stale(logs[id])) loadLog(id, p);
-  $('pBack').onclick = () => { if (isFa) { setSelPlayer(null); setView('fa'); return; } setSelPlayer(null); renderPlayers(); window.scrollTo(0, 0); };
+  $('pBack').onclick = () => { if (isFa) { setSelPlayer(null); setView('fa'); return; } setSelPlayer(null); renderPlayers(); window.scrollTo(0, boardY); };
 }
 
 /* ---------- game log ---------- */
@@ -289,10 +300,12 @@ function glogHtml(id, p) {
   const brkOf = r => { if (!r.brk) return ''; if (typeof r.brk === 'string') return r.brk; const it = Array.isArray(r.brk) ? r.brk : r.brk.items || []; return it.map(i => `${i.text ?? i.l ?? ''}${typeof i.pts === 'number' ? ` ${i.pts > 0 ? '+' : ''}${Math.round(i.pts * 10) / 10}` : ''}`.trim()).filter(Boolean).join(' · '); };
   const showBrk = kd && L.rows.some(r => brkOf(r)), none = r => /^(DNP|BYE|–)$/.test(r.opp);
   const cells = r => qb ? [r.cmp != null ? `${r.cmp}/${r.att}` : null, r.passYds, r.passTd, r.int, r.car, r.rushYds, r.rushTd] : kd ? [] : [r.rec, r.recYds, r.recTd, r.tgt, r.car, r.rushYds, r.rushTd];
+  // TB-07: this week's row while his game is on is a game in progress, marked so
+  const liveWk = r => p.g && p.g.state === 'LIVE' && S && Number(r.wk) === Number(S.week);
   const played = L.rows.filter(r => r.fpts != null);
   const max = Math.max(1, ...played.map(r => r.fpts));
   return `<div class="sm mut" style="margin-bottom:8px">Season <b style="color:var(--tx)">${f1(L.total)}</b> pts${L.avg != null ? ` · avg <b style="color:var(--tx)">${f1(L.avg)}</b>` : ''}${L.owned != null ? ` · ${f1(L.owned)}% rostered` : ''}</div>
   <table class="glog"><thead><tr><th>WK</th><th>OPP</th>${head.map(h => `<th class="r">${h}</th>`).join('')}${showBrk ? '<th>Scoring</th>' : ''}<th class="r" title="ESPN's projection that week">Proj</th><th class="r">Pts</th><th class="gl-bar"></th></tr></thead><tbody>
-  ${L.rows.map(r => `<tr class="${none(r) ? 'dim' : ''}"><td>${esc(r.wk)}</td><td>${esc(r.opp)}</td>${cells(r).map(c => `<td class="r">${typeof c === 'string' ? esc(c) : v(c)}</td>`).join('')}${showBrk ? `<td class="sm mut">${esc(brkOf(r))}</td>` : ''}<td class="r mut">${v(r.proj)}</td><td class="r"><b>${r.fpts != null ? f1(r.fpts) : '<span class="dim">–</span>'}</b></td><td>${r.fpts != null ? `<span class="gbar"><i style="width:${Math.max(2, Math.round(r.fpts / max * 100))}%;background:${r.proj != null && r.fpts >= r.proj ? 'var(--up)' : 'var(--dn)'}"></i></span>` : ''}</td></tr>`).join('')}
+  ${L.rows.map(r => `<tr class="${none(r) ? 'dim' : ''}"><td>${esc(r.wk)}${liveWk(r) ? ' <span class="tlive" title="This game is in progress: the points so far, not a finished game">live</span>' : ''}</td><td>${esc(r.opp)}</td>${cells(r).map(c => `<td class="r">${typeof c === 'string' ? esc(c) : v(c)}</td>`).join('')}${showBrk ? `<td class="sm mut">${esc(brkOf(r))}</td>` : ''}<td class="r mut">${v(r.proj)}</td><td class="r"><b>${r.fpts != null ? f1(r.fpts) : '<span class="dim">–</span>'}</b></td><td>${r.fpts != null ? `<span class="gbar"><i style="width:${Math.max(2, Math.round(r.fpts / max * 100))}%;background:${r.proj != null && r.fpts >= r.proj ? 'var(--up)' : 'var(--dn)'}"></i></span>` : ''}</td></tr>`).join('')}
   </tbody></table>`;
 }
