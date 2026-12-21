@@ -33,6 +33,9 @@ let win = null, loginWin = null, timer = null, busy = false, again = false, prev
 let proMap = null, proSp = null, stCache = null, lastH = null;
 let scoreC = null, nflC = null, kalC = null, fantasyErr = null, curSwid = null, lastCk = { s2: '', swid: '' }, seasonTried = 0;
 const lastAct = {}; const feed = []; let focusTid = null; let scoreW = null; const sxById = {}, eligById = {};
+// player id -> ESPN game id of the live game in which the market prices nothing more for him (mktproj.marketDone); rebuilt every tick from
+// the focused matchup's roster, read by the next assembleFantasy (liveproj: no more points expected, player.done = 'market'; LD-01)
+let mktDone = {};
 const pmCache = {};
 
 const POS = { 1: 'QB', 2: 'RB', 3: 'WR', 4: 'TE', 5: 'K', 16: 'D/ST' };
@@ -280,7 +283,9 @@ function fracLeft(g) {
   if (g.half) return 0.5;
   const p = g.period || 1, cs = typeof g.clockSec === 'number' ? g.clockSec : 900;
   if (p > 4) return 0.02;
-  return Math.max(0.01, ((4 - p) * 900 + cs) / 3600);
+  // floor of a few seconds (an untimed down can still come): the spread of what is left shrinks with this (liveproj.playerSd), so the
+  // win chance runs on to 0 or 1 with the clock instead of jumping at the whistle (AS-02)
+  return Math.max(0.002, ((4 - p) * 900 + cs) / 3600);
 }
 
 // The game clock of a game in progress as the feed shows it ("Q2 4:12", "OT 3:05", "Half"); null when the game is not in progress.
@@ -948,19 +953,24 @@ function assembleFantasy(raw, ck, nflByAb) {
     // the one projection rule (liveproj.js); a D/ST in progress uses the live D/ST model
     // weather (weather.js): the factor of this position in this game, applied to the part of ESPN's projection still to come
     const wm = g.gid && (g.state === 'PRE' || g.state === 'LIVE') ? WX.mult(POS[p.defaultPositionId], nflByAb[g.ab] && nflByAb[g.ab].wx) : null;
-    const { live, src: liveSrc, model: liveModel, wx: wxOn } = LP.playerLive({ pos: POS[p.defaultPositionId], out, act, proj, g, name: p.fullName, wx: wm ? wm.m : null, dst: g.state === 'LIVE' && p.defaultPositionId === 16 ? { w: dstW, ap: a && a.appliedStats, ast: a && a.stats, st: pr && pr.stats } : null });
+    // the market's reading that he is done for the day (mktDone, set by the market projections of the last tick; a market signal only)
+    const mDone = g.state === 'LIVE' && g.gid != null && mktDone[p.id] === g.gid && !out;
+    const { live, src: liveSrc, model: liveModel, wx: wxOn, done } = LP.playerLive({ pos: POS[p.defaultPositionId], out, done: mDone, act, proj, g, name: p.fullName, wx: wm ? wm.m : null, dst: g.state === 'LIVE' && p.defaultPositionId === 16 ? { w: dstW, ap: a && a.appliedStats, ast: a && a.stats, st: pr && pr.stats } : null });
     const brk = breakdown(POS[p.defaultPositionId], a);
     sxById[p.id] = { a: pick(a), pr: pick(pr) };
     if (Array.isArray(p.eligibleSlots)) eligById[p.id] = p.eligibleSlots;   // ESPN's own slot list: the lineup alerts match IDP slots through it
-    return { id: p.id, brk, n: short(p.fullName || '?'), full: p.fullName || '?', pid: p.defaultPositionId, pos: POS[p.defaultPositionId] || FA.posFromSlots(p.eligibleSlots), slot: e.lineupSlotId, slotName: FA.slotName(e.lineupSlotId), el: startSlots.filter(k => FA.canPlay(k, p.defaultPositionId, p.eligibleSlots)), act, proj, live, liveSrc, ...(liveModel ? { liveModel } : {}), ...(wxOn ? { wx: wm } : {}), rem: Math.max(0, live - act), g, out, inj: p.injuryStatus || '', head: p.id > 0 ? `https://a.espncdn.com/i/headshots/nfl/players/full/${p.id}.png` : `https://a.espncdn.com/i/teamlogos/nfl/500/${(proMap[p.proTeamId] && proMap[p.proTeamId].ab || PRO[p.proTeamId] || '').toLowerCase()}.png` };
+    return { id: p.id, brk, n: short(p.fullName || '?'), full: p.fullName || '?', pid: p.defaultPositionId, pos: POS[p.defaultPositionId] || FA.posFromSlots(p.eligibleSlots), slot: e.lineupSlotId, slotName: FA.slotName(e.lineupSlotId), el: startSlots.filter(k => FA.canPlay(k, p.defaultPositionId, p.eligibleSlots)), act, proj, live, liveSrc, ...(liveModel ? { liveModel } : {}), ...(wxOn ? { wx: wm } : {}), ...(done ? { done } : {}), rem: Math.max(0, live - act), g, out, inj: p.injuryStatus || '', head: p.id > 0 ? `https://a.espncdn.com/i/headshots/nfl/players/full/${p.id}.png` : `https://a.espncdn.com/i/teamlogos/nfl/500/${(proMap[p.proTeamId] && proMap[p.proTeamId].ab || PRO[p.proTeamId] || '').toLowerCase()}.png` };
   };
   const side = s => {
     if (!s) return null;
     const ents = (s.rosterForCurrentScoringPeriod || s.rosterForMatchupPeriod || {}).entries || [];
     const P = ents.map(pl), S = P.filter(x => x.slot !== 20 && x.slot !== 21);
     const sum = k => S.reduce((a, x) => a + x[k], 0);
-    return { id: s.teamId, P, S, bn: P.filter(x => x.slot === 20), act: s.totalPointsLive != null ? s.totalPointsLive : sum('act'), sumAct: sum('act'), live: 0, espnProj: s.totalProjectedPointsLive, winProb: s.winProbability,
-      varr: S.reduce((a, x) => a + (x.rem > 0 ? Math.pow(0.5 * x.rem + 2.5, 2) : 0), 0),
+    // starting slots the league has and this lineup leaves empty (ESPN sends no entry for an empty slot; MC-04)
+    const empty = [];
+    for (const k of startSlots) { const n = Number(lc[k]) - S.filter(x => x.slot === k).length; for (let i = 0; i < n; i++) empty.push({ slot: k, slotName: FA.slotName(k) }); }
+    return { id: s.teamId, P, S, bn: P.filter(x => x.slot === 20), empty, act: s.totalPointsLive != null ? s.totalPointsLive : sum('act'), sumAct: sum('act'), live: 0, espnProj: s.totalProjectedPointsLive, winProb: s.winProbability,
+      varr: S.reduce((a, x) => a + LP.playerSd(x) ** 2, 0),   // liveproj.playerSd: shrinks with the clock (AS-02), a live D/ST from its model (AS-05)
       leftN: S.filter(x => x.g.state === 'PRE').length, liveN: S.filter(x => x.g.state === 'LIVE').length, doneN: S.filter(x => x.g.state === 'FINAL' || x.g.state === 'BYE').length };
   };
   // A matchup period may span several scoring periods (two-week playoff rounds, two-week matchups): scheduleSettings.matchupPeriods
@@ -976,7 +986,8 @@ function assembleFantasy(raw, ck, nflByAb) {
     if (h) h.live = LP.teamLive(h.S, h.act); if (a) a.live = LP.teamLive(a.S, a.act);   // the one team "projected" total
     rest(h); rest(a);
     let wp = 0.5, sd = 0;
-    if (h && a) { sd = Math.sqrt(h.varr + a.varr); const diff = h.live - a.live; wp = sd < 0.5 ? (diff > 0 ? 1 : diff < 0 ? 0 : 0.5) : phi(diff / sd); }
+    // a step only when nothing is left to play: a small spread late in a game still gives a chance, so the number runs on to 0 or 1 (AS-02)
+    if (h && a) { sd = Math.sqrt(h.varr + a.varr); const diff = h.live - a.live; wp = sd < 1e-3 ? (diff > 0 ? 1 : diff < 0 ? 0 : 0.5) : phi(diff / sd); }
     return { h, a, wp, sd };
   });
   // playoffTeamCount 0 is a league without playoffs (only a missing count defaults to 6)
@@ -1529,6 +1540,15 @@ function resetLeagueData(why) {
 //   fa rows    src also 'partial' (mostly ESPN: only touchdown ladders, or under half of the points to come, are priced; mkt.tdOnly / mkt.mktShare say which)
 //              and 'live' (in progress, no market: the app's estimate, not ESPN's). A D/ST in progress is 'model' with
 //              model { mean, p10, p90, live: true, oppPts, oppSrc }.
+// Round 3 wave 1 (projections):
+//   player.live  a starter ruled OUT whose game is in progress counts his points so far only (as before kickoff, 0); so does player.done
+//              'market' (present only then): in a game in progress every unreached rung of his Kalshi ladders is at the floor (no bid,
+//              ask 1-2c; mktproj.marketDone), so the market prices nothing more. A market reading, never injury news; he gets no player.mkt then.
+//   side.sd / snap.wp  each player's spread is liveproj.playerSd: (0.5 x full-game projection + 2.5) x sqrt(share of the game left), a live
+//              D/ST's from its model's P10-P90; the win chance is a step only when no spread is left, so it runs on to 0 or 1 with the clock.
+//   me/op empty  [{ slot, slotName }] the league's starting slots this lineup leaves empty ([] when none, or when the league sends no slot counts).
+//   alerts     kind 'empty' { slot, n?, id?, pts? }: a starting slot of mine is empty while the week is being played; n / id / pts name the
+//              best bench player who may fill it and has not kicked off (absent when there is none).
 // Market vs ESPN (disagree.js, acclog.js):
 //   player.dis  { d, pct, flag: 'up' | 'down' | null, big, thin, why?: { label, kind, mkt, espn, pts } }: the market-implied projection minus ESPN's
 //              projection, league scoring, only before kickoff and never for a player who is out. flag: the gap is at least 2 points and 15% of
@@ -1598,7 +1618,7 @@ async function buildSnapshot() {
     if (my && my.h && my.a) {
       const meHome = my.h.id === fid, me = meHome ? my.h : my.a, op = meHome ? my.a : my.h;
       const wp = meHome ? my.wp : 1 - my.wp;
-      const pack = (s) => ({ id: s.id, name: T[s.id].name, abbrev: T[s.id].abbrev, logo: T[s.id].logo, rec: recOf(T[s.id]), streak: T[s.id].streak, act: s.act, live: s.live, espn: s.espnProj, leftN: s.leftN, liveN: s.liveN, doneN: s.doneN, sd: Math.sqrt(s.varr), S: s.S, bn: s.bn, winProb: s.winProb });
+      const pack = (s) => ({ id: s.id, name: T[s.id].name, abbrev: T[s.id].abbrev, logo: T[s.id].logo, rec: recOf(T[s.id]), streak: T[s.id].streak, act: s.act, live: s.live, espn: s.espnProj, leftN: s.leftN, liveN: s.liveN, doneN: s.doneN, sd: Math.sqrt(s.varr), S: s.S, bn: s.bn, empty: s.empty, winProb: s.winProb });
       snap.me = pack(me); snap.op = pack(op); snap.wp = wp;
       const key = `${cfg.season}-${cfg.leagueId}-${fid}-w${F.mp}-espn`;
       snap.hist = me.winProb != null ? histForSnap(pushHist(key, { t: snap.t, wp: me.winProb, me: me.act, op: op.act })) : [];
@@ -1612,6 +1632,13 @@ async function buildSnapshot() {
         if (best) { used.add(best.id); alerts.push({ lvl: 'warn', kind: 'swap', id: best.id, overId: s.id, n: best.n, pts: best.live, over: s.n, overPts: s.live, slot: s.slotName, d: best.live - s.live }); }
       }
       for (const s of me.S) if (s.inj && !s.out && s.inj !== 'ACTIVE' && s.g.state === 'PRE') alerts.push({ lvl: 'warn', kind: 'inj', n: s.n, inj: s.inj });
+      // an empty starting slot scores nothing (MC-04): named while the week is still being played, with the best bench player who may
+      // fill it and has not kicked off (n / id / pts; absent when nobody can)
+      if ([...me.S, ...me.bn].some(x => x.g.state === 'PRE' || x.g.state === 'LIVE')) for (const e of me.empty) {
+        const best = me.bn.filter(b => b.g.state === 'PRE' && !b.out && !used.has(b.id) && FA.canPlay(e.slot, b.pid, eligById[b.id])).sort((a, b) => b.live - a.live)[0];
+        if (best) used.add(best.id);
+        alerts.push({ lvl: 'red', kind: 'empty', slot: e.slotName, ...(best ? { n: best.n, id: best.id, pts: best.live } : {}) });
+      }
       snap.alerts = alerts;
       snap.swings = [...me.S.map(x => ({ ...x, who: 'me' })), ...op.S.map(x => ({ ...x, who: 'op' }))].filter(x => x.rem > 0.2).sort((a, b) => b.rem - a.rem).slice(0, 6);
 
@@ -1714,9 +1741,15 @@ async function buildSnapshot() {
       pmUsed.add(p.id);
     }
     // market-implied projections (Kalshi ladders -> distribution -> league scoring); see mktproj.js
+    const doneNext = {};
     for (const p of roster) {
       const it = snap.propsById[p.id];
+      // kept while his ladders are not in this tick's data (a refresh in flight), dropped once his game is no longer live
+      if (!it && mktDone[p.id] != null && p.g.state === 'LIVE' && mktDone[p.id] === p.g.gid) doneNext[p.id] = p.g.gid;
       if (!it || p.pos === 'K' || p.pos === 'D/ST' || p.out || !['PRE', 'LIVE'].includes(p.g.state)) continue;
+      // every unreached rung of his ladders at the floor in a live game: the market prices nothing more (LD-01). No market projection
+      // then (it would fall back to ESPN's pre-game rate); liveproj counts only his points so far from the next build on.
+      if (p.g.state === 'LIVE' && p.g.gid != null && MP.marketDone(it, { a: sxById[p.id] && sxById[p.id].a })) { doneNext[p.id] = p.g.gid; continue; }
       try {
         const { r, skip } = MP.projectFull(it, { w: scoreW, slot: p.slot, pos: p.pos, act: p.act, proj: p.proj, frac: p.g.frac, a: sxById[p.id] && sxById[p.id].a, pr: sxById[p.id] && sxById[p.id].pr });
         const g = gOf(p), pc = g && g.kalshi && propCache[g.kalshi.suffix], pmc = g && g.pm && g.pm.slug && pmPropCache[g.pm.slug];
@@ -1726,6 +1759,7 @@ async function buildSnapshot() {
         if (skip.length) p.mktSkip = skip;
       } catch (e) { LOG('mkt err', e && e.stack); }
     }
+    mktDone = doneNext;
     // market vs ESPN (disagree.js): the gap per player and, for my lineup, what the market adds to the lineup advice
     for (const p of roster) { const dis = DIS.gap({ mkt: p.mkt, espn: p.proj, state: p.g.state, out: p.out }); if (dis) p.dis = dis; }
     if (Array.isArray(snap.alerts)) {

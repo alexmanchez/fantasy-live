@@ -336,3 +336,74 @@ test('AN-13: catches and touchdowns move together, so a receiver\'s range is wid
   try { R['rec|td'] = 0; assert.ok(withRho > width(), `P10-P90 width ${withRho} should exceed ${width()} without the correlation`); }
   finally { R['rec|td'] = keep; }
 });
+
+// ---------- Round 3 wave 1: the market's "done", the live quality gate, the gates' boundaries (test-quality J3-J7) ----------
+const F = line => ({ line, bid: 0, ask: 0.01, last: 0.01, status: 'active', venue: 'Kalshi' });   // a rung at the floor
+test('LD-01: marketDone: every unreached rung at the floor, at least five of them across two stats', () => {
+  const gone = [
+    { ser: 'KXNFLTD', ladder: [F('1+'), F('2+')] },
+    { ser: 'KXNFLRECYDS', ladder: [F('35+'), F('50+'), F('70+')] },
+    { ser: 'KXNFLREC', ladder: [{ line: '3+', status: 'active', hit: true, last: 1 }, { line: '2+', bid: 0.98, ask: 0.99, status: 'active' }, F('4+'), F('5+')] },
+    { ser: 'KXNFLFFPTS', ladder: [{ line: '10+', bid: 0.4, ask: 0.45, status: 'active' }] }   // Sleeper's points line is not looked at
+  ];
+  const a = { st: { 53: 3, 42: 21 } };
+  assert.strictEqual(MP.marketDone(gone, { a }), true);
+  // a rung already reached (2+ catches with 3 caught) may sit at 99c; a reached rung is skipped even without ESPN's count when it has hit
+  assert.strictEqual(MP.marketDone(gone.slice(0, 2).concat([{ ser: 'KXNFLREC', ladder: [{ line: '3+', status: 'active', hit: true, last: 1 }, F('4+')] }]), {}), true);
+  const with1 = (i, j, m) => gone.map((it, k) => (k === i ? { ...it, ladder: it.ladder.map((r, l) => (l === j ? { ...r, ...m } : r)) } : it));
+  assert.strictEqual(MP.marketDone(with1(1, 0, { bid: 0.01, ask: 0.02 }), { a }), false, 'a bid: somebody still pays for more');
+  assert.strictEqual(MP.marketDone(with1(1, 0, { ask: 0.03 }), { a }), false, 'an ask over 2c');
+  assert.strictEqual(MP.marketDone(with1(1, 0, { ask: null }), { a }), false, 'an empty book says nothing');
+  assert.strictEqual(MP.marketDone(with1(0, 0, { venue: 'Polymarket', bid: 0.02, ask: 0.04 }), { a }), false, 'any venue');
+  assert.strictEqual(MP.marketDone([gone[1], { ser: 'KXNFLTD', ladder: [F('1+')] }], { a }), false, 'four rungs are not enough');
+  assert.strictEqual(MP.marketDone([{ ser: 'KXNFLRECYDS', ladder: ['20+', '35+', '50+', '70+', '90+', '110+'].map(F) }], { a }), false, 'one stat is not enough');
+  assert.strictEqual(MP.marketDone([], {}), false); assert.strictEqual(MP.marketDone(null), false);
+});
+
+test('AM-04 / LD-04: in a game under way a weak ladder makes the projection thin only when it carries a real share of the points; before kickoff any does', () => {
+  const w = MP.weightsFrom(null);
+  const rb = [
+    { ser: 'KXNFLRSHYDS', ladder: [Q('45+', 0.62), Q('50+', 0.45), Q('55+', 0.3), Q('60+', 0.18), Q('70+', 0.06)] },
+    { ser: 'KXNFLRECYDS', ladder: [Q('5+', 0.12), Q('10+', 0.07), Q('20+', 0.03)] },   // first rung under 15%: open, but worth tenths of a point
+    { ser: 'KXNFLTD', ladder: [Q('1+', 0.06), Q('2+', 0.02)] },                          // late in a game "1+" at 6% is the whole answer
+  ];
+  const live = full(rb, { w, pos: 'RB', act: 6, proj: 0, frac: 0.3, a: { st: { 24: 40 }, ap: {} } }).r;
+  assert.strictEqual(live.quality, 'good', JSON.stringify(live.coverage));
+  // the same ladders before kickoff stay thin: the pre-game gate is not loosened
+  assert.strictEqual(full(rb, { w, pos: 'RB', frac: 1 }).r.quality, 'thin');
+  // in-game, an open ladder that carries most of the points still makes it thin
+  const wr = [{ ser: 'KXNFLRECYDS', ladder: [Q('35+', 0.12), Q('45+', 0.07), Q('60+', 0.03)] }, { ser: 'KXNFLTD', ladder: [Q('1+', 0.06), Q('2+', 0.02)] }];
+  assert.strictEqual(full(wr, { w, pos: 'WR', act: 4, frac: 0.3, a: { st: { 42: 30 }, ap: {} } }).r.quality, 'thin');
+  // in-game a yards ladder from 46% down to 4% spans the mass above its first rung (the old absolute span 0.42 < 0.5 called it open)
+  const wr2 = [{ ser: 'KXNFLRECYDS', ladder: [Q('35+', 0.46), Q('45+', 0.25), Q('55+', 0.12), Q('70+', 0.04)] }, { ser: 'KXNFLREC', ladder: [Q('4+', 0.5), Q('5+', 0.2), Q('6+', 0.06)] }];
+  assert.strictEqual(full(wr2, { w, pos: 'WR', act: 6, frac: 0.3, a: { st: { 42: 30, 53: 3 }, ap: {} } }).r.quality, 'good');
+  // a count ladder whose top rung is still likely is open in-game too, and with most of the points it is thin
+  const sure = [{ ser: 'KXNFLREC', ladder: [Q('4+', 0.97), Q('5+', 0.9)] }, { ser: 'KXNFLTD', ladder: [Q('1+', 0.2), Q('2+', 0.03)] }];
+  assert.strictEqual(full(sure, { w, pos: 'WR', act: 3, frac: 0.5, a: { st: { 53: 3 }, ap: {} } }).r.quality, 'thin');
+});
+
+test('test-quality J3 / J4 / J6 / J7: the quality gates at their boundaries', () => {
+  // J6: two yardage rungs are thin, three are good
+  assert.strictEqual(full([{ ser: 'KXNFLRECYDS', ladder: [Q('30+', 0.8), Q('60+', 0.5)] }]).r.quality, 'thin');
+  assert.strictEqual(full([{ ser: 'KXNFLRECYDS', ladder: [Q('30+', 0.8), Q('60+', 0.5), Q('90+', 0.2)] }]).r.quality, 'good');
+  // J7: one "1+" TD rung is used up to 85c, not at 90c
+  assert.ok(full([{ ser: 'KXNFLTD', ladder: [Q('1+', 0.8)] }]).r);
+  assert.strictEqual(full([{ ser: 'KXNFLTD', ladder: [Q('1+', 0.9)] }]).r, null);
+  // J4: the market must price at least half of the points still to come (45% thin, 55% good)
+  const tight = wr.map(it => ({ ...it, ladder: it.ladder.map(m => ({ ...m, bid: m.last - 0.01, ask: m.last + 0.01 })) }));
+  const m0 = MP.project(tight, { w: W, pos: 'WR', act: 0, proj: 0, frac: 1 }).mean;
+  const share = s => { const rest = m0 * (1 - s) / s; return MP.project(tight, { w: W, pos: 'WR', act: 0, proj: rest, frac: 1, pr: { st: {}, ap: { 42: 0 } } }); };
+  assert.strictEqual(share(0.55).quality, 'good'); assert.strictEqual(share(0.45).quality, 'thin'); assert.strictEqual(share(0.3).quality, 'thin');
+  assert.ok(Math.abs(share(0.45).mktShare - 0.45) < 0.02 && Math.abs(share(0.55).mktShare - 0.55) < 0.02);
+  // J3: a wide quote (22c, under WIDE_MAX so it is priced) weighs 0.4 against a tight one at the same strike
+  const rs = MP._t.ladderFor([{ line: '1+', bid: 0.6, ask: 0.62, status: 'active' }, { line: '1+', bid: 0.4, ask: 0.62, status: 'active', venue: 'Polymarket' }], 'count', 'KXNFLTD', 0);
+  assert.ok(Math.abs(rs[0].p - (0.61 + 0.4 * 0.51) / 1.4) < 1e-9, String(rs[0].p));
+});
+
+test('test-quality J5: catches drive receiving yards, so the range is wider with the correlation than without', () => {
+  const R = MP._t.RHO, keep = R['rec|recYds'];
+  assert.strictEqual(keep, 0.7);
+  const width = () => { const r = MP.project(wr, { w: W, act: 0, proj: 0, frac: 1 }); return r.p90 - r.p10; };
+  const withRho = width();
+  try { R['rec|recYds'] = 0; assert.ok(withRho > width(), `${withRho} vs ${width()}`); } finally { R['rec|recYds'] = keep; }
+});

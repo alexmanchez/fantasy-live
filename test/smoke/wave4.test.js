@@ -163,7 +163,7 @@ test('T9 / C6: Projections merges the answer and the math into one card, names t
     { send: 'snapshot-full.json' },
     { click: '#nMarket' },
     { eval: `document.querySelectorAll('#vMarket .mk-hero').length`, want: 1 },
-    { text: { sel: '#vMarket .mk-hero', includes: ['MARKET PROJECTION', 'thin market', '27.0', 'Scored', 'Floor', 'Median', 'Ceiling', 'ESPN 24.2'], notRe: 'thin: \\d+ price|P25|NaN' } },
+    { text: { sel: '#vMarket .mk-hero', includes: ['MARKET PROJECTION', 'GOOD MARKET', '27.0', 'Scored', 'Floor', 'Median', 'Ceiling', 'ESPN 24.2'], notRe: 'thin: \\d+ price|P25|NaN' } },
     { exists: '#vMarket .mk-hero .mk-stack' },
     { text: { sel: '#vMarket', re: '\\S', notRe: 'The math, live|undefined' } },
     { eval: `document.querySelectorAll('#vMarket .np').length < 3` },
