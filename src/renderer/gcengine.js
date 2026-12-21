@@ -77,7 +77,7 @@ function prep(pl, m, dir) {
   const td = !!pl.sc && /touchdown/i.test(ty);
   const lane = /\bleft\b/i.test(t) ? .2 : /\bright\b/i.test(t) ? .8 : /middle/i.test(t) ? .5 : (t.length % 2 ? .38 : .62);
   const deep = /\bdeep\b/i.test(t);
-  const a = { k, s, e: e0, lane, td, txt: t, y: pl.y || Math.round(e0 - s), dur: 1.2 };
+  const a = { k, s, e: e0, lane, td, txt: t, y: Number.isFinite(pl.y) ? pl.y : Math.round(e0 - s), dur: 1.2 };   // GC-04: 0 yards is a real value, not a missing one
   const mfd = /&\s*(\d+)/.exec(pl.dd || ''); a.fd = mfd ? s + Number(mfd[1]) : null; if (a.fd != null && a.fd >= 100) a.fd = null;
   const m2 = / to (?:the )?([A-Z]{2,3}) (-?\d+|end ?zone)/i.exec(t);
   if (k === 'kick') {
@@ -506,7 +506,7 @@ document.addEventListener('click', e => {
 window.GC = {
   opt, set,
   setOpt(k, v) { opt[k] = v; try { localStorage.setItem('fl.gc', JSON.stringify(opt)); } catch (e) {} },
-  kind,
+  kind, prep,   // prep: a play's choreography, for tests
   play(id, i) { show(id, i, i + 1, false); },
   replay(id) { show(id, 0, undefined, true); },
   hits(id) { return (states[id] || {}).hits || []; },

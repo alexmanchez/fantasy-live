@@ -404,7 +404,7 @@ td.r,th.r{text-align:right}
 .gc.dense .dd{margin:4px 0}
 .gc.dense .ktag{display:none}
 .gc .rec{white-space:nowrap}
-.gc.dense .chips{margin-top:6px;max-height:50px;overflow:hidden}
+.gc.dense .chips{margin-top:6px}   /* DC-02: every chip whole; a height cap cut the second row in half */
 /* finished games: one line each, in a group that is collapsed while anything is live or upcoming */
 .gfin{display:flex;flex-direction:column;gap:6px}
 .gfin-h{align-self:flex-start;min-height:30px;font-weight:700;background:transparent;border-color:transparent;padding:4px 8px 4px 2px}

@@ -48,7 +48,7 @@ export function field(g) {
   if (g.state === 'in') {
     const sp = spot(g);
     if (sp) {
-      const rz = sp.dir && (sp.dir > 0 ? sp.pos >= 80 : sp.pos <= 20);
+      const rz = liveDown(g.sit && g.sit.down) && sp.dir && (sp.dir > 0 ? sp.pos >= 80 : sp.pos <= 20);   // GC-02: no red zone without a down in play
       if (rz) {
         const x0 = sp.dir > 0 ? X(80) : X(0), x1 = sp.dir > 0 ? X(100) : X(20);
         const ezx = sp.dir > 0 ? W - ez : 0;
@@ -169,6 +169,9 @@ export function kl(g) {
 }
 // Inside the 20 of the goal the offense attacks (the ball spot and direction come from one source).
 const redAt = sp => !!sp && !!sp.dir && (sp.dir > 0 ? sp.pos >= 80 : sp.pos <= 20);
+// GC-02: a red zone needs a down in play (1 to 4). After a touchdown both sources keep the try's spot (Kalshi with down null, ESPN with
+// down -1 and isRedZone still set) until the kickoff: that is no red zone, and naming the scoring team there was wrong.
+const liveDown = d => Number.isInteger(d) && d >= 1 && d <= 4;
 // One source per game per snapshot for everything that describes the moment: score, clock, down and distance, possession and red zone.
 // Kalshi's live feed when it is fresh (kl): then nothing of ESPN's situation is mixed in, so a down Kalshi does not have yet (right after
 // a score) is shown as no down, never as ESPN's old one. Otherwise ESPN's own values and no Kalshi live data. `src` says which.
@@ -183,11 +186,11 @@ export function mg(g0) {
       const poss = K.possHome == null ? null : K.possHome ? g0.home.id : g0.away.id;
       g = { ...g0, src: 'kalshi', detail: g0.half ? g0.detail : K.detail, away: { ...g0.away, score: K.away }, home: { ...g0.home, score: K.home },
         sit: { ...g0.sit, dd: K.dd, sdd: '', poss, possText: '', down: K.down || null, dist: K.goal ? null : K.yfd || null, red: false, last: K.last || g0.sit.last } };
-      g.sit.red = redAt(spot(g));
+      g.sit.red = liveDown(K.down) && redAt(spot(g));
     } else {
       g = { ...g0, src: 'espn', klive: null, sit: { ...g0.sit } };
       const sp = spot(g);
-      g.sit.red = sp && sp.dir ? redAt(sp) : !!g0.sit.red && (!sp || sp.pos <= 20 || sp.pos >= 80);
+      g.sit.red = liveDown(g0.sit.down) && (sp && sp.dir ? redAt(sp) : !!g0.sit.red && (!sp || sp.pos <= 20 || sp.pos >= 80));
     }
   } else if (g0.klive) g = { ...g0, klive: null };
   mgC.set(g0, g);

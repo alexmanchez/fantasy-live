@@ -71,8 +71,11 @@ export function redZone(games, byGame) {
   const out = [];
   for (const g of games || []) {
     if (!g || g.state !== 'in' || !g.sit || !g.sit.red) continue;
+    // GC-02: a red zone needs a down in play and a team with the ball (after a score both sources keep the try's spot until the kickoff)
+    if (!(Number.isInteger(g.sit.down) && g.sit.down >= 1 && g.sit.down <= 4)) continue;
     const bg = byGame && byGame[g.id]; if (!bg) continue;
     const ab = g.sit.poss == null ? '' : String(g.sit.poss) === String(g.home.id) ? g.home.ab : String(g.sit.poss) === String(g.away.id) ? g.away.ab : '';
+    if (!ab) continue;
     // only the players this drive can score for or against: the offense with the ball, the defense facing it
     const inPlay = p => !ab || !p.ab || (RZ_DEF.test(p.pos || '') ? p.ab !== ab : p.ab === ab);
     const me = (bg.me || []).filter(inPlay).map(p => p.n), op = (bg.op || []).filter(inPlay).map(p => p.n);
