@@ -110,3 +110,36 @@ test('AC-11: a celebration is read out once in the live region, its animation is
   ]);
   expectClean(res);
 });
+
+test('RG-07: an open popover follows the snapshot, keeps aria-expanded, and closes when the column holding its term scrolls', () => {
+  const res = run([
+    { eval: `(localStorage.setItem('fl.tour', '1'), true)` },
+    { size: '1500x940' }, { send: 'snapshot-full.json' }, { exists: '.sb-pjl' },
+    { click: '.sb-pjl' }, { exists: '#flpop' },
+    { send: 'snapshot-full.json', mut: `s.me.espn = 150.4;` },
+    { text: { sel: '#flpop', includes: ['150.4'] } },
+    { eval: `document.querySelector('.sb-pjl').getAttribute('aria-expanded')`, want: 'true' },
+    { send: 'snapshot-full.json', mut: `s.me.espn = 151.2;` }, { text: { sel: '#flpop', includes: ['151.2'] } },
+    { key: 'Escape' }, { absent: '#flpop' },
+    // command center: the columns scroll, not the window
+    { size: '2600x1000' }, { exists: 'body.cmd' },
+    { eval: `(document.getElementById('c-left').scrollTop = 0, true)` }, { wait: 1200 },   // its scroll event first (a hidden window paints about once a second)
+    { click: '#c-left .lr-p' }, { exists: '#flpop' }, { wait: 300 },
+    { eval: `(() => { const c = document.getElementById('c-left'), had = !!document.getElementById('flpop'); c.scrollTop += 200; return had && c.scrollTop > 0; })()`, ms: 300 },
+    { absent: '#flpop' }
+  ]);
+  expectClean(res);
+});
+
+test('RG-10: in the command center, dragging a widget near the bottom of its column scrolls that column', () => {
+  const res = run([
+    { eval: `(localStorage.setItem('fl.tour', '1'), true)` },
+    { size: '2600x900' }, { send: 'snapshot-full.json' }, { exists: 'body.cmd' },
+    { eval: `(() => { const c = document.getElementById('c-left'); c.scrollTop = 0; return c.scrollHeight > c.clientHeight + 100; })()` }, { wait: 1200 },
+    { mouse: { type: 'pressed', sel: '#w-h2h .h' } }, { mouse: { type: 'moved', sel: '#c-left', at: 'center' } }, { mouse: { type: 'moved', sel: '#c-left', at: 'bottom' } },
+    { exists: 'body.is-dragging' },
+    { eval: `document.getElementById('c-left').scrollTop > 40`, ms: 3000 },
+    { mouse: { type: 'released', sel: '#c-left', at: 'bottom' } }, { absent: 'body.is-dragging' }
+  ]);
+  expectClean(res);
+});

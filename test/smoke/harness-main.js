@@ -95,6 +95,15 @@ async function step(win, st) {
     return null;
   }
   if (st.wait) { await sleep(st.wait); return null; }
+  // a real mouse event (CDP): { mouse: { type: 'pressed' | 'moved' | 'released', sel, at: 'center' | 'bottom' } }, 'bottom' = 20 px above the
+  // element's bottom edge, at its centre line
+  if (st.mouse) {
+    const m = st.mouse, p = await js(win, `(() => { const e = document.querySelector(${JSON.stringify(m.sel)}); if (!e) return null; const r = e.getBoundingClientRect(); return [r.left + r.width / 2, ${JSON.stringify(m.at)} === 'bottom' ? r.bottom - 20 : r.top + Math.min(r.height / 2, 12)]; })()`);   // CDP takes the page's CSS pixels
+    if (!p) return `mouse: no element ${m.sel}`;
+    const d = win.webContents.debugger; if (!d.isAttached()) d.attach('1.3');
+    await d.sendCommand('Input.dispatchMouseEvent', { type: 'mouse' + m.type[0].toUpperCase() + m.type.slice(1), x: p[0], y: p[1], button: 'left', buttons: m.type === 'released' ? 0 : 1, clickCount: 1 });
+    await sleep(60); return null;
+  }
   if (st.ipc) { win.webContents.send(st.ipc[0], st.ipc[1]); await sleep(250); return null; }   // a message the main process sends on its own
   // real key presses through the DevTools protocol (the way a keyboard reaches the page): { key: 'Tab', shift, n }; Enter / Space also type
   if (st.key) { for (let i = 0; i < (st.n || 1); i++) await press(win, st.key, st.shift); await sleep(60); return null; }
