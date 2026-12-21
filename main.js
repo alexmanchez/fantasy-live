@@ -1001,7 +1001,9 @@ function nameIn(p, core) {
   const B = "(?<![A-Za-z.'-])", E = "(?![A-Za-z'-])", last = parts[parts.length - 1];
   if (parts.length < 2) return last.length > 1 && new RegExp(B + reEsc(last) + E, 'i').test(core);
   const tail = [...new Set([parts.slice(1).join(' '), last])].map(reEsc).join('|'), f = parts[0];
-  if (new RegExp(`${B}(?:${reEsc(f)}\\s+|${reEsc(f[0])}\\.\\s?)(?:${tail})${E}`, 'i').test(core)) return true;
+  // ESPN writes "F.Last", or two or three letters when a team has two such players ("Bi.Robinson", "DK.Metcalf") (MC-08)
+  const ini = [...new Set([f.slice(0, 3), f.slice(0, 2), f[0]])].map(reEsc).join('|');
+  if (new RegExp(`${B}(?:${reEsc(f)}\\s+|(?:${ini})\\.\\s?)(?:${tail})${E}`, 'i').test(core)) return true;
   if (last.length < 2) return false;
   for (const m of core.matchAll(new RegExp(B + reEsc(last) + E, 'g'))) if (!/[A-Z][A-Za-z.'-]*\s+$/.test(core.slice(0, m.index))) return true;
   return false;
@@ -1031,14 +1033,36 @@ function playMatches(p, text, g, d, off) {
   if (!nameIn(p, f.core)) return false;
   if (!d) return true;
   if (p.pos === 'K') return d > 0 ? f.kgood : f.kmiss;
-  return d > 0 ? !(f.inc || f.int || f.sack || f.still || f.fair) : (f.int || f.fum || f.loss || f.still || f.sack || f.safety);
+  if (d < 0) return f.int || f.fum || f.loss || f.still || f.sack || f.safety;
+  if (f.inc || f.int || f.sack || f.still || f.fair) return false;
+  const rcv = /\bpass\b.*?\bto\s+(.+?)\s+for\b/i.exec(f.core), catcher = !!rcv && nameIn(p, rcv[1]);
+  if (f.loss && !catcher) return false;   // a run for a loss never adds points; a catch for a loss still adds the reception (MC-07)
+  return playSized(f, d, catcher, f.td && !!tdRole(p, text));
+}
+// Can a play of this size carry this gain (MC-02)? The most the play can be worth to anyone on it in the league's scoring: its longest
+// "for N yards" at the largest yard weight, a reception (for its receiver), a touchdown (and a two-point try) when the text has one, plus
+// PLAY_SLACK for a yardage bonus or the rounding of a split update (3 more on a touchdown play: long-touchdown bonuses). A gain above that
+// waits for its own play (feedSettle). The scorer or the passer of a touchdown also needs a gain of at least half the smaller part of it
+// (its yards or its touchdown): a few tenths are not that touchdown. With no yards in the text only a gain of 4+ on a non-scoring play
+// is turned down.
+const PLAY_SLACK = 2;
+function playSized(f, d, catcher, ownTd) {
+  const w = scoreW || {}, n = (id, def) => (typeof w[id] === 'number' ? w[id] : def);
+  const yds = [...f.core.matchAll(/\bfor (-?\d+) yards?\b/gi)].map(m => Number(m[1])), yd = yds.length ? Math.max(0, ...yds) : /\bfor no gain\b/i.test(f.core) ? 0 : null;
+  const perYd = Math.max(n(3, 0.04), n(24, 0.1), n(42, 0.1)), rec = Math.max(0, n(53, 1)), tdPts = Math.max(n(4, 4), n(25, 6), n(43, 6));
+  if (yd == null) return f.td || d < 4;
+  const yPart = yd * perYd + (catcher ? rec : 0), hi = yPart + (f.td ? tdPts + 3 : 0) + (/two-point|2-pt|2pt/i.test(f.core) ? 2 : 0) + PLAY_SLACK;
+  if (d > hi) return false;
+  return !ownTd || d >= Math.min(yd * Math.min(n(3, 0.04), n(24, 0.1)) + (catcher ? rec : 0), Math.min(n(4, 4), n(25, 6))) / 2 - 0.05;
 }
 // Per game a ring of the last RING_MAX distinct plays (Kalshi live, ESPN last play, the latest scoring plays of the drive list) with the
 // time each was first seen. Kalshi and ESPN word the same play differently: a text from the other source with the same yards and spot
 // within SAME_PLAY_MS is kept as a second wording of that play (`alts`), not as a new play. A points change is matched to the newest play
 // within PLAY_WINDOW that fits it, so it still finds its play after the next snap replaced the "last play".
 const RING_MAX = 12, PLAY_WINDOW = 180000, SAME_PLAY_MS = 120000, FEED_GAP_MS = 90000, OVERTURN_MS = 600000;
-const playRing = {}, ringBox = {}; let ringSeq = 0;
+// ringSeen: per game every text ever added (insertion order, at most RING_SEEN_MAX): a play seen once never comes back as new, so a
+// scoring play of the drive list that fell out of the ring is not re-added and stamped "now" (MC-01). Evicted with playRing.
+const playRing = {}, ringBox = {}, ringSeen = {}, RING_SEEN_MAX = 600; let ringSeq = 0;
 function playSig(text) {
   const c = playCore(text);
   const y = /\bfor (-?\d+) yards?\b/i.exec(c) || (/\bfor no gain\b/i.test(c) ? [0, '0'] : null) || /\bpunts (\d+) yards?\b/i.exec(c) || /\b(\d+)[- ]yard field goal\b/i.exec(c);
@@ -1048,8 +1072,9 @@ function playSig(text) {
 // src: 'k' Kalshi, 'e' ESPN (default). off: abbreviation of the team on offense for that play, when known.
 function ringAdd(gid, text, t, src = 'e', off = null) {
   text = String(text || '').trim(); if (!text) return;
-  const r = playRing[gid] || (playRing[gid] = []);
-  if (r.some(x => x.text === text || (x.alts && x.alts.some(a => a.text === text)))) return;
+  const r = playRing[gid] || (playRing[gid] = []), seen = ringSeen[gid] || (ringSeen[gid] = new Set());
+  if (seen.has(text)) { seen.delete(text); seen.add(text); return; }   // kept as the most recent, so a text still being read is never evicted
+  seen.add(text); if (seen.size > RING_SEEN_MAX) seen.delete(seen.values().next().value);
   const sig = playSig(text);
   const same = sig && r.find(x => x.sig === sig && x.src !== src && Math.abs(t - x.t) <= SAME_PLAY_MS && !(x.alts && x.alts.some(a => a.src === src)));
   if (same) { (same.alts || (same.alts = [])).push({ text, src }); if (same.off == null) same.off = off; return; }
@@ -1113,9 +1138,11 @@ function feedChange(p, d, g, c, now, catchup) {
     return;
   }
   if (!m) {   // no play of its own: an opposite-sign change within 60 s (stat correction flip-flop) folds into the earlier item
+    // A row with a play takes only a trim of under a point and stays that play (MC-06); a D/ST play row never takes one (a sack row hit by
+    // points allowed: that is its own row). A row still waiting for its play keeps waiting.
     const flip = feed.findIndex(x => x.id === p.id && !x.catchup && now - x.t <= 60000 && x.d * d < 0);
-    if (flip >= 0) {
-      const it = feed[flip]; upd(it, d); it.corr = true;
+    if (flip >= 0 && (!feed[flip].play || (p.pos !== 'D/ST' && Math.abs(d) < 1))) {
+      const it = feed[flip]; upd(it, d); if (!it.play && !it.unmatched) it.corr = true;
       if (it.td && it.d < 4) { delete it.td; delete it.scorer; }
       if (Math.abs(it.d) < 0.05) feed.splice(flip, 1);
       return;
@@ -1124,43 +1151,51 @@ function feedChange(p, d, g, c, now, catchup) {
   const key = m ? `${m.e.k}|${p.id}` : null;
   const prior = key && feed.find(x => x.playKey === key && now - x.t <= PLAY_WINDOW);
   if (prior) {   // one row per player per play: later points for the same play join it; long after, the change has no play of its own
-    if (prior.td || now - prior.t <= 60000) { upd(prior, d); if (Math.abs(prior.d) < 0.05) feed.splice(feed.indexOf(prior), 1); return; }
+    if (prior.td || now - prior.t <= 60000) { upd(prior, d); if (Math.abs(prior.d) < 0.05) feed.splice(feed.indexOf(prior), 1); else tdMark(prior, p, g, m.e.off, now); return; }
     m = null;
   }
   const play = m ? m.text : '';
   const isTd = !!m && /\btouchdown\b/i.test(playCore(play)), role = isTd && d > 0 ? tdRole(p, play, g, m.e.off) : null;
   const td = !!role && d >= 4 && p.pos !== 'K';
   const allowed = !m && d < 0 && p.pos === 'D/ST';
-  // ESPN often scores a play before any source words it: a gain with no play waits FEED_SETTLE_MS for its text (feedSettle) and is
-  // called a stat correction only if none came. A loss with no play is one at once.
-  const wait = !m && d > 0;
-  const corr = !m && !allowed && d < 0;
+  // ESPN often scores a play before any source words it: a change with no play waits FEED_SETTLE_MS for its text (feedSettle), a loss as
+  // much as a gain (an interception or a missed kick is scored before its text, MC-05), and is called a stat correction only if none came.
+  // A D/ST losing points reads as points allowed meanwhile.
+  const wait = !m;
   feed.unshift({ ...base, play,
-    ...(td ? { td: true, scorer: role === 'scorer' } : {}), ...(isTd && p.pos === 'K' ? { kind: 'xp' } : {}), ...(allowed ? { allowed: true } : corr ? { corr: true } : m ? {} : { unmatched: true }),
+    ...(td ? { td: true, scorer: role === 'scorer' } : {}), ...(isTd && p.pos === 'K' ? { kind: 'xp' } : {}), ...(allowed ? { allowed: true } : m ? {} : { unmatched: true }),
     ...(m ? { playKey: key, playId: m.e.k } : {}) });
-  if (wait) { feedPend.push({ it: feed[0], p: { id: p.id, pos: p.pos, full: p.full, n: p.n, g: { ab: p.g.ab } }, g, seq: ringSeq }); if (feedPend.length > 60) feedPend.shift(); }
+  if (wait) { feedPend.push({ it: feed[0], p: { id: p.id, pos: p.pos, full: p.full, n: p.n, g: { ab: p.g.ab } }, g, seq: ringSeq }); if (feedPend.length > FEED_PEND_MAX) feedEnd(feedPend.shift().it); }
 }
-// Gains still waiting for their play (see feedChange). Run after the play ring was read: a play that now fits is attached to the row
-// (or the row joins the one that play already has); after FEED_SETTLE_MS a small gain is a stat correction and a larger one stays unmatched.
-const FEED_SETTLE_MS = 90000, feedPend = [];
+// A row on a touchdown play that now holds 4+ points for the scorer or the passer becomes that touchdown (td, scorer) once: its text
+// arrived after its points (feedSettle), or its yards were posted before the touchdown and the touchdown joined the row. `st` is when
+// that happened, so the renderer celebrates it once, as new, then (GC-03).
+function tdMark(it, p, g, off, now) {
+  if (it.td || it.rev || !(it.d >= 4) || p.pos === 'K' || !it.play || !/\btouchdown\b/i.test(playCore(it.play))) return;
+  const role = tdRole(p, it.play, g, off); if (!role) return;
+  it.td = true; it.scorer = role === 'scorer'; it.st = now;
+}
+// Changes still waiting for their play (see feedChange). Run after the play ring was read: a play that now fits is attached to the row
+// (or the row joins the one that play already has); after FEED_SETTLE_MS a change under 2 points (a loss included) is a stat correction,
+// a larger gain stays unmatched and a D/ST's loss stays points allowed.
+const FEED_SETTLE_MS = 90000, FEED_PEND_MAX = 120, feedPend = [];
+const feedEnd = it => { if (it.unmatched && !it.play && it.d < 2) { delete it.unmatched; it.corr = true; } };   // no play came
 function feedSettle(now) {
   for (let i = feedPend.length - 1; i >= 0; i--) {
     const { it, p, g, seq } = feedPend[i], at = feed.indexOf(it);
-    if (at < 0 || !it.unmatched || it.corr || it.play || !(it.d > 0)) { feedPend.splice(i, 1); continue; }
+    if (at < 0 || !(it.unmatched || it.allowed) || it.corr || it.play || Math.abs(it.d) < 0.05) { feedPend.splice(i, 1); continue; }
     const m = matchPlay(p, g, now, it.d);
     if (m && m.e.n > seq) {   // only a play first seen after the change: an older one was already turned down for it
       const key = `${m.e.k}|${p.id}`, prior = feed.find(x => x !== it && x.playKey === key);
-      if (prior) { prior.d += it.d; feed.splice(at, 1); }
+      if (prior) { prior.d += it.d; feed.splice(at, 1); tdMark(prior, p, g, m.e.off, now); }
       else {
-        delete it.unmatched; it.play = m.text; it.playKey = key; it.playId = m.e.k;
-        const isTd = /\btouchdown\b/i.test(playCore(m.text)), role = isTd ? tdRole(p, m.text, g, m.e.off) : null;
-        if (role && it.d >= 4 && p.pos !== 'K') { it.td = true; it.scorer = role === 'scorer'; }
-        if (isTd && p.pos === 'K') it.kind = 'xp';
+        delete it.unmatched; delete it.allowed; it.play = m.text; it.playKey = key; it.playId = m.e.k;
+        if (/\btouchdown\b/i.test(playCore(m.text)) && p.pos === 'K') it.kind = 'xp';
+        else tdMark(it, p, g, m.e.off, now);
       }
       feedPend.splice(i, 1);
     } else if (now - it.t > FEED_SETTLE_MS) {
-      if (it.d < 2) { delete it.unmatched; it.corr = true; }
-      feedPend.splice(i, 1);
+      feedEnd(it); feedPend.splice(i, 1);
     }
   }
 }
@@ -1402,7 +1437,7 @@ const watchOnline = () => { const on = online(); if (on && !wasOnline) wake('bac
 
 // ---------- cache bounds ----------
 // Nothing here is persisted. Every cache is bounded by one of three rules, applied every 10 minutes:
-//   per NFL game (keyed by ESPN event id): boxCache, statsCache, driveCache, drivesCache, kliveCache, histCache, pmCache, playRing
+//   per NFL game (keyed by ESPN event id): boxCache, statsCache, driveCache, drivesCache, kliveCache, histCache, pmCache, playRing, ringSeen
 //       -> dropped once the game is no longer on the scoreboard (at most one week of games, about 16);
 //   per Kalshi event / Polymarket slug: lineCache, propCache, kickC (kickoff prices of the rostered players' rungs), dstMkt, pmPropCache, msCache
 //       -> dropped when not asked for in CACHE_IDLE_MS (anything still shown is asked for at least every 5 minutes);
@@ -1421,7 +1456,7 @@ function sweepCaches() {
   const cap = (o, n) => { const ks = Object.keys(o); if (ks.length > n) ks.sort((a, b) => at(o[a]) - at(o[b])).slice(0, ks.length - n).forEach(k => delete o[k]); };
   if (nflC && nflC.v.length) {
     const on = new Set(nflC.v.map(g => String(g.id)));
-    for (const o of [boxCache, statsCache, driveCache, drivesCache, kliveCache, histCache, pmCache, playRing]) for (const k in o) if (!on.has(k)) delete o[k];
+    for (const o of [boxCache, statsCache, driveCache, drivesCache, kliveCache, histCache, pmCache, playRing, ringSeen]) for (const k in o) if (!on.has(k)) delete o[k];
   }
   for (const o of [lineCache, propCache, kickC, dstMkt, pmPropCache, msCache]) idle(o, CACHE_IDLE_MS);
   idle(wxC, 2 * 86400000);
@@ -1476,11 +1511,16 @@ function resetLeagueData(why) {
 //   feed[]     each item: play (the text of the play that fits the change, seen within 3 min, or ''), playKey (that play for that player) and
 //              playId (that play, shared by every player on it; the Kalshi and the ESPN wording of one play are one play), both only when matched.
 //              Flags: td:true + scorer:boolean (a touchdown of at least 4 points for the scorer or the passer of that play; scorer is false for the
-//              passer; a D/ST scores on its own defensive or return touchdown), kind:'xp' (a kicker on a touchdown play, never td).
-//              With no fitting play exactly one of: corr:true (a negative change, or under 2 points), allowed:true (a negative D/ST change: points or
-//              yards allowed), unmatched:true (2+ points), catchup:true (the change covers a gap: the scores were not read for 90 s or more, or it is
+//              passer; a D/ST scores on its own defensive or return touchdown), kind:'xp' (a kicker on a touchdown play, never td). st: when a row
+//              became a touchdown after it was first sent (its text came after its points, or the touchdown joined its yards); the renderer
+//              celebrates it then, once. A play fits only when its name, its kind and its size fit the change (playMatches, playSized).
+//              With no fitting play exactly one of: unmatched:true (waiting up to 90 s for its play, a loss as much as a gain; after that a gain
+//              of 2+ points), corr:true (no play came in 90 s and under 2 points, a loss included), allowed:true (a negative D/ST change: points or
+//              yards allowed), catchup:true (the change covers a gap: the scores were not read for 90 s or more, or it is
 //              the first comparison after a restart; never a play, never td, never announced). A negative change with a fitting play (interception,
 //              lost fumble, loss, missed kick) carries that play and none of these flags. rev:true: a touchdown that was taken back (td removed).
+//              Only the two sides of a real matchup have items (a team on a playoff bye has none). t is the tick's time (snap.t), the time of the
+//              snap.hist point that already holds the change.
 //              A later change to the same player and play within a minute (any time for a touchdown) updates the item's d / act / tot in place
 //              (its t is unchanged); a row whose points all came off is removed.
 //              clk: the game clock when the change was seen ("Q2 4:12", "OT 3:05", "Half"), or null (game not in progress, or a catch-up item);
@@ -1639,10 +1679,12 @@ async function buildSnapshot() {
     const readAt = scoreC ? scoreC.t : t0;
     const catchup = feedFirst || (feedReadAt != null && readAt - feedReadAt > FEED_GAP_MS);
     feedCatchup = false;
+    // A side with no opponent this period (a playoff bye) has no matchup row: its points matter to nobody (MC-09). An item is stamped with
+    // the tick's time t0, the time of the win-chance reading (snap.hist) that already holds this change (gameday.js wpMove, AS-03).
     for (const m of F.ms) for (const sd of [m.h, m.a]) if (sd) for (const p of sd.S) {
       const prev = lastAct[p.id];
-      if (prev != null && feedPrimed && Math.abs(p.act - prev) >= 0.05) {
-        feedChange(p, p.act - prev, nflByAb[p.g.ab], { tid: sd.id, team: T[sd.id].name, tot: sd.act, oppName: mOf[sd.id] ? T[mOf[sd.id][1].id].name : '', oppTot: mOf[sd.id] ? mOf[sd.id][1].act : null, mine: sd.id === F.myId, opp: sd.id === opId }, Date.now(), catchup);
+      if (prev != null && feedPrimed && m.h && m.a && Math.abs(p.act - prev) >= 0.05) {
+        feedChange(p, p.act - prev, nflByAb[p.g.ab], { tid: sd.id, team: T[sd.id].name, tot: sd.act, oppName: T[mOf[sd.id][1].id].name, oppTot: mOf[sd.id][1].act, mine: sd.id === F.myId, opp: sd.id === opId }, t0, catchup);
         if (catchup) feedCatchup = true;
       }
       lastAct[p.id] = p.act;

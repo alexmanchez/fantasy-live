@@ -25,7 +25,7 @@ Module.prototype.require = function (n) { return n === 'electron' ? electron : o
 const file = path.join(__dirname, '..', 'main.js');
 const src = fs.readFileSync(file, 'utf8') + `
 module.exports = { cfgIdle: () => cfgIO, ckDirty, espnBad, espnSettle, sweepCaches, sendSnap, FAIL, buildSnapshot, kickAll, loadCfg, saveCfg, resetLeagueData, SRC, WD, mkLoop, tick, LOOPS, loadKalshi, propsForGame, propsCached, propCache, pmFor, pmCache, pmPropsCached, pmPropCache,
-  tickReal: () => realTick(), feed, feedChange, feedSettle, ringAdd, ringUpdate, matchPlay, tdRole, playRing, ud, pickTeam,
+  tickReal: () => realTick(), feed, feedChange, feedSettle, ringAdd, ringUpdate, matchPlay, tdRole, playRing, ringSeen, ud, pickTeam,
   getCfg: () => ({ ...cfg }), mhSize: () => Object.keys(mhCache).length, marketHistory, state: () => ({ busy }), setWin: w => { win = w; }, hook: fn => { buildSnapshot = fn; }, unhook: () => { buildSnapshot = realBuild; },
   focus: v => { focusTid = v; }, nflHostSet: i => { nflHost = i; }, kal: () => ({ kalUse, kalFails }), T_KAL, T_KAL_ALT,
   // makes every current run of failures look sustained (old enough, enough runs): the next failing run then marks its source as failing
@@ -175,7 +175,7 @@ const COOK = mkp(1, 'J. Cook', 'James Cook', 'RB'), BASS = mkp(2, 'T. Bass', 'Ty
 const C = { tid: 1, team: 'Team 1', tot: 50, oppName: 'Team 2', oppTot: 40, mine: true, opp: false };
 const TD_RUN = 'J.Cook up the middle for 5 yards, TOUCHDOWN. T.Bass extra point is GOOD, Center-R.Ferguson, Holder-T.Doman.';
 const TD_PASS = 'J.Allen pass short right to K.Shakir for 12 yards, TOUCHDOWN. T.Bass extra point is GOOD, Center-R.Ferguson, Holder-T.Doman.';
-const clearFeed = () => { M.feed.length = 0; for (const k in M.playRing) delete M.playRing[k]; };
+const clearFeed = () => { M.feed.length = 0; for (const k in M.playRing) delete M.playRing[k]; for (const k in M.ringSeen) delete M.ringSeen[k]; };
 
 test('feed: a touchdown credits the scorer only; the kicker is an extra point, the QB is flagged as passer', () => {
   clearFeed(); const now = 1e12;
@@ -221,7 +221,7 @@ test('feed: one touchdown flag per player per play: a later change updates the e
   assert.strictEqual(M.feed.length, 2, 'another player on the same text is a different item');
 });
 
-test('feed: unmatched changes: 4+ points are "unmatched", not a stat correction; a small gain is one only after its play never came; a loss at once', () => {
+test('feed: unmatched changes: 4+ points are "unmatched", not a stat correction; a small gain or a loss is one only after its play never came (MC-05)', () => {
   clearFeed(); const now = 1e12;
   M.feedChange(COOK, 8.5, BUF, C, now);
   assert.ok(M.feed[0].unmatched === true && !M.feed[0].corr && M.feed[0].play === '' && !M.feed[0].td);
@@ -231,7 +231,8 @@ test('feed: unmatched changes: 4+ points are "unmatched", not a stat correction;
   M.feedSettle(now + 91000); assert.ok(M.feed[0].corr === true && !M.feed[0].unmatched, 'no play in 90 s: a stat correction');
   assert.ok(M.feed[1].unmatched === true && !M.feed[1].corr, 'the 8.5 stays unmatched');
   M.feedChange(ALLEN, -2, BUF, C, now);
-  assert.ok(M.feed[0].corr === true);
+  assert.ok(M.feed[0].unmatched === true && !M.feed[0].corr, 'a loss waits for its play too');
+  M.feedSettle(now + 91000); assert.ok(M.feed[0].corr === true && !M.feed[0].unmatched);
   M.feedChange(BASS, 2, BUF, C, now);
   assert.ok(M.feed[0].unmatched === true && !M.feed[0].corr, 'two points with no play is neither a touchdown nor a tiny correction');
 });

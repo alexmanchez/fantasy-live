@@ -100,11 +100,12 @@ function world(now) {
   const STATUS = { in: { state: 'in', shortDetail: '8:12 - 3rd', name: 'STATUS_IN_PROGRESS', description: 'In Progress' }, pre: { state: 'pre', shortDetail: 'Sun 4:25 PM', name: 'STATUS_SCHEDULED', description: 'Scheduled' }, post: { state: 'post', shortDetail: 'Final', name: 'STATUS_FINAL', description: 'Final' } };
   const my = teams[0].ros.map(r => r[1]), qb = my[0], rb = my[1], wr = my[3];
   const abbr = p => p.fullName[0] + '.' + p.fullName.split(' ').pop();
+  const last = {};   // last.text: ESPN's "last play" from now on (the feed's touchdown)
   const scoreboard = () => ({ week: { number: SP }, season: { type: 2 }, events: games.map(g => ({ id: g.id, date: g.date, week: { number: SP }, season: { type: 2 },
     status: { type: STATUS[g.state], period: g.state === 'in' ? 3 : g.state === 'post' ? 4 : 0, displayClock: g.state === 'in' ? '8:12' : '0:00', clock: g.state === 'in' ? 492 : 0 },
     competitions: [{ competitors: [comp(g, g.home, true), comp(g, g.away, false)], broadcasts: [{ names: ['CBS'] }],
       situation: g.state === 'in' ? { downDistanceText: '2nd & 7 at MIA 35', shortDownDistanceText: '2nd & 7', possession: String(PRO.BUF), possessionText: 'MIA 35', down: 2, distance: 7, isRedZone: false,
-        lastPlay: { text: `${abbr(qb)} pass short right to ${abbr(wr)} for 12 yards`, probability: { homeWinPercentage: 0.41 }, drive: { start: { text: 'BUF 25' }, description: '6 plays, 40 yards, 3:01' } } } : {} }] })) });
+        lastPlay: { text: last.text || `${abbr(qb)} pass short right to ${abbr(wr)} for 12 yards`, probability: { homeWinPercentage: 0.41 }, drive: { start: { text: 'BUF 25' }, description: '6 plays, 40 yards, 3:01' } } } : {} }] })) });
   const play = (s, e, t, ty, sc = false) => ({ start: { yardsToEndzone: s, downDistanceText: '1st & 10' }, end: { yardsToEndzone: e }, statYardage: s - e, text: t, type: { text: ty }, scoringPlay: sc });
   const drv = (id, ab, q, result, plays, cur) => ({ id, team: { id: String(PRO[ab]), abbreviation: ab, logos: [{ href: '' }] }, description: `${plays.length} plays, ${plays[0].start.yardsToEndzone - plays[plays.length - 1].end.yardsToEndzone} yards`, displayResult: cur ? '' : result, isScore: result === 'Touchdown',
     start: { period: { number: q }, text: `${ab} ${100 - plays[0].start.yardsToEndzone}`, yardLine: 100 - plays[0].start.yardsToEndzone }, end: { text: cur ? '' : 'MIA 0' }, plays });
@@ -165,7 +166,7 @@ function world(now) {
     const one = lat => { const c = WXBY[lat] || { temperature_2m: 55, wind_speed_10m: 6, rain: 0, showers: 0, snowfall: 0 }; return { latitude: Number(lat), hourly: { time, ...Object.fromEntries(Object.keys(c).map(k => [k, time.map(() => c[k])])) } }; };
     return lats.length === 1 ? one(lats[0]) : lats.map(one);
   };
-  return { games, teams, status, score, proTeams, season, faPlayers, scoreboard, summary, kalshi, pm, weather, bump, my, fas, SWID };
+  return { games, teams, status, score, proTeams, season, faPlayers, scoreboard, summary, kalshi, pm, weather, bump, last, my, fas, SWID };
 }
 
 // Loads main.js like test/main-snapshot.test.js (electron mocked, fetch stubbed), runs every loop and queue until the world has reached
@@ -208,7 +209,7 @@ async function buildFull() {
   const file = path.join(ROOT, 'main.js');
   const src = fs.readFileSync(file, 'utf8') + `
 module.exports = { buildSnapshot, kickAll, checkUpdate, loadWeather, LOOPS, focus: v => { focusTid = v; }, faPace: v => { faPace = v; }, faWarm: () => { faSeen = Date.now(); },
-  idle: () => Promise.all([lineQ, propQ]), seasonBusy: () => seasonBusy, feedPrimed: () => { feedPrimed = true; },
+  idle: () => Promise.all([lineQ, propQ]), seasonBusy: () => seasonBusy, feedPrimed: () => { feedPrimed = true; }, feedAge: ms => { for (const x of feedPend) x.it.t -= ms; },
   stop: () => { loopsOn = false; clearTimeout(timer); clearTimeout(updTimer); clearTimeout(wxTimer); tick = async () => {}; for (const k in LOOPS) clearTimeout(LOOPS[k].timer); } };`;
   const m = new Module(file); m.filename = file; m.paths = Module._nodeModulePaths(path.dirname(file)); m._compile(src, file);
   Module.prototype.require = orig;
@@ -223,10 +224,13 @@ module.exports = { buildSnapshot, kickAll, checkUpdate, loadWeather, LOOPS, focu
     const settle = async (n = 12) => { for (let i = 0; i < n; i++) { s = await M.buildSnapshot(); dbg('built'); await M.idle(); dbg('idle'); await sleep(60); } };
     await settle(4);
     M.feedPrimed();
-    // score changes for the feed: a touchdown that fits a play (the QB and his receiver), a change with no play, and a correction
-    const [qb, rb, , wr] = W.my;
+    // score changes for the feed: a touchdown that fits a play (the QB and his receiver: ESPN's last play is now that touchdown), a small
+    // change whose play never came (a stat correction once FEED_SETTLE_MS passed) and a change still waiting for its play
+    const [qb, rb, , wr] = W.my, abbr = p => p.fullName[0] + '.' + p.fullName.split(' ').pop();
+    W.last.text = `${abbr(qb)} pass short right to ${abbr(wr)} for 12 yards, TOUCHDOWN. B.Kicker extra point is GOOD.`; await M.kickAll(); await settle(2);
     W.bump[qb.id] = 6; W.bump[wr.id] = 12.8; await M.kickAll(); await settle(2);
-    W.bump[rb.id] = 3.4; await M.kickAll(); await settle(2);
+    W.bump[rb.id] = 1.2; await M.kickAll(); await settle(2);
+    M.feedAge(91000); await settle(1);
     W.bump[rb.id] = 3.0; await M.kickAll(); await settle(2);
     // an open free agent's page (faPlayer) and the whole thing settled again
     await handlers.faopen({}, -16000 - 7);   // the Broncos D/ST (a free agent before kickoff): the page carries the full D/ST model
