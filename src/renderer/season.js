@@ -55,7 +55,7 @@ export function renderSeason() {
   const table = `<div class="card sst"><div class="h"><span>Standings${playoffs ? ' and playoff odds' : ''}</span><span class="sm hsub">${Z.nPO ? `top ${Z.nPO} make it` : 'no playoffs'} · dashed line = playoff cut · ${termH('how the order is made', method)}</span></div>
     <div class="tscroll"><table class="stbl sst-t"><thead>
       <tr class="sst-g"><th colspan="2"></th><th colspan="${nowCols}" class="sp-end">Now <span class="dim">· ${esc(nowSub)}</span></th><th colspan="${simCols}">Simulated <span class="dim">· ${esc(sims)} seasons</span></th></tr>
-      <tr><th class="r">#</th><th>Team</th>${nowTh}<th class="r nw">${playoffs ? 'Final' : 'Avg record'}</th><th class="r">Proj PF</th>${Z.nPO ? `<th>Playoffs</th>${split ? '<th class="nw" title="Chance to make the playoffs if the team wins this week\'s matchup / if it loses">If win / lose</th>' : ''}<th>Bye</th><th>Final</th>` : ''}<th>Title</th></tr></thead><tbody>
+      <tr><th class="r">#</th><th>Team</th>${nowTh}<th class="r nw">${playoffs ? 'Final' : 'Avg record'}</th><th class="r">Proj PF</th>${Z.nPO ? `<th>Playoffs</th>${split ? '<th class="nw" title="Chance to make the playoffs if the team wins this week\'s matchup / if it loses">If win / lose</th>' : ''}<th>Bye</th><th title="Chance to reach the final">Reach final</th>` : ''}<th>Title</th></tr></thead><tbody>
     ${st.map((r, i) => `<tr class="${rowCls(r, i)}">${team(r).replace('%I%', i + 1)}${nowTd(r)}<td class="r nw" title="${esc(projTip)}"><b>${projRec(r)}</b></td><td class="r mut">${pfInt(r.projPF)}</td>${Z.nPO ? `<td class="nw">${bar(r.po, 1, sure(r, 'po'))}</td>${split ? `<td class="nw">${ifH(r)}</td>` : ''}<td class="nw">${bar(r.bye, .75, sure(r, 'bye'))}</td><td class="nw">${bar(r.fin, .55, sure(r, 'fin'))}</td>` : ''}<td class="nw">${bar(r.champ, .4, sure(r, 'champ'))}</td></tr>`).join('')}
     </tbody></table></div></div>`;
 
@@ -98,7 +98,7 @@ function pathH(Z, me, split) {
   const game = r => `<div class="yp-r"><span class="yp-w">Wk ${r.wk}</span><span class="tnm yp-o">${tlogo(Z, r.opp)}<span class="ell">vs ${esc(r.oppName)}</span></span><span class="nw mut sm">${f1(r.me)} – ${f1(r.them)}</span><span class="sbar yp-b"><i style="width:${pc(r.p)}%"></i></span><b class="yp-p">${simPct(r.p, r.done)}</b></div>`;
   const w = me.now;
   const odds = Z.nPO ? `<div class="yp-odds"><span>Playoffs <b>${simPct(me.po, sure(me, 'po'))}</b></span><span>Bye <b>${simPct(me.bye, sure(me, 'bye'))}</b></span><span>Final <b>${simPct(me.fin, sure(me, 'fin'))}</b></span><span>Title <b>${simPct(me.champ, sure(me, 'champ'))}</b></span></div>
-    ${split && w && w.poW != null ? `<div class="sm mut">Win this week and the playoff chance is <b class="tx2">${simPct(w.poW)}</b>; lose and it is <b class="tx2">${simPct(w.poL)}</b>.</div>` : ''}` : '';
+    ${split && w && w.poW != null ? `<div class="sm mut">${simPct(w.poW) === simPct(w.poL) ? 'Your playoff place doesn\'t depend on this week.' : `Win this week and the playoff chance is <b class="tx2">${simPct(w.poW)}</b>; lose and it is <b class="tx2">${simPct(w.poL)}</b>.`}</div>` : ''}` : '';
   if (!rows.length && !odds) return '';
   return `<div class="card yp"><div class="h"><span>Your path</span><span class="sm hsub">projected score and win chance · model output</span></div>
     ${rows.length ? rows.map(game).join('') : '<div class="mut sm">No regular-season games left.</div>'}${odds}</div>`;

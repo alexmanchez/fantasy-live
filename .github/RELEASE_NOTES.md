@@ -17,5 +17,7 @@
 4. Sign in to ESPN and paste your league's address, as on Windows (steps 4 and 5 above).
 
 Already have an older version? On Windows, run this installer over it; on a Mac, drag the new app over the old one; your sign-in and settings are kept.
-Your ESPN login stays on your computer (`%APPDATA%\fantasy-live` on Windows, `~/Library/Application Support/fantasy-live` on a Mac). The app talks only to ESPN, Kalshi, Polymarket and GitHub (to see if a newer version is out).
+You sign in on ESPN's own page. Fantasy Live never stores your password: it keeps only ESPN's sign-in cookie, on your computer (`%APPDATA%\fantasy-live` on Windows, `~/Library/Application Support/fantasy-live` on a Mac), and sends it only to ESPN. The app talks to ESPN (your league, scores, player photos), Kalshi and Polymarket (prices), Open-Meteo (game-day weather), Google Fonts (the app's typefaces) and GitHub (to see if a newer version is out). Nothing else, and it sends none of your data to any of them except ESPN.
+
+Text too small? Settings > Text size (90% to 150%), or Ctrl + and Ctrl − (Cmd on a Mac).
 

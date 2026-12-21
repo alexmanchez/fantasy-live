@@ -32,7 +32,7 @@ export function renderFeed() {
   // the scorebug already shows that score
   // ESPN's win chance before and after a change of the matchup on screen (gameday.js wpMove: from the reading before the change to the
   // reading that holds it, only when no other play of this matchup is in that reading)
-  const wpH = x => { if (!side(x)) return ''; const m = wpMove(x, FM, S.hist); if (!m) return ''; return `<div class="fwp ${m.to > m.from ? 'wu' : 'wd'}" title="${esc(`ESPN's win chance for ${ids ? S.me.name : 'you'} before and after this change`)}"><span class="sb-src">WIN</span> ${wpPct(m.from, false)} → <b>${wpPct(m.to, false)}</b></div>`; };
+  const wpH = x => { if (!side(x)) return ''; const m = wpMove(x, FM, S.hist); if (!m) return ''; return `<div class="fwp ${m.to > m.from ? 'wu' : 'wd'}" title="${esc(`ESPN's win chance for ${ids ? S.me.name : 'you'} before and after this change`)}"><span class="sb-src">ESPN WIN</span> ${wpPct(m.from, false)} → <b>${wpPct(m.to, false)}</b></div>`; };
   // keep the reader's place: if they've scrolled down, new updates arriving on top must not push the list. The first row in view is the
   // anchor (data-k): after the write it is put back at the same offset, also at the 300-row cap where the list's height hardly changes
   // (RG-03); the growth in height is the fallback when that row is gone.

@@ -143,3 +143,39 @@ test('RG-10: in the command center, dragging a widget near the bottom of its col
   ]);
   expectClean(res);
 });
+
+test('AC-18: a chart whose history fails says so without a retry step and shows the history once a later ask answers', () => {
+  const res = run([
+    { eval: `(localStorage.setItem('fl.tour', '1'), true)` },
+    { send: 'snapshot-full.json' }, { exists: '#props [data-tk]' },
+    { fail: ['mhist'] }, { click: '#props [data-tk]' },
+    { text: { sel: '#mcv', includes: ["Price history isn't available right now. It will show here when Kalshi answers."], notRe: 'retry|Close and open' } },
+    { fail: [] }, { wait: 10200 },
+    { exists: '#mcv svg' }, { calls: { ch: 'mhist', n: 2 } },
+    { key: 'Escape' }, { absent: '#modal .dlg' }
+  ]);
+  expectClean(res);
+});
+
+test('copy (AC-02, AC-03, AC-06, AC-13 to AC-17): baselines named once and true, price moves in cents, the welcome panel and sign-in line, alerts, settings words', () => {
+  const res = run([
+    { eval: `(localStorage.setItem('fl.tour', '1'), true)` },
+    { send: 'snapshot-signedout.json' },
+    { text: { sel: '#hero', includes: ["Your win chance from ESPN, with live Kalshi and Polymarket prices for every NFL game and your players' props", "never stores your password", "sends it only to ESPN"], notRe: 'Win odds from|stored only on this computer' } },
+    { send: 'snapshot-full.json' }, { exists: '#h2h .lnk' },
+    { text: { sel: '.foot', includes: ['Each ▲▼ names its baseline', 'since kickoff once its game has started', 'Polymarket over the last hour'], notRe: 'is the move over the last 24 hours' } },
+    { text: { sel: '#props .h', includes: ['more than 3¢'] } },
+    // a change chip: the arrow is hidden from screen readers, which hear words with the unit and the baseline
+    { eval: `(() => { const c = document.querySelector('#games .chg.up, #games .chg.dn'); return !!c && c.querySelector('[aria-hidden="true"]').textContent.startsWith(c.classList.contains('up') ? '▲' : '▼') && /^(up|down) \\d+ cents vs (24 hours ago|kickoff|1 hour ago)$/.test(c.querySelector('.vh').textContent) && /¢ vs /.test(c.title); })()` },
+    { eval: `[...document.querySelectorAll('[title]')].some(e => / pts vs /.test(e.title))`, want: false },
+    // the lineup alerts: projections labelled, no "before kickoff" for a bye
+    { text: { sel: '#h2h .lnal', includes: ["is on bye and in your lineup: swap in someone who hasn't played yet", 'Start I. Quarry (proj '], notRe: 'Swap him before kickoff' } },
+    // the Season tab: one "Final" (the record in the playoffs), the odds column says what it is; a week that changes nothing says so
+    { click: '#nSeason' }, { exists: '#vSeason table.stbl' },
+    { eval: `[...document.querySelectorAll('#vSeason table.stbl th')].some(t => t.textContent === 'Reach final')` },
+    { text: { sel: '#vSeason', includes: ["Your playoff place doesn't depend on this week."], notRe: 'and the playoff chance is (\\S+); lose and it is \\1' } },
+    { click: '#nMatch' },
+    { click: '#bSet' }, { eval: `[...document.querySelectorAll('#sCeleb option')].map(o => o.textContent).join(' / ')`, want: 'Both teams / Mine only / Off' }
+  ]);
+  expectClean(res);
+});

@@ -165,8 +165,8 @@ const alNum = x => (Number.isFinite(Number(x)) ? f1(Number(x)) : '–');
 export function alertH(a) {
   if (!a || typeof a !== 'object') return '';
   const n = `<b>${esc(a.n)}</b>`;
-  const t = a.kind === 'bye' || a.kind === 'out' ? `${n}${a.slot ? ` (${esc(a.slot)})` : ''} is ${a.kind === 'bye' ? 'on bye' : 'OUT'} and in your lineup. Swap him before kickoff.`
-    : a.kind === 'swap' ? `Start ${n} (${alNum(a.pts)}) over <b>${esc(a.over)}</b> (${alNum(a.overPts)})${a.slot ? ` at ${esc(a.slot)}` : ''}: +${alNum(a.d)}. Neither has kicked off.${swapMktNote(a)}`
+  const t = a.kind === 'bye' || a.kind === 'out' ? `${n}${a.slot ? ` (${esc(a.slot)})` : ''} is ${a.kind === 'bye' ? 'on bye' : 'OUT'} and in your lineup: swap in someone who hasn't played yet.`
+    : a.kind === 'swap' ? `Start ${n} (proj ${alNum(a.pts)}) over <b>${esc(a.over)}</b> (proj ${alNum(a.overPts)})${a.slot ? ` at ${esc(a.slot)}` : ''}: +${alNum(a.d)}. Neither has kicked off.${swapMktNote(a)}`
     : a.kind === 'mktswap' ? mktSwapText(a)
     : a.kind === 'inj' ? `${n} is listed ${esc(String(a.inj || '').replace(/_/g, ' ').toLowerCase())}. Check the inactives about 90 minutes before kickoff.`
     : a.kind === 'empty' ? `Your ${a.slot ? `<b>${esc(a.slot)}</b> ` : ''}slot is empty and scores nothing.${a.n ? ` Start ${n} (${alNum(a.pts)}) there.` : ''}` : '';

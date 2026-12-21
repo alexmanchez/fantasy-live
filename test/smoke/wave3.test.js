@@ -75,7 +75,7 @@ test('wave3 T7: KICKOFF (started clock, no snap yet) is a neutral chip, never th
 test('wave3 C1: props card states the change baseline once; chips carry no ▲3, the Sleeper line is "Fantasy pts*" with one footnote; wide / last are dim words', () => {
   const res = run([
     { send: 'snapshot-full.json' },
-    { text: { sel: '#props .h', includes: ['vs 24h ago'], notRe: 'select a prop for its chart' } },
+    { text: { sel: '#props .h', includes: ['vs 24h ago', 'more than 3¢', '¢ per $1'], notRe: 'select a prop for its chart|\\d pts' } },   // a price move in cents, never "pts" (AC-03)
     { count: { sel: '#props .prop', min: 4 } },
     { eval: `document.querySelectorAll('#props .prop .chg').length`, want: 0 },
     { text: { sel: '#props', includes: ['Fantasy pts*', "* Kalshi's line, Sleeper PPR scoring, not your league's."], notRe: 'Kalshi pts \\(Sleeper PPR\\)|WIDE SPREAD|LAST TRADE' } },

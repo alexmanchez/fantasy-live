@@ -210,7 +210,7 @@ test('FT-05: a rostered D/ST opened from the Free agents list shows the model an
 test('BR-02: lineup alerts are written from data and escaped', () => {
   const res = run([
     { send: 'snapshot-live.json', mut: `s.me.leftN = 1; s.me.S[0].g = { ...s.me.S[0].g, state: 'PRE' }; s.alerts = [{ lvl: 'red', kind: 'out', n: 'P. <img id=xssal src=x>', slot: '<b id=xssb>WR</b>' }, { lvl: 'warn"><img id=xsslvl src=x>', kind: 'swap', n: 'B. Bench', pts: 11, over: 'R. Back', overPts: 4, slot: 'FLEX', d: 7 }, { lvl: 'warn', kind: 'inj', n: 'T. End', inj: 'QUESTIONABLE' }, { lvl: 'warn', html: '<img id=xsshtml src=x>' }];` },
-    { text: { sel: '#h2h .lnal', includes: ['is OUT and in your lineup', 'Start B. Bench (11.0) over R. Back (4.0) at FLEX: +7.0', 'T. End is listed questionable', '<img id=xssal'] } },
+    { text: { sel: '#h2h .lnal', includes: ['is OUT and in your lineup: swap in someone who hasn\'t played yet', 'Start B. Bench (proj 11.0) over R. Back (proj 4.0) at FLEX: +7.0', 'T. End is listed questionable', '<img id=xssal'] } },
     { absent: '#xssal' }, { absent: '#xssb' }, { absent: '#xsslvl' }, { absent: '#xsshtml' },
     { count: { sel: '#h2h .lnal .al.red', min: 1 } },
     { absent: '#insights .al.red' },   // lineup advice is at the top of the Lineups card, not under "What you need"
@@ -611,7 +611,7 @@ test('SH-05: Kalshi\'s fantasy-points line always carries the Sleeper label, als
   const res = run([
     { send: 'snapshot-live.json' },
     { click: '#nMarket' },
-    { text: { sel: '#vMarket', includes: ['Not projected from markets', 'Kalshi pts (Sleeper PPR)'], notRe: 'lists[^:]*Fantasy pts' } }
+    { text: { sel: '#vMarket', includes: ['Not projected from markets', 'Fantasy pts* (Kalshi, Sleeper PPR)'], notRe: 'lists[^:]*Fantasy pts\\*?[,;:]' } }   // never the bare chip name in a list (AC-17)
   ]);
   expectClean(res);
 });
@@ -1289,7 +1289,7 @@ test('game day: who swings it, the red-zone strip, the win-chance move on a feed
     { eval: `document.querySelector('#rz .rzr').dataset.gid === String(${'`'}401990001${'`'})` },
     // the feed item with a reading on both sides shows ESPN's win chance before and after; the others show nothing
     { count: { sel: '#feed .fwp', min: 1, max: 1 } },
-    { text: { sel: '#feed .fwp', re: 'WIN\\s*50% → 58%' } },
+    { text: { sel: '#feed .fwp', re: 'ESPN WIN\\s*50% → 58%' } },   // whose win chance it is, on screen (AC-17)
     { eval: `/ESPN's win chance for you before and after/.test(document.querySelector('#feed .fwp').title)` },
     // both markets live and two-sided: one headline row, each venue still on its own row
     { text: { sel: '#games .gc.live .mk', includes: ['Markets', 'Kalshi', 'Polymarket', 'ESPN'] } },

@@ -145,7 +145,8 @@ Renderer (`index.html` loads `theme.js`, `morphdom.js` and one ES-module entry, 
   (welcome panel with the league box, team picker, banner, tour), `leagueid.js` (what the league box accepts, pure, `test/leagueid.test.js`), `status.js` (per-source status dots), `dialog.js` (shared modal behaviour),
   `dis.js` (the words and chips for `player.dis`, the lineup advice from the market and the `snap.acc` scorecard; used by the Projections tab, Free agents and Matchup),
   `pop.js` (click/focus popovers for term explanations; `tableH` for one that is a small table, as behind "proj" in the lineups and "Projected" in the scorebug), `a11y.js` (keyboard: Enter/Space on role=button, arrow keys on the view tablist
-  (roving tabindex) and inside `.segs` toggle groups (one Tab stop each, `core.js` `SEG`), the skip link), `motion.js` (reduced motion).
+  (roving tabindex) and inside `.segs` toggle groups (one Tab stop each, `core.js` `SEG`), long lists one Tab stop each (`LISTS`: strip, lineups,
+  props, drives, feed, game cards, ticker; Tab steered past them and back to the item last focused, arrows inside; AC-09), the two skip links), `motion.js` (reduced motion).
   `index.html` has one `<main id="content">` holding the five view panels (`role="tabpanel"`).
 - Wave 3 to 5 of the December UI plan: `core.js` `pausedH(names)` writes the one "prices paused, refreshing" tag of a block (game card, Markets card);
   stale numbers are dimmed with `.stl`, never tagged per number; `THIN_TIP` / `DIS_THIN_TIP` are the one wording of a thin market. `props.js`: a chip

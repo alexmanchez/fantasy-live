@@ -64,7 +64,7 @@ export async function openSettings(focusId) {
     <section class="sg" aria-labelledby="sgD"><h3 id="sgD">Display</h3>
       <label for="sText">Text size</label><select id="sText" aria-describedby="sTextH">${TEXT_SIZES.map(v => `<option value="${v}"${Math.abs(v - (c.textSize || 1)) < 1e-9 ? ' selected' : ''}>${Math.round(v * 100)}%</option>`).join('')}</select>
       <div id="sTextH" class="hint">${zoomKeys}</div>
-      <label for="sCeleb">Touchdown celebrations</label><select id="sCeleb">${cOpt('all', 'All plays')}${cOpt('mine', 'My players only')}${cOpt('off', 'Off')}</select>
+      <label for="sCeleb">Touchdown celebrations</label><select id="sCeleb">${cOpt('all', 'Both teams')}${cOpt('mine', 'Mine only')}${cOpt('off', 'Off')}</select>
       <div class="ck"><input type="checkbox" id="sMotion"${motionPref() ? ' checked' : ''}><label for="sMotion">Reduce motion: no scrolling ticker, no animations</label></div>
       <div class="ck"><input type="checkbox" id="sTicker"${tickerOn() ? ' checked' : ''}><label for="sTicker">Show the Big Plays ticker</label></div>
       <div class="srow" id="sLayRow" style="margin-top:10px">${layHtml(false)}</div>
