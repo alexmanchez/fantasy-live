@@ -59,3 +59,54 @@ test('RG-06: the command center switches on once as the window widens through th
   steps.push({ size: '2000x1000' }, { ipc: ['textSize', 1.3] }, { eval: `document.body.classList.contains('cmd')`, want: false }, { ipc: ['textSize', 1] }, { eval: `document.body.classList.contains('cmd')`, want: true });
   expectClean(run(steps));
 });
+
+const ACT = `(() => { const e = document.activeElement; return e ? (e.id || '') + '|' + e.className + '|' + (e.innerText || '').trim().slice(0, 30) : ''; })()`;
+const TOP = { eval: `window.__top()` };
+test('AC-09: long lists are one Tab stop each; arrow keys move inside; Tab leaves; a list is re-entered where it was left; skip to games', () => {
+  const res = run([
+    { eval: `(localStorage.setItem('fl.tour', '1'), true)` },
+    { size: '1500x940' }, { send: 'snapshot-full.json' }, { exists: '#feed .fi .lnk' },
+    // one lap: about 40 stops (136 before), and every part of the page still reached, in page order
+    { lap: { max: 50, reach: ['#h2h .lnk', '#props table.pr .lnk', '#feed .lnk', '#games .gc', '#ticker2 .tview', '#strip .mc'], order: ['a.skip', '#strip .mc', '#h2h .lnk', '#feed .lnk', '#games .gc', '#ticker2 .tview'], within: { '#games .gc': 45 } } },
+    { eval: `window.__lap <= 50 && window.__lap >= 30` },
+    // the second skip link lands on the first game card
+    TOP, { key: 'Tab', n: 2 }, { eval: `document.activeElement.dataset.skip`, want: 'games' },
+    { key: 'Enter' }, { eval: `!!document.activeElement.closest('#games') && document.activeElement.matches('.gc')` },
+    // the lineups: skip link, Tab into the table, arrows along its items, Tab out, Shift+Tab back to the item last focused
+    TOP, { key: 'Tab' }, { key: 'Enter' }, { eval: `document.activeElement.id`, want: 'h2h' },
+    { key: 'Tab' }, { eval: `document.activeElement.closest('table.h2h') !== null && document.activeElement.matches('.lnk')` },
+    { eval: `(window.__first = document.activeElement.innerText, true)` },
+    { key: 'ArrowDown' }, { eval: `document.activeElement.closest('table.h2h') !== null && document.activeElement.innerText !== window.__first` },
+    { key: 'ArrowDown', n: 2 }, { eval: `(window.__third = document.activeElement.innerText, true)` },
+    { key: 'Tab' }, { eval: `document.activeElement.id`, want: 'tBench' },
+    { key: 'Tab', shift: true }, { eval: `document.activeElement.innerText === window.__third && !!document.activeElement.closest('table.h2h')` },
+    { key: 'Home' }, { eval: `document.activeElement.innerText === window.__first` },
+    { key: 'End' }, { eval: `(() => { const it = [...document.querySelectorAll('table.h2h [tabindex="0"]')].filter(e => e.getClientRects().length); return document.activeElement === it[it.length - 1]; })()` },
+    // the feed: one stop after its toggle; Down moves to the next update; Enter opens that player's page
+    { eval: `(document.querySelector('#feed .segs button.on').focus(), true)` },
+    { key: 'Tab' }, { eval: `!!document.activeElement.closest('#feed .feed')` },
+    { key: 'ArrowDown' }, { eval: `document.activeElement === [...document.querySelectorAll('#feed .feed [tabindex="0"]')][1]` },
+    { eval: `document.activeElement.getAttribute('aria-describedby')`, want: 'roveHint' },
+    { key: 'Tab' }, { eval: `!!document.activeElement.closest('#games')` },
+    { key: 'Tab', shift: true }, { eval: `document.activeElement === [...document.querySelectorAll('#feed .feed [tabindex="0"]')][1]` },
+    { key: 'Enter' }, { eval: `!document.getElementById('vPlayers').classList.contains('hid')` }
+  ]);
+  expectClean(res);
+});
+
+test('AC-11: a celebration is read out once in the live region, its animation is hidden from screen readers, Esc closes it', () => {
+  const res = run([
+    { eval: `(localStorage.setItem('fl.tour', '1'), true)` },
+    { send: 'snapshot-full.json' }, { exists: '#h2h .lnk' },
+    { click: '#bSet' }, { click: '#sCel' }, { exists: '.celeb, .celeb-toast' },
+    { eval: `document.querySelector('.celeb, .celeb-toast').getAttribute('aria-hidden')`, want: 'true' },
+    { text: { sel: '#announce', includes: ['TOUCHDOWN!', '+6.0 points.', ' to '], notRe: 'NaN|undefined|6\\.00' } },
+    { eval: `document.getElementById('announce').getAttribute('role')`, want: 'status' },
+    { eval: `!/\\d\\.\\d\\d/.test(document.querySelector('.celeb, .celeb-toast').innerText)` },   // one decimal, like every other point value (AC-17)
+    { key: 'Escape' }, { absent: '.celeb, .celeb-toast' },
+    // Esc on a celebration over an open dialog closes the celebration only
+    { click: '#bSet' }, { click: '#sCel' }, { exists: '.celeb, .celeb-toast' }, { click: '#bSet' }, { exists: '#modal .dlg' },
+    { key: 'Escape' }, { absent: '.celeb, .celeb-toast' }, { eval: `!document.getElementById('modal').classList.contains('hid')` }
+  ]);
+  expectClean(res);
+});

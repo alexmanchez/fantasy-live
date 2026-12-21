@@ -75,11 +75,18 @@ function start() {
   const n = celebQ.length, max = n > 1 ? Math.max(MIN_MS, (burstEnd - now) / n) : Infinity;
   celebrate(celebQ.shift(), max).catch(() => { cur = null; });
 }
-// what the celebration shows and for how long; el closes on click, after ms, or sooner when another one is waiting (hurry)
+// What a screen reader hears (AC-11): one sentence in the page's polite live region (#announce), the same words as the toast. The
+// full-screen animation itself is aria-hidden.
+const sayH = x => `${x.kind} ${x.n} ${x.d >= 0 ? '+' : ''}${f1(x.d)} points.${(x.also || []).map(a => ` ${a.opp ? 'Opponent' : 'Also'}: ${a.n}${a.what ? ' ' + a.what : ''} ${a.d >= 0 ? '+' : ''}${f1(a.d)}.`).join('')} ${x.team || ''} ${f1(x.tot ?? 0)} to ${f1(x.oppTot ?? 0)} ${x.oppName || ''}.`.replace(/\s+/g, ' ').trim();
+function announce(x) { const a = document.getElementById('announce'); if (a) setH(a, esc(sayH(x))); }
+// what the celebration shows and for how long; el closes on click, on Esc (AC-11), after ms, or sooner when another one is waiting (hurry)
 function stage(el, ms, fade) {
   let closed = false, endAt = Date.now() + ms, timer = null;
+  // on window, capture: ahead of every document-level Esc handler (an open dialog, a popover, couch mode), so Esc closes only this
+  const onKey = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); done(); } };
+  window.addEventListener('keydown', onKey, true);
   const done = () => {
-    if (closed) return; closed = true; clearTimeout(timer);
+    if (closed) return; closed = true; clearTimeout(timer); window.removeEventListener('keydown', onKey, true);
     const next = () => { el.remove(); cur = null; if (celebQ.length) start(); };
     if (fade) { el.classList.add('out'); setTimeout(next, 450); } else next();
   };
@@ -91,9 +98,10 @@ const alsoH = x => (x.also || []).map(a => `<div class="calso">${a.opp ? 'Oppone
 // reduced motion: a short toast in the corner instead of the full-screen animation
 function toast(x, max) {
   const el = document.createElement('div');
-  el.className = 'celeb-toast ' + (x.opp ? 'bad' : 'good'); el.setAttribute('role', 'status'); el.dataset.kind = x.kind;
+  el.className = 'celeb-toast ' + (x.opp ? 'bad' : 'good'); el.setAttribute('aria-hidden', 'true'); el.dataset.kind = x.kind;   // read out through #announce
   setH(el, `<b>${esc(x.kind)}</b> <span>${esc(x.n)} ${x.d >= 0 ? '+' : ''}${f1(x.d)} pts</span>${alsoH(x)}<div class="sm">${esc(x.team)} <b>${f1(x.tot ?? 0)}</b> – <b>${f1(x.oppTot ?? 0)}</b> ${esc(x.oppName || '')}</div>`);
   document.body.appendChild(el);
+  announce(x);
   stage(el, Math.min(4000, max), false);
 }
 export async function celebrate(x, max = Infinity) {
@@ -105,12 +113,12 @@ export async function celebrate(x, max = Infinity) {
   if (x.jersey == null && x.id > 0) { try { const b = bios[x.id] && !bios[x.id].loading ? bios[x.id] : await Promise.race([window.fl.player(x.id), new Promise(r => setTimeout(() => r(null), 900))]); if (b && b.jersey) { bios[x.id] = bios[x.id] && !bios[x.id].loading ? bios[x.id] : b; x.jersey = String(b.jersey).replace('#', ''); } } catch {} }
   const good = !x.opp;
   const el = document.createElement('div');
-  el.className = 'celeb ' + (good ? 'good' : 'bad'); el.dataset.kind = x.kind;
+  el.className = 'celeb ' + (good ? 'good' : 'bad'); el.dataset.kind = x.kind; el.setAttribute('aria-hidden', 'true');
   const words = x.kind.split(' ');
   const conf = good ? Array.from({ length: 70 }, (_, i) => `<i style="left:${Math.random() * 100}%;background:${['#00c27a', '#f5c542', '#4c8dff', '#ffffff', '#ff4d79'][i % 5]};animation-delay:${(Math.random() * 0.8).toFixed(2)}s;animation-duration:${(2.2 + Math.random() * 1.8).toFixed(2)}s;transform:rotate(${Math.round(Math.random() * 360)}deg)"></i>`).join('') : '';
   setH(el, `<div class="cbg"></div><div class="conf">${conf}</div>
     <div class="ccard">
-      <div class="cpts"><div><b>${x.d >= 0 ? '+' : ''}${(Math.round(x.d * 100) / 100).toFixed(2)}</b><span>POINTS</span></div><p>${esc(x.play || x.n)}</p></div>
+      <div class="cpts"><div><b>${x.d >= 0 ? '+' : ''}${f1(x.d)}</b><span>POINTS</span></div><p>${esc(x.play || x.n)}</p></div>
       <div class="cstage">
         <svg class="splash" viewBox="0 0 400 320"><path d="M200 22c38 0 52 30 84 26s62 10 66 46-20 44-6 76 18 74-24 88-56 30-104 24-70 22-104-4-30-56-56-86-26-62 6-92 48-24 70-52 34-26 64-26z" fill="${esc(x.col)}"/>${Array.from({ length: 9 }, (_, i) => `<circle cx="${40 + ((i * 97) % 320)}" cy="${30 + ((i * 61) % 260)}" r="${6 + (i % 4) * 4}" fill="${esc(x.col)}" opacity=".9"/>`).join('')}</svg>
         <div class="cword">${(x.kind === 'TOUCHDOWN!' ? ['TOUCH', 'DOWN!'] : words).map((w, i) => `<span style="animation-delay:${0.15 + i * 0.2}s">${esc(w)}</span>`).join('')}</div>
@@ -122,5 +130,6 @@ export async function celebrate(x, max = Infinity) {
       <div class="cfoot"><b>${esc(x.n)}</b> <span>${esc(x.pos)} · ${esc(x.ab)}</span>${alsoH(x)}<div>${esc(x.team)} <b>${f1(x.tot ?? 0)}</b> – <b>${f1(x.oppTot ?? 0)}</b> ${esc(x.oppName || '')}</div></div>
     </div>`);
   document.body.appendChild(el);
+  announce(x);
   stage(el, Math.min(good ? 6500 : 4500, max), true);
 }

@@ -104,7 +104,7 @@ async function step(win, st) {
   // press n. window.__lap is the number of stops.
   if (st.lap) {
     const sels = [...(st.lap.reach || []), ...(st.lap.order || [])];
-    await js(win, `window.scrollTo(0, 0); document.activeElement && document.activeElement.blur(); window.__lapIds = new WeakMap(); window.__lapN = 0; true`);
+    await js(win, `window.scrollTo(0, 0); window.__top(); window.__lapIds = new WeakMap(); window.__lapN = 0; true`);
     const seq = [], hits = sels.map(() => -1);
     for (let i = 0; i < 400; i++) {
       await press(win, 'Tab');
@@ -190,6 +190,8 @@ app.whenReady().then(async () => {
   win.loadFile(path.join(ROOT, 'index.html'));
   await loaded;
   await sleep(200);
+  // window.__top(): puts the Tab starting point at the top of the page (blur() alone keeps it where focus was)
+  await js(win, `window.__top = () => { const t = document.createElement('span'); t.tabIndex = -1; document.body.prepend(t); t.focus(); t.addEventListener('blur', () => t.remove(), { once: true }); window.scrollTo(0, 0); return true; }; true`);
 
   for (const st of plan.steps) {
     try {

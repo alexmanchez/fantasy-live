@@ -15,6 +15,8 @@
 </head>
 <body>
 <a class="skip" href="#content" data-skip="1">Skip to content</a>
+<a class="skip" href="#w-games" data-skip="games">Skip to your games</a>
+<p id="roveHint" class="vh">In a list the arrow keys move between items; Tab goes on to the next part of the page.</p>
 <header class="top">
   <div class="brand"><span class="ball-ic" aria-hidden="true"></span><b>FANTASY LIVE</b><span class="sep" aria-hidden="true">/</span><span id="crumb" class="mut">Loading…</span><span id="youChip" class="you-chip" title="Your team. Change it in Settings."></span><nav class="nav" role="tablist" aria-label="Views"><button id="nMatch" class="seg on" role="tab" aria-selected="true" aria-controls="vMatch" tabindex="0">Matchup</button><button id="nPlayers" class="seg" role="tab" aria-selected="false" aria-controls="vPlayers" tabindex="-1">Players</button><button id="nMarket" class="seg" role="tab" aria-selected="false" aria-controls="vMarket" tabindex="-1">Projections</button><button id="nFA" class="seg" role="tab" aria-selected="false" aria-controls="vFA" tabindex="-1">Free agents</button><button id="nSeason" class="seg" role="tab" aria-selected="false" aria-controls="vSeason" tabindex="-1">Season</button></nav></div>
   <div class="actions">
@@ -30,6 +32,7 @@
 <div id="viewing"></div>
 <div id="strip" class="strip" role="group" aria-label="League matchups"></div>
 <div id="rz" class="rz-strip hid" role="status" aria-label="Red zone"></div>
+<div id="announce" class="vh" role="status" aria-live="polite"></div>
 <div id="banner"></div>
 <main id="content" tabindex="-1">
 <div class="grid" id="vMatch" role="tabpanel" aria-labelledby="nMatch">
