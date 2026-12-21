@@ -121,6 +121,8 @@ Main process (repo root):
   `getCfg` never returns cookies; `setCfg` takes a partial patch and validates it. Every id or URL argument is validated in the main process (`guards.js`).
   The preload is sandboxed: it may `require` only `electron` (no Node modules, no `Buffer`).
   It also scales the page for large windows (`webFrame` zoom 1.15 from 1900 px window width, 1.4 from 2400 px), so CSS widths are CSS px after that zoom.
+  The user's Text size (`textsize.js`: 90 / 100 / 115 / 130 / 150%, config `textSize`, Settings > Display or Ctrl / Cmd + "+" "-" "0" in main's
+  `before-input-event`, sent to the preload over `textSize`) multiplies into that zoom; `fl.zoomInfo()` gives the zoom now, its step and the size (AC-01).
 
 Renderer (`index.html` loads `theme.js`, `morphdom.js` and one ES-module entry, `src/renderer/main.js`):
 - `core.js` (`setH`, `$`, `esc`, formatters; `scorePair` for two totals and their margin: tied only to the cent, two decimals when one would print
@@ -128,7 +130,8 @@ Renderer (`index.html` loads `theme.js`, `morphdom.js` and one ES-module entry, 
   and change them through setters), `main.js` (entry: snapshot wiring, document-level listeners, init order).
 - Features: `matchup.js` (render loop, scorebug hero of about 160 px with the win-chance bar (ESPN's number, the app's model `snap.wp` as a tick)
   and a one-line copy that stays under the header once it scrolls away, win chart, strip, lineup alerts on top of the Lineups card,
-  insights, 44 px lineup rows, standings; `body.cmd` = the three-column command center from 1800 CSS px or in full screen from 1500,
+  insights, 44 px lineup rows, standings; `body.cmd` = the three-column command center from a 1955 px window or in full screen from 1500 (`zoom.js` `cmdOn`, decided on window
+  pixels and the Text size so it switches once as the window widens, RG-06),
   where the columns scroll and the page does not), `games.js` (sidebar game cards, SVG field),
   `gamecast.js` + `gcengine.js` (animated canvas field: Sky Cam / Cartridge mode, choreographed from play-by-play, not tracking data;
   it animates only the newest play or a clicked one and its frame loop rests when nothing moves) + `gcplay.js` (pure play reading:

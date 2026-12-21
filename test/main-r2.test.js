@@ -596,6 +596,30 @@ test('cfg:set refuses a league id that is not a safe integer (BR-09)', () => {
   for (const v of [1e21, 1e12, -5, 1.5, '1e21']) assert.strictEqual(set({ leagueId: v }).leagueId, before, String(v));
 });
 
+test('AC-01: Text size is one of five steps, saved in config.json, sent to the page; Ctrl + / - / 0 step it', async () => {
+  const msgs = []; let prevented = 0;
+  M.setWin({ isDestroyed: () => false, webContents: { send: (ch, v) => msgs.push([ch, v]), toggleDevTools: noop }, isFullScreen: () => false, setFullScreen: noop });
+  try {
+    set({ textSize: 1 }); msgs.length = 0;
+    for (const v of [0.8, 2, 1.2, 'x', null, -1]) assert.strictEqual(set({ textSize: v }).textSize, 1, String(v));
+    assert.deepStrictEqual(msgs, [], 'an invalid size sends nothing');
+    assert.strictEqual(set({ textSize: 1.3 }).textSize, 1.3);
+    assert.deepStrictEqual(msgs, [['textSize', 1.3]]);
+    assert.strictEqual(get().textSize, 1.3);
+    await M.cfgIdle();
+    assert.strictEqual(JSON.parse(fs.readFileSync(path.join(userData, 'config.json'), 'utf8')).textSize, 1.3);
+    const key = (k, o = {}) => wcOn['before-input-event']({ preventDefault: () => { prevented++; } }, { type: 'keyDown', key: k, code: '', control: process.platform !== 'darwin', meta: process.platform === 'darwin', alt: false, ...o });
+    msgs.length = 0;
+    key('='); assert.strictEqual(get().textSize, 1.5);
+    key('='); assert.strictEqual(get().textSize, 1.5, 'stays at the largest');
+    key('-'); assert.strictEqual(get().textSize, 1.3);
+    key('0'); assert.strictEqual(get().textSize, 1);
+    assert.deepStrictEqual(msgs.map(m => m[1]), [1.5, 1.5, 1.3, 1]);
+    assert.strictEqual(prevented, 4);
+    key('=', { control: false, meta: false }); assert.strictEqual(get().textSize, 1, 'no modifier: not a zoom key');
+  } finally { set({ textSize: 1 }); M.setWin(null); }
+});
+
 test('NFL scores: a 403 from one ESPN host falls back to the other and is never called a sign-in problem', async () => {
   const real = globalThis.fetch, hits = [];
   try {

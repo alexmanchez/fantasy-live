@@ -19,6 +19,7 @@ import { reduced } from './motion.js';
 import { benchH } from './bench.js';
 import { compareBtnH, refreshCompare } from './startsit.js';
 import { renderCouch } from './couch.js';
+import { cmdOn } from './zoom.js';
 
 let showBench = false;
 // the win-chance chart is collapsed by default (the scorebug carries the number and a sparkline that opens it)
@@ -457,12 +458,14 @@ export function initMatchup() {
   // checked on every scroll event (one rectangle read; no frame callback, which a window in the background may hold back)
   const sbCheck = () => { try { stickHero(); } catch (e) { logOnce('sticky', e); } };
   window.addEventListener('scroll', sbCheck, { passive: true }); window.addEventListener('resize', sbCheck);
-  // Command center (styles.css, body.cmd): three columns that scroll on their own, from 1800 CSS px of window width (a maximised
-  // 2560 or 3440 monitor after the preload's zoom) or from 1500 in full screen (a 1920 screen). Decided here, not in a media query,
-  // because full screen counts.
+  // Command center (styles.css, body.cmd): three columns that scroll on their own, from a window 1955 px wide at 100% text (1500 in full
+  // screen), decided on window pixels so the preload's zoom steps cannot switch it off again as the window widens (RG-06; zoom.js cmdOn,
+  // which also keeps it off while a large Text size leaves the columns too little room). Decided here, not in a media query, because full
+  // screen counts.
   const cmdCheck = () => {
     const fs = (window.matchMedia && window.matchMedia('(display-mode: fullscreen)').matches) || (window.screen && window.innerHeight >= window.screen.height - 1 && window.innerWidth >= window.screen.width - 1);
-    const on = window.innerWidth >= 1800 || (fs && window.innerWidth >= 1500);
+    const zi = (window.fl && window.fl.zoomInfo && window.fl.zoomInfo()) || { z: 1, user: 1 };
+    const on = cmdOn(window.innerWidth * zi.z, zi.user, fs);
     if (document.body.classList.contains('cmd') === on) return;
     document.body.classList.toggle('cmd', on);
     document.body.classList.remove('sbstuck');
