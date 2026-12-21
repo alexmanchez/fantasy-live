@@ -15,7 +15,9 @@ export function setCelebMode(m) { if (!MODES.includes(m)) return; try { localSto
 const SEEN_MAX = 1000, MAX_AGE_MS = 60000, QUEUE_MAX = 4;
 // Several celebrations that arrive together share BUDGET_MS of screen time (each at least MIN_MS), so a busy window never hides the score for long.
 const BUDGET_MS = 12000, MIN_MS = 2500;
-const seenFeed = new Set(); let feedPrimed = false; const celebQ = []; let cur = null, burstEnd = 0;
+// seenFeed: feed row (t:id) -> the rank of what it could be celebrated as when last seen (0: nothing). A row is new again when that rank
+// grows: its play text arrived after its points and made it a touchdown or a big play (GC-03); donePlay still allows one per play.
+const seenFeed = new Map(); let feedPrimed = false; const celebQ = []; let cur = null, burstEnd = 0;
 // A celebration needs a matched play and points gained (td / play are set by the main process only when the text fits that player), never a
 // stat correction, an unmatched change, a catch-up item, a touchdown that was taken back or a kicker's extra point. The passer of a
 // touchdown pass (scorer === false) gets the small "TD PASS" toast unless the scorer of the same play is celebrated: then he is a line on that card.
@@ -38,17 +40,17 @@ export function checkCelebrations() {
   if (!Array.isArray(feed)) return;                       // never prime from a snapshot that has no feed: a restored feed would look new
   const mode = getCelebMode(), now = Date.now(), fresh = [], rows = new Map();
   for (const x of feed) {
-    const k = x.t + ':' + x.id; rows.set(k, x);
-    if (seenFeed.has(k)) continue;
-    seenFeed.add(k); fresh.push(x);
+    const k = x.t + ':' + x.id, r = RANK[kindOf(x)] || 0; rows.set(k, x);
+    if (seenFeed.has(k) && seenFeed.get(k) >= r) continue;
+    seenFeed.set(k, r); fresh.push(x);
   }
-  if (seenFeed.size > SEEN_MAX) { let n = seenFeed.size - SEEN_MAX / 2; for (const k of seenFeed) { if (n-- <= 0) break; seenFeed.delete(k); } }
+  if (seenFeed.size > SEEN_MAX) { let n = seenFeed.size - SEEN_MAX / 2; for (const k of [...seenFeed.keys()]) { if (n-- <= 0) break; seenFeed.delete(k); } }
   if (!feedPrimed) { feedPrimed = true; return; }
   if (mode === 'off') return;
   // a touchdown that was taken back before its turn came is not celebrated
   for (let i = celebQ.length - 1; i >= 0; i--) { const q = celebQ[i], r = rows.get(q.t + ':' + q.id); if (RANK[q.kind] >= 20 && (!r || r.td !== true)) celebQ.splice(i, 1); }
   for (const x of fresh.reverse()) {                      // feed is newest first: queue oldest first
-    if (!(x.mine || (x.opp && mode === 'all')) || now - x.t > MAX_AGE_MS) continue;
+    if (!(x.mine || (x.opp && mode === 'all')) || now - (x.st || x.t) > MAX_AGE_MS) continue;   // st: when it became a touchdown
     const kind = kindOf(x);
     if (!kind) continue;
     const c = { ...x, kind, pk: playOf(x), also: [] }; c.rank = rankOf(c);

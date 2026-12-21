@@ -1274,7 +1274,7 @@ test('game day: who swings it, the red-zone strip, the win-chance move on a feed
     g.sit.red = true; g.sit.possText = 'MIA 8'; g.sit.dd = '1st & Goal at MIA 8'; g.sit.poss = g.away.id;
     g.kalshi.asOf = now; g.pm.asOf = now;
     s.feed.forEach((x, i) => { x.t -= i * 600000; });
-    const f = s.feed[1]; s.hist = [{ t: f.t - 5000, wp: 0.5, me: 1, op: 1 }, { t: f.t + 30000, wp: 0.58, me: 1, op: 1 }];`;
+    const f = s.feed[1]; s.hist = [{ t: f.t - 5000, wp: 0.5, me: 1, op: 1 }, { t: f.t, wp: 0.58, me: 2, op: 1 }];`;   // the reading before the change and the one that holds it (AS-03)
   expectClean(run([
     { eval: `(localStorage.setItem('fl.tour', '1'), true)` },
     { send: 'snapshot-full.json', mut: MUT },
