@@ -1,5 +1,8 @@
 /* One small popover for plain-language explanations of market terms. A term is <span class="term" role="button" tabindex="0" data-pop="text">:
    a click, or Enter / Space (a11y.js turns those into a click), opens the text under it (tableH: a small table); Esc, a click elsewhere, scrolling or resizing closes it.
+   While it is open it follows its term (RG-07): a render that changes the term's text re-fills it (the scorebug's "Projected" table keeps up
+   with the snapshot), a render that resets aria-expanded gets it back, a term that is removed closes it, and scrolling any container that
+   holds the term (the command center's columns scroll, not the window) closes it.
    The listeners are registered when this module loads, so they run before the page's other capture handlers and a term inside a
    clickable card does not also open the card. */
 
@@ -21,8 +24,17 @@ function body(a) {
   return esc(a.dataset.pop);
 }
 
-let tip = null, anchor = null;
+let tip = null, anchor = null, watch = null, shown = '';
+const key = a => (a.dataset.popt || '') + '\u0000' + (a.dataset.pop || '');
+function follow() {
+  if (!anchor) return;
+  if (!anchor.isConnected) { close(false); return; }
+  if (key(anchor) !== shown) { shown = key(anchor); setH(tip, body(anchor)); }
+  if (anchor.getAttribute('aria-expanded') !== 'true') anchor.setAttribute('aria-expanded', 'true');
+  if (anchor.getAttribute('aria-describedby') !== 'flpop') anchor.setAttribute('aria-describedby', 'flpop');
+}
 function close(refocus) {
+  if (watch) { watch.disconnect(); watch = null; }
   if (tip) tip.remove();
   tip = null;
   if (anchor) { anchor.setAttribute('aria-expanded', 'false'); anchor.removeAttribute('aria-describedby'); if (refocus && anchor.isConnected) anchor.focus(); }
@@ -35,6 +47,10 @@ function open(a) {
   setH(tip, body(a));
   document.body.appendChild(tip);
   a.setAttribute('aria-expanded', 'true'); a.setAttribute('aria-describedby', 'flpop');
+  shown = key(a);
+  // the page re-renders every second: watch the term (its text and state) and the page (the term being removed) while the popover is open
+  watch = new MutationObserver(follow);
+  watch.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-pop', 'data-popt', 'aria-expanded', 'aria-describedby'] });
   const r = a.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
   tip.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left)) + 'px';
   tip.style.top = (r.bottom + 6 + h > innerHeight ? Math.max(8, r.top - h - 6) : r.bottom + 6) + 'px';
@@ -45,5 +61,7 @@ document.addEventListener('click', e => {
   if (tip && !e.target.closest('#flpop')) close(false);
 }, true);
 document.addEventListener('keydown', e => { if (tip && e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); close(true); } }, true);
-window.addEventListener('scroll', () => close(false), { passive: true });
+// scrolling the window or any container that holds the term (a command-center column, a lineup card) closes it; another container's
+// scroll (the feed keeping its place as updates arrive) does not
+document.addEventListener('scroll', e => { if (!tip) return; const t = e.target; if (t === document || t === document.documentElement || (t.contains && anchor && t.contains(anchor))) close(false); }, { capture: true, passive: true });
 window.addEventListener('resize', () => close(false));

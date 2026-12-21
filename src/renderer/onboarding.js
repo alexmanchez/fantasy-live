@@ -81,10 +81,10 @@ function welcome(d) {
   return `<div class="onb"><div class="onb-mark" aria-hidden="true">${TILE}</div>
     <h1>Welcome to Fantasy Live</h1>
     <p class="onb-lead">A live game-day screen for your ESPN fantasy football league.</p>
-    <ul class="onb-pts"><li>Your matchup, scored play by play as it happens</li><li>Win odds from ESPN, Kalshi and Polymarket</li><li>Projected standings and playoff odds for the season</li></ul>
+    <ul class="onb-pts"><li>Your matchup, scored play by play as it happens</li><li>Your win chance from ESPN, with live Kalshi and Polymarket prices for every NFL game and your players' props</li><li>Projected standings and playoff odds for the season</li></ul>
     ${none ? row : ''}
     <div class="onb-cta">${btn('login', 'Sign in to ESPN', 'primary big')}</div>
-    <p class="mut sm">Your ESPN login is stored only on this computer.</p>
+    <p class="mut sm">You sign in on ESPN's own page. Fantasy Live never stores your password: it keeps only ESPN's sign-in cookie, on this computer, and sends it only to ESPN.</p>
     ${none ? '' : row}</div>`;
 }
 

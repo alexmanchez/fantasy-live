@@ -152,6 +152,8 @@ Main process (repo root):
   `getCfg` never returns cookies; `setCfg` takes a partial patch and validates it. Every id or URL argument is validated in the main process (`guards.js`).
   The preload is sandboxed: it may `require` only `electron` (no Node modules, no `Buffer`).
   It also scales the page for large windows (`webFrame` zoom 1.15 from 1900 px window width, 1.4 from 2400 px), so CSS widths are CSS px after that zoom.
+  The user's Text size (`textsize.js`: 90 / 100 / 115 / 130 / 150%, config `textSize`, Settings > Display or Ctrl / Cmd + "+" "-" "0" in main's
+  `before-input-event`, sent to the preload over `textSize`) multiplies into that zoom; `fl.zoomInfo()` gives the zoom now, its step and the size (AC-01).
 
 Renderer (`index.html` loads `theme.js`, `morphdom.js` and one ES-module entry, `src/renderer/main.js`):
 - `core.js` (`setH`, `$`, `esc`, formatters; `scorePair` for two totals and their margin: tied only to the cent, two decimals when one would print
@@ -159,7 +161,8 @@ Renderer (`index.html` loads `theme.js`, `morphdom.js` and one ES-module entry, 
   and change them through setters), `main.js` (entry: snapshot wiring, document-level listeners, init order).
 - Features: `matchup.js` (render loop, scorebug hero of about 160 px with the win-chance bar (ESPN's number, the app's model `snap.wp` as a tick; once the matchup is over the row is the result, "Won by 4.2", with the bench check's number)
   and a one-line copy that stays under the header once it scrolls away, win chart, strip, lineup alerts on top of the Lineups card,
-  insights, 44 px lineup rows, standings; `body.cmd` = the three-column command center from 1800 CSS px or in full screen from 1500,
+  insights, 44 px lineup rows, standings; `body.cmd` = the three-column command center from a 1955 px window or in full screen from 1500 (`zoom.js` `cmdOn`, decided on window
+  pixels and the Text size so it switches once as the window widens, RG-06),
   where the columns scroll and the page does not; there the GameCast is one column, line score and drives under the field), `games.js` (sidebar game cards, SVG field),
   `gamecast.js` + `gcengine.js` (animated canvas field: Sky Cam / Cartridge mode, choreographed from play-by-play, not tracking data;
   it animates only the newest play or a clicked one and its frame loop rests when nothing moves) + `gcplay.js` (pure play reading:
@@ -174,7 +177,8 @@ Renderer (`index.html` loads `theme.js`, `morphdom.js` and one ES-module entry, 
   (welcome panel with the league box, team picker, banner, tour), `leagueid.js` (what the league box accepts, pure, `test/leagueid.test.js`), `status.js` (per-source status dots), `dialog.js` (shared modal behaviour),
   `dis.js` (the words and chips for `player.dis`, the lineup advice from the market and the `snap.acc` scorecard; used by the Projections tab, Free agents and Matchup),
   `pop.js` (click/focus popovers for term explanations; `tableH` for one that is a small table, as behind "proj" in the lineups and "Projected" in the scorebug), `a11y.js` (keyboard: Enter/Space on role=button, arrow keys on the view tablist
-  (roving tabindex) and inside `.segs` toggle groups (one Tab stop each, `core.js` `SEG`), the skip link), `motion.js` (reduced motion).
+  (roving tabindex) and inside `.segs` toggle groups (one Tab stop each, `core.js` `SEG`), long lists one Tab stop each (`LISTS`: strip, lineups,
+  props, drives, feed, game cards, ticker; Tab steered past them and back to the item last focused, arrows inside; AC-09), the two skip links), `motion.js` (reduced motion).
   `index.html` has one `<main id="content">` holding the five view panels (`role="tabpanel"`).
 - Wave 3 to 5 of the December UI plan: `core.js` `pausedH(names)` writes the one "prices paused, refreshing" tag of a block (game card, Markets card);
   stale numbers are dimmed with `.stl`, never tagged per number; `THIN_TIP` / `DIS_THIN_TIP` are the one wording of a thin market. `props.js`: a chip

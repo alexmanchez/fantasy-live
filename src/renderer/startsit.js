@@ -47,7 +47,7 @@ function weatherH(rows) {
   const adjTxt = `with the weather it is ${f1(c.adj[A.id])} against ${f1(c.adj[B.id])}`;
   return `<div class="ss-v ss-wv">${lbl} ${gapTxt}. ${c.tie
     ? `In conditions like these weather can decide a call this close (within about ${pct(c.win)}%): ${adjTxt}${c.flip ? `, which puts <b>${esc(B.x.n)}</b> ahead` : `, still <b>${esc(A.x.n)}</b>`}.`
-    : `That is more than weather usually decides (about ${pct(c.win)}% in conditions like these), so treat it as a tiebreaker only; ${adjTxt}.`} <span class="mut">Market projections already include the forecast.</span></div>`;
+    : `That is more than weather usually decides (about ${pct(c.win)}% in conditions like these), so treat it as a tiebreaker only; ${adjTxt}.`} <span class="mut">Market projections are not adjusted for weather; the prices may already reflect the forecast.</span></div>`;
 }
 const pos = (v, lo, hi) => Math.max(0, Math.min(100, ((v - lo) / (hi - lo)) * 100));
 function rowH(r, lo, hi) {

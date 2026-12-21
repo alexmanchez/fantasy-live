@@ -19,6 +19,7 @@ const GST = require('./gamestats');
 const DRV = require('./drives');
 const UPD = require('./update');
 const WX = require('./weather');
+const TS = require('./textsize');
 const fs = require('fs'), fsp = fs.promises;
 
 // Keep the data folder stable (a packaged build named "Fantasy Live" would otherwise use a different one).
@@ -29,7 +30,7 @@ const PART = 'persist:espn';
 // leagueId 0 = no league yet: the welcome panel asks for it (CO-04). Versions before 1.1 defaulted to the owner's league and saved it only
 // when a setting was changed, so a user of such a version (a config.json without leagueId, or none but data files from an earlier run)
 // keeps LEGACY_LEAGUE; see loadCfg.
-const DEF = { leagueId: 0, season: 0, refresh: 1, espn_s2: '', swid: '', notify: true };   // season 0 = auto (current NFL season)
+const DEF = { leagueId: 0, season: 0, refresh: 1, espn_s2: '', swid: '', notify: true, textSize: 1 };   // season 0 = auto (current NFL season)
 const LEGACY_LEAGUE = 1330096;
 let cfg = { ...DEF };
 let win = null, loginWin = null, timer = null, busy = false, again = false, prevSnap = null, seq = 0, epoch = 0;
@@ -75,6 +76,7 @@ function cfgPatch(c) {
   if (Number.isInteger(teamId) && teamId >= 0) o.teamId = teamId;
   if (typeof refresh === 'number' && Number.isFinite(refresh)) o.refresh = Math.min(60, Math.max(1, Math.round(refresh)));
   if (typeof c.notify === 'boolean') o.notify = c.notify;
+  if (TS.valid(c.textSize) != null) o.textSize = TS.valid(c.textSize);   // AC-01: one of the five Text size steps (textsize.js)
   return o;
 }
 // Who "my team" is. An explicit pick is cfg.pick = { leagueId, season, swid, teamId } and counts only while the league, the effective
@@ -151,7 +153,7 @@ function loadCfg() {
   if (persist) saveCfg();
 }
 const appVersion = () => (typeof app.getVersion === 'function' ? app.getVersion() : require('./package.json').version);
-const pubCfg = () => ({ version: appVersion(), update: updC, leagueId: cfg.leagueId, season: seasonSetting, seasonEffective: cfg.season, teamId: pickTeam(stCache && stCache.v && stCache.v.teams && Object.fromEntries(stCache.v.teams.map(t => [t.id, 1]))), refresh: cfg.refresh, notify: cfg.notify });
+const pubCfg = () => ({ version: appVersion(), update: updC, leagueId: cfg.leagueId, season: seasonSetting, seasonEffective: cfg.season, teamId: pickTeam(stCache && stCache.v && stCache.v.teams && Object.fromEntries(stCache.v.teams.map(t => [t.id, 1]))), refresh: cfg.refresh, notify: cfg.notify, textSize: cfg.textSize });
 let cfgIO = Promise.resolve();
 // Atomic write: temp file, then rename over config.json; the previous good file is kept as config.json.bak first, without its cookie
 // fields (the backup is a fallback for settings and must never hold or bring back a sign-in).
@@ -2145,16 +2147,32 @@ function createWindow() {
     if (i.key === 'F11') { win.setFullScreen(!win.isFullScreen()); e.preventDefault(); }
     if (i.key === 'F5') { tick(true); e.preventDefault(); }
     if (i.key === 'F12') win.webContents.toggleDevTools();
+    // Ctrl / Cmd + "+", "-", "0": the Text size setting one step up, down, back to 100% (AC-01; Chromium's own page zoom is not used,
+    // the preload multiplies this factor into its window-width zoom)
+    const d = TS.keyDir(i, process.platform);
+    if (d != null) { setTextSize(TS.step(cfg.textSize, d)); e.preventDefault(); }
   });
 }
+// The Text size setting: saved in config.json and sent to the preload, which applies it (preload.js fitZoom).
+function setTextSize(v) {
+  if (TS.valid(v) == null) return;
+  if (v !== cfg.textSize) { cfg.textSize = v; saveCfg(); }
+  if (win && !win.isDestroyed()) win.webContents.send('textSize', cfg.textSize);
+}
 
-// The macOS menu: app (About, Hide, Quit), Edit (clipboard roles), View (refresh, full screen, developer tools), Window.
+// The macOS menu: app (About, Hide, Quit), Edit (clipboard roles), View (refresh, text size, full screen, developer tools), Window.
 function macMenu() {
   return [
     { role: 'appMenu' },
     { role: 'editMenu' },
     { label: 'View', submenu: [
       { label: 'Refresh', accelerator: 'CmdOrCtrl+R', click: () => { LOOPS.fa.go(); tick(true); } },
+      { type: 'separator' },
+      // the keys themselves are handled in before-input-event (which also stops the menu's own accelerator from firing twice)
+      { label: 'Larger Text', accelerator: 'CmdOrCtrl+Plus', click: () => setTextSize(TS.step(cfg.textSize, 1)) },
+      { label: 'Smaller Text', accelerator: 'CmdOrCtrl+-', click: () => setTextSize(TS.step(cfg.textSize, -1)) },
+      { label: 'Actual Text Size', accelerator: 'CmdOrCtrl+0', click: () => setTextSize(1) },
+      { type: 'separator' },
       { role: 'togglefullscreen' },
       { role: 'toggleDevTools' }
     ] },
@@ -2232,8 +2250,9 @@ else {
     });
     H('cfg:get', () => pubCfg());
     H('cfg:set', (_e, c) => {
-      const before = [cfg.leagueId, cfg.season];
+      const before = [cfg.leagueId, cfg.season, cfg.textSize];
       applyCfg(cfgPatch(c));
+      if (cfg.textSize !== before[2]) setTextSize(cfg.textSize);
       if (cfg.leagueId !== before[0] || cfg.season !== before[1]) resetLeagueData('league or season changed');
       saveCfg(); tick(true); return pubCfg();
     });

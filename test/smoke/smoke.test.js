@@ -210,7 +210,7 @@ test('FT-05: a rostered D/ST opened from the Free agents list shows the model an
 test('BR-02: lineup alerts are written from data and escaped', () => {
   const res = run([
     { send: 'snapshot-live.json', mut: `s.me.leftN = 1; s.me.S[0].g = { ...s.me.S[0].g, state: 'PRE' }; s.alerts = [{ lvl: 'red', kind: 'out', n: 'P. <img id=xssal src=x>', slot: '<b id=xssb>WR</b>' }, { lvl: 'warn"><img id=xsslvl src=x>', kind: 'swap', n: 'B. Bench', pts: 11, over: 'R. Back', overPts: 4, slot: 'FLEX', d: 7 }, { lvl: 'warn', kind: 'inj', n: 'T. End', inj: 'QUESTIONABLE' }, { lvl: 'warn', html: '<img id=xsshtml src=x>' }];` },
-    { text: { sel: '#h2h .lnal', includes: ['is OUT and in your lineup', 'Start B. Bench (11.0) over R. Back (4.0) at FLEX: +7.0', 'T. End is listed questionable', '<img id=xssal'] } },
+    { text: { sel: '#h2h .lnal', includes: ['is OUT and in your lineup: swap in someone who hasn\'t played yet', 'Start B. Bench (proj 11.0) over R. Back (proj 4.0) at FLEX: +7.0', 'T. End is listed questionable', '<img id=xssal'] } },
     { absent: '#xssal' }, { absent: '#xssb' }, { absent: '#xsslvl' }, { absent: '#xsshtml' },
     { count: { sel: '#h2h .lnal .al.red', min: 1 } },
     { absent: '#insights .al.red' },   // lineup advice is at the top of the Lineups card, not under "What you need"
@@ -612,7 +612,7 @@ test('SH-05: Kalshi\'s fantasy-points line always carries the Sleeper label, als
   const res = run([
     { send: 'snapshot-live.json' },
     { click: '#nMarket' },
-    { text: { sel: '#vMarket', includes: ['Not projected from markets', 'Kalshi pts (Sleeper PPR)'], notRe: 'lists[^:]*Fantasy pts' } }
+    { text: { sel: '#vMarket', includes: ['Not projected from markets', 'Fantasy pts* (Kalshi, Sleeper PPR)'], notRe: 'lists[^:]*Fantasy pts\\*?[,;:]' } }   // never the bare chip name in a list (AC-17)
   ]);
   expectClean(res);
 });
@@ -987,7 +987,7 @@ test('DS-10: large windows scale the page (1920 by 1.15, 2560 by 1.4), the heade
     { size: '2560x1440' },
     { eval: `Math.abs(innerWidth - 1829) <= 1` },
     { eval: `(() => { const h = document.getElementById('hero').offsetHeight; return h >= 140 && h <= 172; })()` },
-    { exists: 'body.cmd' },   // from 1800 CSS px the Matchup page is the three-column command center: the lineups column is narrower, rows keep their height
+    { exists: 'body.cmd' },   // from a 1955 px window (zoom.js cmdOn) the Matchup page is the three-column command center: the lineups column is narrower, rows keep their height
     { eval: `document.getElementById('w-h2h').getBoundingClientRect().width >= 540 && ${ROWS}.every(r => Math.abs(r.offsetHeight - 44) <= 1)` },
     { eval: HEADER_WHOLE },
     { eval: `Math.abs(document.querySelector('.top .brand').getBoundingClientRect().left - document.getElementById('hero').getBoundingClientRect().left) <= 2` }
@@ -1251,7 +1251,7 @@ test('Matchup page: lineups, what you need, game, props, standings; nothing is s
     if (document.getElementById('league')) bad.push('the league scoreboard card is back');
     if (!cmd) {
       if (!(y('w-h2h') < y('w-ins') && y('w-ins') < y('w-market') && y('w-market') < y('w-props') && y('w-props') < y('w-lg'))) bad.push('order: lineups, what you need, game, props, standings');
-      if (innerWidth >= 1800) bad.push('no command center at ' + innerWidth);
+      if (innerWidth * window.fl.zoomInfo().z >= 1955) bad.push('no command center at ' + innerWidth);
     } else {
       const L = document.getElementById('c-left').getBoundingClientRect(), R = document.getElementById('c-right').getBoundingClientRect(), H = r('hero');
       if (!(L.right <= R.left + 1 && R.right <= side.left + 1)) bad.push('the three columns overlap');
@@ -1264,7 +1264,7 @@ test('Matchup page: lineups, what you need, game, props, standings; nothing is s
     }
     return bad.length ? innerWidth + ' px: ' + bad.join('; ') : true; })()`;
   const steps = [{ eval: `(localStorage.setItem('fl.tour', '1'), true)` }];
-  for (const size of ['1280x720', '1920x1080', '2560x1440', '3440x1440']) for (const fx of ['snapshot-full.json', 'd-four-live.json']) steps.push({ size }, { send: fx }, { eval: OK }, { eval: `document.body.classList.contains('cmd') === (innerWidth >= 1800)` });
+  for (const size of ['1280x720', '1920x1080', '2560x1440', '3440x1440']) for (const fx of ['snapshot-full.json', 'd-four-live.json']) steps.push({ size }, { send: fx }, { eval: OK }, { eval: `document.body.classList.contains('cmd') === (innerWidth * window.fl.zoomInfo().z >= 1955)` });
   // the other tabs still scroll in the command center
   steps.push({ exists: 'body.cmd' }, { click: '#nSeason' }, { eval: `(() => { const c = document.getElementById('content'); return c.scrollHeight > c.clientHeight ? getComputedStyle(c).overflowY === 'auto' : true; })()` }, { click: '#nMatch' });
   expectClean(run(steps));
@@ -1291,7 +1291,7 @@ test('game day: who swings it, the red-zone strip, the win-chance move on a feed
     { eval: `document.querySelector('#rz .rzr').dataset.gid === String(${'`'}401990001${'`'})` },
     // the feed item with a reading on both sides shows ESPN's win chance before and after; the others show nothing
     { count: { sel: '#feed .fwp', min: 1, max: 1 } },
-    { text: { sel: '#feed .fwp', re: 'WIN\\s*50% → 58%' } },
+    { text: { sel: '#feed .fwp', re: 'ESPN WIN\\s*50% → 58%' } },   // whose win chance it is, on screen (AC-17)
     { eval: `/ESPN's win chance for you before and after/.test(document.querySelector('#feed .fwp').title)` },
     // both markets live and two-sided: one headline row, each venue still on its own row
     { text: { sel: '#games .gc.live .mk', includes: ['Markets', 'Kalshi', 'Polymarket', 'ESPN'] } },

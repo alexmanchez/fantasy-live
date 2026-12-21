@@ -125,7 +125,7 @@ test('RG-01: "Reset widget layout" puts a dragged widget back in its default col
     dst.scrollIntoView({ block: 'center' }); const b = dst.getBoundingClientRect(), x = b.left + b.width / 2, y = Math.min(Math.max(b.top + 40, 120), innerHeight - 120);
     ev('pointermove', x, y); ev('pointermove', x, y + 2); ev('pointerup', x, y + 2); return true; })()`;
   expectClean(run([
-    // the two widget columns exist side by side in the command center (from 1800 CSS px; a 2200 px window is 1913 after the page zoom)
+    // the two widget columns exist side by side in the command center (from a 1955 px window, zoom.js cmdOn; a 2200 px window is 1913 CSS px after the page zoom)
     { eval: `(localStorage.setItem('fl.tour', '1'), true)` }, { size: '2200x1100' },
     { send: 'snapshot-full.json' },
     { eval: `document.getElementById('w-lg').parentElement.id`, want: 'c-left' },

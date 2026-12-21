@@ -24,6 +24,11 @@ const acctHtml = (signedIn, confirm) => confirm
   : signedIn ? `<span class="st"><i class="dot ok"></i>Signed in</span><button id="sOut">Sign out</button>`
     : `<span class="st"><i class="dot"></i>Not signed in</span><button id="sIn" class="primary">Sign in</button>`;
 
+// Text size (AC-01): multiplies into the automatic zoom of large windows (preload.js); saved by the main process (textsize.js), which also
+// takes Ctrl / Cmd + "+", "-" and "0".
+const TEXT_SIZES = [0.9, 1, 1.15, 1.3, 1.5];
+const zoomKeys = /Mac/.test(navigator.platform || '') ? 'Cmd + and Cmd − change it from anywhere, Cmd 0 goes back to 100%.' : 'Ctrl + and Ctrl − change it from anywhere, Ctrl 0 goes back to 100%.';
+
 // A newer release on GitHub (snap.update / cfg:get update, checked by the main process): a small dot and link in the top bar and one
 // line in Settings. Both open the release page through the `open` IPC; nothing is downloaded or installed (RL-04, CO-16).
 const updLine = u => u && u.v ? `Version ${esc(u.v)} is available. <button class="link" data-upd="1">Open the release page</button>` : 'You have the latest version.';
@@ -57,7 +62,9 @@ export async function openSettings(focusId) {
       <label for="sTeam">Your team</label><select id="sTeam" aria-describedby="sTeamH">${teamOpts(false)}</select><div id="sTeamH" class="hint">${teamHint(false)}</div></section>
     <section class="sg" aria-labelledby="sgN"><h3 id="sgN">Alerts</h3><div class="ck"><input type="checkbox" id="sNot"${c.notify ? ' checked' : ''}><label for="sNot">Desktop alerts for big plays and lead changes</label></div><div class="ck"><input type="checkbox" id="sRz"${rzSoundOn() ? ' checked' : ''}><label for="sRz">Play a short sound when one of your games enters the red zone</label></div></section>
     <section class="sg" aria-labelledby="sgD"><h3 id="sgD">Display</h3>
-      <label for="sCeleb">Touchdown celebrations</label><select id="sCeleb">${cOpt('all', 'All plays')}${cOpt('mine', 'My players only')}${cOpt('off', 'Off')}</select>
+      <label for="sText">Text size</label><select id="sText" aria-describedby="sTextH">${TEXT_SIZES.map(v => `<option value="${v}"${Math.abs(v - (c.textSize || 1)) < 1e-9 ? ' selected' : ''}>${Math.round(v * 100)}%</option>`).join('')}</select>
+      <div id="sTextH" class="hint">${zoomKeys}</div>
+      <label for="sCeleb">Touchdown celebrations</label><select id="sCeleb">${cOpt('all', 'Both teams')}${cOpt('mine', 'Mine only')}${cOpt('off', 'Off')}</select>
       <div class="ck"><input type="checkbox" id="sMotion"${motionPref() ? ' checked' : ''}><label for="sMotion">Reduce motion: no scrolling ticker, no animations</label></div>
       <div class="ck"><input type="checkbox" id="sTicker"${tickerOn() ? ' checked' : ''}><label for="sTicker">Show the Big Plays ticker</label></div>
       <div class="srow" id="sLayRow" style="margin-top:10px">${layHtml(false)}</div>
@@ -83,6 +90,7 @@ export async function openSettings(focusId) {
     if (teamTouched && Number($('sTeam').value) !== c.teamId) patch.teamId = Number($('sTeam').value);
     if (leagueChanged()) patch.teamId = 0;                  // the old league's team id means nothing in the new league
     if ($('sNot').checked !== !!c.notify) patch.notify = $('sNot').checked;
+    if (Number($('sText').value) !== (c.textSize || 1)) patch.textSize = Number($('sText').value);
     setRzSound($('sRz').checked); setCelebMode($('sCeleb').value); setMotionPref($('sMotion').checked); setTickerOn($('sTicker').checked);
     if (Object.keys(patch).length) await window.fl.setCfg(patch);
     close();

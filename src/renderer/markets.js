@@ -36,19 +36,21 @@ export const chanceTxt = o => { const q = fairOf(o); return q.p == null ? '–' 
 // and its ladder row can not disagree. Kalshi's baseline (chgBase 'prevClose') is its price of 24 hours ago. The chip's suffix is the short
 // baseline ("▲3 24h", it fits a game card column); its popover and the chip's title say it in full.
 // A Kalshi prop whose game has started is measured against its price at kickoff instead (chgBase 'kickoff', mktprice.pickProps).
-const CHG_BASE = { prevClose: ['24 hours ago', '24h', 'The change in points vs the price of 24 hours ago'], '1h': ['1 hour ago', '1h', 'The change in points in the last hour'],
-  kickoff: ['kickoff', 'vs kickoff', 'The change in points since kickoff'] };
+// A price change is in cents (percentage points of the price), never "points": in this app points are fantasy points (AC-03).
+const CHG_BASE = { prevClose: ['24 hours ago', '24h', 'The change in cents vs the price of 24 hours ago'], '1h': ['1 hour ago', '1h', 'The change in cents in the last hour'],
+  kickoff: ['kickoff', 'vs kickoff', 'The change in cents since kickoff'] };
 // The words for a prop ladder's Change column: [short label, tooltip]. One baseline per ladder: its Kalshi rungs all carry the same chgBase.
-export const chgCol = it => (((it && it.ladder) || []).some(r => r.chgBase === 'kickoff') ? ['vs kickoff', 'Change in points since kickoff (Kalshi\'s price in the last minutes before the game started). A line with no price at kickoff shows none.']
-  : ['24h', 'Change in points vs 24 hours ago. Once the game starts this becomes the change since kickoff.']);
+export const chgCol = it => (((it && it.ladder) || []).some(r => r.chgBase === 'kickoff') ? ['vs kickoff', 'Change in cents since kickoff (Kalshi\'s price in the last minutes before the game started). A line with no price at kickoff shows none.']
+  : ['24h', 'Change in cents vs 24 hours ago. Once the game starts this becomes the change since kickoff.']);
 const CHG_KIND = { quote: ' (midpoint vs midpoint)', trade: ' (last trade vs last trade)' };
 export function chgPts(o) { return o ? chgRound(o.chg) : null; }
 export function chgH(o, opt = {}) {
   if (opt.off) return '';
   const d = chgPts(o), b = CHG_BASE[(o && o.chgBase) || opt.base || 'prevClose'] || CHG_BASE.prevClose;
   if (d == null || d === 0) return `<span class="chg mut" title="${d === 0 ? 'No change' : 'No baseline to compare with'} vs ${b[0]}">–</span>`;
-  const t = `${d > 0 ? '+' : '−'}${Math.abs(d)} pts vs ${b[0]}${CHG_KIND[o.chgKind] || ''}`;
-  return `<span class="chg ${d > 0 ? 'up' : 'dn'}" title="${t}">${d > 0 ? '▲' : '▼'}${Math.abs(d)}${opt.sfx ? termH(b[1], b[2], 'cb') : ''}</span>`;
+  const t = `${d > 0 ? '+' : '−'}${Math.abs(d)}¢ vs ${b[0]}${CHG_KIND[o.chgKind] || ''}`;
+  // a screen reader hears "up 3 cents vs kickoff" instead of "black up-pointing triangle 3" run into the suffix (AC-13)
+  return `<span class="chg ${d > 0 ? 'up' : 'dn'}" title="${t}"><span aria-hidden="true">${d > 0 ? '▲' : '▼'}${Math.abs(d)}</span><span class="vh">${d > 0 ? 'up' : 'down'} ${Math.abs(d)} cents vs ${b[0]}</span>${opt.sfx ? termH(b[1], b[2], 'cb') : ''}</span>`;
 }
 export const chgName = o => (CHG_BASE[o && o.chgBase] || CHG_BASE.prevClose)[0];
 // Tradeable prices are asks in cents: Yes ask is the book's ask; No ask is the No book's ask (1 minus the Yes bid). No ask or no bid: none.
@@ -71,7 +73,7 @@ export function volH(o) {
   if (!fin(v)) return '–';
   return (o.volUnit || 'contracts') === 'usd' ? money(v) : cnt(v) + ' contracts';
 }
-export const SLEEPER_LBL = 'Kalshi pts (Sleeper PPR)', SLEEPER_TIP = "Kalshi settles this on Sleeper full-PPR scoring, not your league's";
+export const SLEEPER_LBL = 'Fantasy pts* (Kalshi, Sleeper PPR)', SLEEPER_TIP = "Kalshi settles this on Sleeper full-PPR scoring, not your league's";
 // the short name of that line on a prop chip; the asterisk's footnote is under the Props card (props.js)
 export const SLEEPER_CHIP = 'Fantasy pts*', SLEEPER_NOTE = "* Kalshi's line, Sleeper PPR scoring, not your league's.";
 export const isSleeper = it => !!it && (it.scoring === 'sleeper-ppr' || it.ser === 'KXNFLFFPTS');   // the series itself is Sleeper-scored, whatever the snapshot's age
@@ -240,6 +242,7 @@ if (typeof document !== 'undefined') {
 
 /* ---------- market chart modal (any Kalshi market, with the prop's full ladder beside the chart) ---------- */
 let openTok = 0;
+export const MH_RETRY_MS = 10000;
 function ladderOf(tk) {
   for (const arr of Object.values((S && S.propsById) || {})) for (const it of arr) if ((it.ladder || []).some(r => r.ticker === tk)) return it;
   return null;
@@ -257,7 +260,7 @@ function modalHead() {
   const { first, since, lb } = mHist, it = ladderOf(mtk), rung = it && it.ladder.find(r => r.ticker === mtk);
   const off = settledRung(rung), fp = rung ? fairOf(rung).p : lb[1], d = fp == null ? null : chgRound(fp - first);
   const bid = rung && fin(rung.bid) ? rung.bid : fin(lb[2]) ? lb[2] : null, ask = rung && fin(rung.ask) ? rung.ask : fin(lb[3]) ? lb[3] : null;
-  const dh = d === 0 ? `<span class="chg mut" title="No change since ${esc(since)}">–</span>` : d == null ? '' : `<span class="chg ${d > 0 ? 'up' : 'dn'}" title="${d > 0 ? '+' : '−'}${Math.abs(d)} pts since ${esc(since)}">${d > 0 ? '▲' : '▼'}${Math.abs(d)}</span>`;
+  const dh = d === 0 ? `<span class="chg mut" title="No change since ${esc(since)}">–</span>` : d == null ? '' : `<span class="chg ${d > 0 ? 'up' : 'dn'}" title="${d > 0 ? '+' : '−'}${Math.abs(d)}¢ since ${esc(since)}">${d > 0 ? '▲' : '▼'}${Math.abs(d)}</span>`;
   return `<div class="it"><span class="k"><i style="background:var(--mkt)"></i>Yes chance</span><span class="v cmk">${rung ? chanceH(rung) : pct(fp)}${off || d == null ? '' : `<span class="d">${dh}</span><span class="mut sm" style="margin-left:6px">since ${esc(since)}</span>`}</span></div>${bid != null && ask != null ? `<div class="it"><span class="k">Bid / Ask</span><span class="v" style="font-size:22px">${Math.round(bid * 100)}¢ / ${Math.round(ask * 100)}¢</span></div>` : ''}`;
 }
 export function refreshModal() {
@@ -272,11 +275,18 @@ export async function openMarket(ticker, label) {
   mtk = ticker; mHist = null;
   const dlg = openDialog(`<div class="dlg wide"><div class="dlg-h"><h2 id="mTitle">${esc(label || ticker)}</h2><button id="mClose">Close</button></div><div class="mut sm" style="margin:4px 0 10px">Kalshi price history <details class="mdet"><summary>Details</summary>Market id: ${esc(ticker)}</details></div><div id="mcv"><div class="mut">Loading price history…</div></div><div id="mlad">${item ? ladderTable(item, ticker) : ''}</div></div>`, { labelledBy: 'mTitle', onClose: () => { openTok++; mtk = null; mHist = null; delete charts.modal; delete hover.modal; } });
   $('mClose').onclick = () => dlg.close();
-  let h = [];
-  try { h = (await window.fl.mhist(ticker)) || []; } catch { h = null; }
+  const load = async () => { try { return (await window.fl.mhist(ticker)) || []; } catch { return null; } };
+  let h = await load();
   // a newer open, a close, or something else using the modal: this answer is not for what is on screen
-  const el = $('mcv'); if (tok !== openTok || !el) return;
-  if (h === null) { setH(el, '<div class="mut">Could not load the price history. Close and open it again to retry.</div>'); return; }
+  let el = $('mcv'); if (tok !== openTok || !el) return;
+  // no history: say so and ask once more 10 s later while the chart is still open (the app recovers by itself, no retry step; AC-18)
+  if (h === null || (h.error && !Array.isArray(h))) {
+    setH(el, '<div class="mut">Price history isn\'t available right now. It will show here when Kalshi answers.</div>');
+    await new Promise(r => setTimeout(r, MH_RETRY_MS));
+    if (tok !== openTok) return;
+    h = await load(); el = $('mcv');
+    if (tok !== openTok || !el || h === null || (h.error && !Array.isArray(h))) return;
+  }
   const pts = (Array.isArray(h) ? h : []).filter(x => x && fin(x[0]) && fin(x[1]));
   if (pts.length < 2) { setH(el, '<div class="mut">Not enough trading history yet for this line.</div>'); return; }
   const last = pts[pts.length - 1][1], first = pts[0][1];

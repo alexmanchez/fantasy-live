@@ -23,7 +23,8 @@ let blocked = 0;
 
 const now = Date.now();
 const series = (n, f) => Array.from({ length: n }, (_, i) => [now - (n - i) * 120000, f(i)]);
-const cfg = { leagueId: 1330096, season: 2026, teamId: 9, refresh: 20, espn_s2: '', swid: '', notify: false };
+const cfg = { leagueId: 1330096, season: 2026, teamId: 9, refresh: 20, espn_s2: '', swid: '', notify: false, textSize: 1 };
+let W = null;   // the window, for the channels the main process sends on its own (textSize)
 // like the app, opening a free agent (IPC faopen) adds him to the following snapshots as faPlayer, with his props
 const fa = { open: null, last: null, win: null }, FAP = JSON.parse(fs.readFileSync(path.join(FIX, 'fa-players.json'), 'utf8'));
 // s.faGone (set by a plan's mut): the open player has left the list, the app then sends { id, gone: true }; s.rosteredDst: that roster id gets the fixture's D/ST page data
@@ -43,7 +44,8 @@ const canned = {
   player: id => ({ id, name: 'Smoke Player', jersey: '#11', pos: 'Wide Receiver', posAb: 'WR', team: 'Mock Team', teamAb: 'MCK', color: '#0b2265', height: `6' 1"`, weight: '200 lbs', age: 27, status: 'Active', stats: [], statsTitle: '2026 Regular Season Stats' }),
   history: () => ({ kalshi: { away: series(20, i => 0.45 + 0.1 * Math.sin(i / 4)), home: series(20, i => 0.55 - 0.1 * Math.sin(i / 4)) }, pm: { away: [], home: [] } }),
   'cfg:get': () => ({ ...cfg }),
-  'cfg:set': c => { Object.assign(cfg, c); return { ...cfg }; }
+  // like main.js: a new Text size is sent back to the preload, which applies it
+  'cfg:set': c => { Object.assign(cfg, c); if ('textSize' in c && W) W.webContents.send('textSize', c.textSize); return { ...cfg }; }
 };
 // a plan step { fail: ['gamelog', 'player'] } makes those channels answer with an error until a later { fail: [] }; calls counts each channel's calls
 const failing = new Set(), calls = {};
@@ -53,6 +55,17 @@ const js = (win, code) => win.webContents.executeJavaScript(code, true);
 const exists = s => `!!document.querySelector(${JSON.stringify(s)})`;
 const textOf = s => `(() => { const e = document.querySelector(${JSON.stringify(s)}); return e ? e.innerText : null; })()`;
 const themeNow = `(document.documentElement.dataset.theme === 'light' ? 'light' : 'dark')`;
+
+// a real key press (CDP Input.dispatchKeyEvent): rawKeyDown, char for Enter / Space, keyUp
+const VK = { Tab: 9, Escape: 27, Enter: 13, ' ': 32, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Home: 36, End: 35 };
+async function press(win, k, shift) {
+  const d = win.webContents.debugger; if (!d.isAttached()) d.attach('1.3');
+  const base = { key: k, code: k === ' ' ? 'Space' : k, windowsVirtualKeyCode: VK[k], modifiers: shift ? 8 : 0 };
+  await d.sendCommand('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...base });
+  if (k === 'Enter' || k === ' ') await d.sendCommand('Input.dispatchKeyEvent', { type: 'char', text: k === 'Enter' ? '\r' : ' ', ...base });
+  await d.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
+  await sleep(30);
+}
 
 // poll a condition for up to 4 s
 async function poll(fn, ms = 4000) {
@@ -82,6 +95,40 @@ async function step(win, st) {
     return null;
   }
   if (st.wait) { await sleep(st.wait); return null; }
+  // a real mouse event (CDP): { mouse: { type: 'pressed' | 'moved' | 'released', sel, at: 'center' | 'bottom' } }, 'bottom' = 20 px above the
+  // element's bottom edge, at its centre line
+  if (st.mouse) {
+    const m = st.mouse, p = await js(win, `(() => { const e = document.querySelector(${JSON.stringify(m.sel)}); if (!e) return null; const r = e.getBoundingClientRect(); return [r.left + r.width / 2, ${JSON.stringify(m.at)} === 'bottom' ? r.bottom - 20 : r.top + Math.min(r.height / 2, 12)]; })()`);   // CDP takes the page's CSS pixels
+    if (!p) return `mouse: no element ${m.sel}`;
+    const d = win.webContents.debugger; if (!d.isAttached()) d.attach('1.3');
+    await d.sendCommand('Input.dispatchMouseEvent', { type: 'mouse' + m.type[0].toUpperCase() + m.type.slice(1), x: p[0], y: p[1], button: 'left', buttons: m.type === 'released' ? 0 : 1, clickCount: 1 });
+    await sleep(60); return null;
+  }
+  if (st.ipc) { win.webContents.send(st.ipc[0], st.ipc[1]); await sleep(250); return null; }   // a message the main process sends on its own
+  // real key presses through the DevTools protocol (the way a keyboard reaches the page): { key: 'Tab', shift, n }; Enter / Space also type
+  if (st.key) { for (let i = 0; i < (st.n || 1); i++) await press(win, st.key, st.shift); await sleep(60); return null; }
+  // one lap of the Tab key from the top of the page: { lap: { max, reach: [selector…], order: [selector…], within: { selector: n } } } presses
+  // Tab until the first stop comes round again and fails when it took more than `max` presses, when a `reach` selector was never focused,
+  // when the `order` selectors were not first focused in that order, or when a `within` selector (also listed in reach) came later than
+  // press n. window.__lap is the number of stops.
+  if (st.lap) {
+    const sels = [...(st.lap.reach || []), ...(st.lap.order || [])];
+    await js(win, `window.scrollTo(0, 0); window.__top(); window.__lapIds = new WeakMap(); window.__lapN = 0; true`);
+    const seq = [], hits = sels.map(() => -1);
+    for (let i = 0; i < 400; i++) {
+      await press(win, 'Tab');
+      const r = await js(win, `(() => { const e = document.activeElement; if (!e || e === document.body) return { id: 0, m: [] }; if (!window.__lapIds.has(e)) window.__lapIds.set(e, ++window.__lapN); return { id: window.__lapIds.get(e), m: ${JSON.stringify(sels)}.map(s => e.matches(s)) }; })()`);
+      if (i > 0 && r.id === seq[0]) break;
+      seq.push(r.id); r.m.forEach((x, j) => { if (x && hits[j] < 0) hits[j] = seq.length; });
+    }
+    await js(win, `window.__lap = ${seq.length}; true`);
+    const msgs = [], nR = (st.lap.reach || []).length;
+    if (st.lap.max && seq.length > st.lap.max) msgs.push(`lap: ${seq.length} Tab stops, wanted at most ${st.lap.max}`);
+    (st.lap.reach || []).forEach((sel, j) => { if (hits[j] < 0) msgs.push(`lap: never reached ${sel}`); });
+    if (st.lap.order) { const ix = st.lap.order.map((_, j) => hits[nR + j]); if (ix.some((x, i) => x < 0 || (i && x <= ix[i - 1]))) msgs.push(`lap: order ${JSON.stringify(st.lap.order)} at ${ix.join(',')}`); }
+    if (st.lap.within) for (const [sel, n] of Object.entries(st.lap.within)) { const j = sels.indexOf(sel); if (j < 0 || hits[j] < 0 || hits[j] > n) msgs.push(`lap: ${sel} at Tab ${hits[j]}, wanted within ${n}`); }
+    return msgs.length ? msgs.join('; ') : null;
+  }
   if (st.fail) { failing.clear(); for (const ch of st.fail) failing.add(ch); return null; }
   if (st.calls) { const got = calls[st.calls.ch] || 0; return got === st.calls.n ? null : `${st.calls.ch}: ${got} calls, wanted ${st.calls.n}`; }
   if (st.size) {   // resize the window's content area to "WxH" (the page zoom of large windows follows, see preload.js)
@@ -138,7 +185,7 @@ async function step(win, st) {
 app.whenReady().then(async () => {
   const win = new BrowserWindow({ width: 1500, height: 940, show: false, backgroundColor: '#0a0b0d',
     webPreferences: { preload: path.join(ROOT, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } });
-  win.setMenuBarVisibility(false);
+  win.setMenuBarVisibility(false); W = win;
   win.webContents.session.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (_d, cb) => { blocked++; cb({ cancel: true }); });
   win.webContents.on('console-message', (...a) => {
     // Electron 45 still passes the positional args (event, level, message, line, sourceId; level 3 is error); from 47 only the event object, read here too
@@ -152,6 +199,8 @@ app.whenReady().then(async () => {
   win.loadFile(path.join(ROOT, 'index.html'));
   await loaded;
   await sleep(200);
+  // window.__top(): puts the Tab starting point at the top of the page (blur() alone keeps it where focus was)
+  await js(win, `window.__top = () => { const t = document.createElement('span'); t.tabIndex = -1; document.body.prepend(t); t.focus(); t.addEventListener('blur', () => t.remove(), { once: true }); window.scrollTo(0, 0); return true; }; true`);
 
   for (const st of plan.steps) {
     try {

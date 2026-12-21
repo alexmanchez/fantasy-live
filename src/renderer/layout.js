@@ -113,6 +113,12 @@ function cancelDrag() {
   DRAG.on = false; DRAG.el = DRAG.ph = DRAG.ghost = DRAG.pending = DRAG.home = null;
 }
 
+function scrollerAt(e) {
+  if (!document.body.classList.contains('cmd')) return window;
+  const col = DRAG.kind === 'game' ? $('games').closest('.wcol') : document.elementsFromPoint(e.clientX, e.clientY).map(x => x.closest && x.closest('.wcol')).find(Boolean);
+  return col && col.scrollHeight > col.clientHeight + 1 ? col : window;
+}
+
 export function initLayout() {
   document.addEventListener('pointerdown', e => {
     if (e.button !== 0) return;
@@ -139,10 +145,12 @@ export function initLayout() {
       const a = afterEl(col, e.clientY, ':scope > .wdg');
       if (ph.parentElement !== col || (a && ph.nextSibling !== a) || (!a && col.lastElementChild !== ph)) flip(col, ':scope > .wdg', () => { if (a) col.insertBefore(ph, a); else col.appendChild(ph); });
     }
-    // auto-scroll near the window edges
+    // auto-scroll near the edges: of the window, or in the command center (where the columns scroll and the page does not) of the column
+    // under the pointer, so a widget can be dragged to a part of a column that is off screen (RG-10)
     clearInterval(scrollTimer);
-    const edge = 70, v = e.clientY < edge ? -14 : e.clientY > window.innerHeight - edge ? 14 : 0;
-    if (v) scrollTimer = setInterval(() => window.scrollBy(0, v), 16);
+    const sc = scrollerAt(e), r = sc === window ? { top: 0, bottom: window.innerHeight } : sc.getBoundingClientRect();
+    const edge = 70, v = e.clientY < r.top + edge ? -14 : e.clientY > r.bottom - edge ? 14 : 0;
+    if (v) scrollTimer = setInterval(() => sc.scrollBy(0, v), 16);
   });
   document.addEventListener('pointerup', endDrag);
   document.addEventListener('pointercancel', endDrag);

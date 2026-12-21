@@ -43,7 +43,7 @@ body.cmd .mk-side{top:12px}
 .pb-g{font-size:var(--fs-2)}
 .pb-st{display:inline-block;margin-right:6px;padding:1px 6px;border-radius:5px;font-size:var(--fs-over);font-weight:700;letter-spacing:.04em;text-transform:uppercase;vertical-align:1px}
 .pb-st.st-live{background:var(--live-bg);color:var(--live)}
-.pb-st.st-field{background:var(--warn-bg);color:var(--warn)}
+.pb-st.st-field{background:var(--field-bg);color:var(--field)}
 .pb-st.st-rz{background:var(--rz-bg);color:var(--alert-tx)}
 .pb-st.st-out{background:var(--alert-bg);color:var(--alert-tx)}
 .pb-pts .pts{font-size:18px}
