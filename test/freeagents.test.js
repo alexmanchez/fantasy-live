@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const FA = require('../freeagents');
+const WXM = require('../weather');
 const DST = require('../dstproj');
 const MP = require('../mktproj');
 
@@ -138,7 +139,7 @@ test('view: market projection where Kalshi ladders allow it, ESPN otherwise, eac
   assert.strictEqual(a.src, 'market'); assert.strictEqual(a.best, a.mkt.mean); assert.ok(a.mkt.p10 < a.mkt.mean && a.mkt.mean < a.mkt.p90);
   assert.deepStrictEqual(a.mkt.cov.sort(), ['Catches', 'Rec yds']); assert.strictEqual(a.mkt.asOf, 1000); assert.strictEqual(a.mkt.det, undefined);
   assert.strictEqual(a.ff, undefined, 'Kalshi\'s Sleeper-scored line is not a row field: it is one of his prop ladders, labelled as Sleeper\'s');
-  assert.strictEqual(a.kickTs, undefined);
+  assert.strictEqual(a.kickTs, 1, 'AM-02: a row carries its kickoff time, so the accuracy log can tell a stale reading');
   assert.strictEqual(by['Player B'].src, 'espn'); assert.strictEqual(by['Player B'].best, 6); assert.strictEqual(by['Player B'].mkt, undefined);
   assert.strictEqual(by['Player C'].src, 'espn');   // kicker
   assert.strictEqual(by['Player D'].src, 'final'); assert.strictEqual(by['Player D'].best, 14.2);
@@ -385,6 +386,46 @@ test('CO-13: positions and player-pool requests follow the league\'s lineup slot
   assert.strictEqual(FA.requests(null).length, 6);
   assert.deepStrictEqual(FA.requests({ 0: 1, 2: 2, 4: 2, 6: 1, 16: 0, 17: 0 }).map(q => q.slots[0]), [0, 2, 4, 6]);
   const dst = FA.requests({ 16: 1 }); assert.deepStrictEqual(dst, [{ slots: [16], limit: 40, avail: false }]);
+});
+
+test('TB-01: "vs your starter" is measured against my best lineup, bench included, and names who would be pushed out', () => {
+  // my RB starter is on bye; my bench RB (14.8) takes his slot before any free agent, and my bench WR (18.5) beats my WR starter (13.5)
+  const starters = [{ id: 1, n: 'S. Bye', pid: 2, slot: 2, slotName: 'RB', state: 'BYE', val: 0 }, { id: 2, n: 'S. Wr', pid: 3, slot: 4, slotName: 'WR', state: 'PRE', val: 13.5 },
+    { id: 3, n: 'S. Flex', pid: 2, slot: 23, slotName: 'FLEX', state: 'PRE', val: 11 }];
+  const bench = [{ id: 4, n: 'B. Rb', pid: 2, state: 'PRE', val: 14.8, el: [2, 23] }, { id: 5, n: 'B. Wr', pid: 3, state: 'PRE', val: 18.5, el: [4, 23] }, { id: 6, n: 'B. Out', pid: 3, state: 'PRE', val: 30, out: true, el: [4, 23] },
+    { id: 7, n: 'B. Live', pid: 3, state: 'LIVE', val: 25, el: [4, 23] }];
+  const fa = parse([entry(51, 'Player R', 2, 1, { proj: 13 }), entry(52, 'Player W', 3, 1, { proj: 12 }), entry(53, 'Player X', 3, 1, { proj: 16 })]);
+  const by = Object.fromEntries(viewOf(fa, { starters, bench }).rows.map(x => [x.full, x]));
+  // best lineup: B. Wr 18.5, B. Rb 14.8, S. Wr 13.5 (S. Flex 11 and the bye starter sit); the weakest of it is S. Wr at 13.5
+  assert.deepStrictEqual(by['Player R'].up, { d: -0.5, n: 'S. Wr', slot: 'WR', val: 13.5 }, 'a 13-point RB would not start: my bench RB fills the bye slot first');
+  assert.deepStrictEqual(by['Player W'].up, { d: -1.5, n: 'S. Wr', slot: 'WR', val: 13.5 });
+  assert.deepStrictEqual(by['Player X'].up, { d: 2.5, n: 'S. Wr', slot: 'WR', val: 13.5 });
+  // without the bench (the old rule) the RB would have been "+13.0 over S. Bye (bye)"
+  assert.deepStrictEqual(viewOf(fa, { starters }).rows.find(x => x.full === 'Player R').up, { d: 13, n: 'S. Bye', slot: 'RB', val: 0, bye: true });
+  // the one pushed out can be a bench player who belongs in the best lineup: named by the slot he would fill
+  const st2 = [{ id: 1, n: 'S. Bye', pid: 2, slot: 2, slotName: 'RB', state: 'BYE', val: 0 }];
+  const up2 = viewOf(parse([entry(51, 'Player R', 2, 1, { proj: 15 })]), { starters: st2, bench: [bench[0]] }).rows[0].up;
+  assert.deepStrictEqual(up2, { d: 0.2, n: 'B. Rb', slot: 'RB', val: 14.8, bench: true });
+});
+
+test('TQ-03: bye starter with nobody to fill in counts 0; a live starter is never the comparison; weather on both ESPN sides; rostered rows get none', () => {
+  const starters = [{ id: 1, n: 'S. Bye', pid: 3, slot: 4, slotName: 'WR', state: 'BYE', val: 0 }, { id: 2, n: 'S. Live', pid: 3, slot: 4, slotName: 'WR', state: 'LIVE', val: 1 }];
+  const v = viewOf(parse([entry(52, 'Player W', 3, 1, { proj: 12 }), entry(55, 'Player T', 3, 1, { proj: 20, onTeamId: 3, status: 'ONTEAM' })]), { starters });
+  const w = v.rows.find(x => x.full === 'Player W');
+  assert.deepStrictEqual(w.up, { d: 12, n: 'S. Bye', slot: 'WR', val: 0, bye: true }, 'V2: the bye starter counts 0, and V5: the live starter (worth 1) is never chosen');
+  // only a live starter in the slot: nothing to compare with
+  assert.strictEqual(viewOf(parse([entry(52, 'Player W', 3, 1, { proj: 12 })]), { starters: [starters[1]] }).rows[0].up, undefined);
+  // V6: a player already on a roster (status T) is never offered
+  const t = FA.view(ctxOf(parse([entry(-16002, 'Bbb D/ST', 16, 2, { prStats: PR, onTeamId: 3 })]), { starters: [{ id: 9, n: 'My D/ST', pid: 16, slot: 16, slotName: 'D/ST', state: 'PRE', val: 1 }] })).dst[0];
+  assert.strictEqual(t.status, 'T'); assert.strictEqual(t.up, undefined);
+  // V4: with material weather, an ESPN-only comparison uses the weather-adjusted ESPN number on both sides
+  const pr = { stats: { 42: 45, 53: 4, 25: 0, 43: 0.3 } };
+  const wxOf = g => (g.gid === 'g1' ? { roof: 'open', k: ['wind'], wind: 25 } : null);
+  const mineSt = [{ id: 11, n: 'P. A', pid: 3, slot: 4, slotName: 'WR', state: 'PRE', calc: { full: 'Player A', pos: 'WR', out: false, act: 0, proj: 10, slot: 4, a: null, pr: MP.pickStats(pr), g: G[1] } }];
+  const z = viewOf(parse([entry(41, 'Player Z', 3, 1, { proj: 8 })]), { starters: mineSt, wxOf }).rows[0];
+  const m = WXM.mult('WR', wxOf(G[1])).m;
+  assert.ok(m < 1 && z.wx, 'the wind factor applies to the ESPN-only free agent');
+  assert.deepStrictEqual(z.up, { d: Math.round((8 * m - 10 * m) * 10) / 10, n: 'P. A', slot: 'WR', val: Math.round(10 * m * 10) / 10, espn: true });
 });
 
 test('FT-02: my starters are valued inside the view, by the engine and ladders the free agents get', () => {

@@ -37,7 +37,7 @@
 //     rung.asOf / item.asOf: ms timestamp of the last successful read of that prop series (null when unknown); a failed refresh keeps the old rows and their old asOf.
 //     item.main prefers a tight 'mid' rung (not wide) closest to 50%; a wide or non-mid rung is only chosen when no tight one exists.
 //   player.mkt (mktproj): + p10, p90, quality ('good'|'thin'), coverage [{key,label,src:'market'|'espn',n,nWide,reason}], asOf.
-//     coverage entries also carry strikes (distinct strikes that identify the stat); a count stat fitted from a single tight "1+" rung has n 1
+//     coverage n = distinct informative strikes behind the stat (AM-09); a count stat fitted from a single tight "1+" rung has n 1
 //     and makes quality 'thin'. A ladder that does not bracket the bulk of the distribution is 'thin' too (tails use the fitted family).
 //     December 2026: + tdOnly (only touchdown ladders were fitted) and mktShare (share of the points still to come that the market prices); either
 //     tdOnly or mktShare < 0.5 makes quality 'thin'. mean is exact (remainder + each fitted distribution's mean), not a simulation average. p10/p90

@@ -48,19 +48,27 @@ export function mktSwapText(a) {
   return `The market projects <b>${esc(a.n)}</b> (${num(a.pts)}) above <b>${esc(a.over)}</b> (${num(a.overPts)})${a.slot ? ` at ${esc(a.slot)}` : ''}: +${num(a.d)}.${espn} Market-implied projections, not a guarantee; neither has kicked off.`;
 }
 
-// The season scorecard: how often the market number was closer to the points scored than ESPN's.
-const MIN_N = 20, MIN_FLAG = 8;
+// The season scorecard: how often the market number was closer to the points scored than ESPN's (AM-01 / AC-05). Counts and the sample
+// always; a side is named only when acclog.js says the split passes its significance rule (acc.call: a two-sided sign test at p < 0.05
+// over at least 3 weeks), otherwise "too early to call". A percentage is printed only with a call.
 export function accH(acc) {
   if (!acc || typeof acc !== 'object') return '';
   const head = `<div class="side-h" style="margin:14px 10px 4px">Who has been closer</div>`;
-  const how = 'For every player with both numbers, the app keeps the last market projection and ESPN projection it saw before kickoff, then compares both with the points he scored. Only games the app saw before kickoff and again after the final are counted.';
+  const how = 'For every player with both numbers, the app keeps the last market projection and ESPN projection it saw before kickoff, then compares both with the points he scored. Only games the app saw before kickoff and again after the final are counted. A side is named only when the split could hardly be chance (a sign test, p under 0.05) over at least 3 weeks.';
   if (!(acc.n > 0)) return `${head}<div class="sm mut acc" title="${esc(how)}">Nothing logged yet. This fills in as games finish, for games the app was open before.</div>`;
+  const pg = n => `${n} player-game${n === 1 ? '' : 's'}`, wk = `${acc.weeks} week${acc.weeks === 1 ? '' : 's'}`;
+  const tie = acc.tie ? `, ${acc.tie} tied` : '';
   const pc = (a, n) => Math.round(a / n * 100) + '%';
+  const callN = acc.mkt + acc.espn;
+  const main = acc.call
+    ? `<div>${acc.call === 'mkt' ? 'Market' : 'ESPN'} closer for <b>${acc.call === 'mkt' ? acc.mkt : acc.espn}</b> of <b>${callN}</b> player-games (${pc(acc.call === 'mkt' ? acc.mkt : acc.espn, callN)})${acc.call === 'mkt' ? `, ESPN for ${acc.espn}` : `, the market for ${acc.mkt}`}${tie}.</div>`
+    : `<div>So far it's about even: market closer for <b>${pg(acc.mkt)}</b>, ESPN for <b>${acc.espn}</b>${tie}. <span class="dim">Too early to call (${wk}).</span></div>`;
   const f = acc.flagged || {};
-  const early = acc.n < MIN_N ? ` <span class="dim">Too few games to read much into yet.</span>` : '';
-  const flag = f.n > 0 ? `<div>Flagged gaps: market closer in <b>${f.mkt}</b> of <b>${f.n}</b>${f.n >= MIN_FLAG ? ` (${pc(f.mkt, f.n)})` : ''}.</div>` : `<div>No flagged gap has finished yet.</div>`;
-  return `${head}<div class="sm mut acc" title="${esc(how)}"><div>Market closer than ESPN in <b>${acc.mkt}</b> of <b>${acc.n}</b> players${acc.n >= MIN_N ? ` (${pc(acc.mkt, acc.n)})` : ''}${acc.tie ? `, ${acc.tie} level` : ''}.${early}</div>
-    <div>Average miss: market <b>${f1(acc.maeMkt)}</b>, ESPN <b>${f1(acc.maeEspn)}</b> pts.</div>${flag}<div class="dim">This season, ${acc.weeks} week${acc.weeks === 1 ? '' : 's'} logged. Model check, your league's scoring.</div></div>`;
+  const flag = !(f.n > 0) ? `<div>No flagged gap has finished yet.</div>`
+    : f.call ? `<div>Flagged gaps: <b>${f.call === 'mkt' ? f.mkt : f.espn}</b> of <b>${f.mkt + f.espn}</b> went ${f.call === 'mkt' ? 'the market\'s' : 'ESPN\'s'} way.</div>`
+    : `<div>Flagged gaps: ${f.mkt} went the market's way, ${f.espn} ESPN's${f.tie ? `, ${f.tie} tied` : ''}. <span class="dim">Too few to judge.</span></div>`;
+  return `${head}<div class="sm mut acc" title="${esc(how)}">${main}
+    <div>Average miss: market <b>${f1(acc.maeMkt)}</b>, ESPN <b>${f1(acc.maeEspn)}</b> pts.</div>${flag}<div class="dim">This season: ${pg(acc.n)} over ${wk}. Model check, your league's scoring.</div></div>`;
 }
 
 // Order for a list of players: flagged gaps first (largest first), then the other well-priced gaps, then everyone else as they came.

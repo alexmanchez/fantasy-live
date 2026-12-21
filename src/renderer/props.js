@@ -27,7 +27,11 @@ export function renderProps() {
   if (!P) { setH(el, ''); return; }
   const who = viewingOther(S) ? `${esc(S.me.name)}'s starters` : 'Your starters';
   const all = [...P.me, ...P.op], sleeper = all.some(p => itemsOf(p).some(isSleeper));
-  setH(el, `<div class="h"><span>Player props · Kalshi</span><span class="sm hsub">Chance = fair price · ▲▼ = a move of more than ${CHIP_MOVE} pts since kickoff (vs 24h ago before it) · click a prop for its ladder</span></div>
+  // AM-10: the baseline the header names is the one the chips use (each main rung's chgBase): a live game's chips stay on 24 hours
+  // until its kickoff prices arrive, and for good when no rung had a kickoff book
+  const bases = new Set(all.flatMap(p => itemsOf(p).map(it => it.main && it.main.chgBase).filter(b => b === 'kickoff' || b === 'prevClose')));
+  const base = bases.size === 2 ? 'since kickoff, or vs 24h ago where there is no kickoff price (each chip says which)' : bases.has('kickoff') ? 'since kickoff' : 'vs 24h ago';
+  setH(el, `<div class="h"><span>Player props · Kalshi</span><span class="sm hsub">Chance = fair price · ▲▼ = a move of more than ${CHIP_MOVE} pts ${base} · click a prop for its ladder</span></div>
     ${P.me.length ? `<div class="sub-h cme">${who}</div><table class="pr">${propRows(P.me)}</table>` : `<div class="mut">No Kalshi props listed for ${viewingOther(S) ? `${esc(S.me.name)}'s` : 'your'} starters right now.</div>`}
     ${P.op.length ? `<div class="sub-h copp" style="margin-top:12px">${esc(S.op.name)}</div><table class="pr">${propRows(P.op)}</table>` : ''}
     ${sleeper ? `<div class="sm mut pfoot">${esc(SLEEPER_NOTE)}</div>` : ''}`);

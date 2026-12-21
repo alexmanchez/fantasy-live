@@ -43,10 +43,15 @@ export function tdRung(items) {
   if (r.hit) return { ...r, p: 1 };
   return fairP(r) == null ? null : r;
 }
-/* The main yards line of a player: the first yards prop (pass, rush or receiving) with its line closest to 50%. */
-export function yardsItem(items) {
-  const it = (items || []).find(i => i && /yds/i.test(i.label || '') && i.main);
-  return it ? { label: it.label, line: it.main.line, rung: it.main } : null;
+/* The main yards line of a player (TB-05): his position's main yardage stat (QB pass, RB rush, WR / TE receiving), else any other yards
+   prop, with its line closest to 50%. yds: the yards that line stands for (strike + 0.5, so "60+" is 60), the value the column sorts by. */
+const MAIN_YDS = { QB: 'Pass yds', RB: 'Rush yds', WR: 'Rec yds', TE: 'Rec yds' };
+export function yardsItem(items, pos) {
+  const ys = (items || []).filter(i => i && /yds/i.test(i.label || '') && i.main);
+  const it = ys.find(i => i.label === MAIN_YDS[pos]) || ys[0];
+  if (!it) return null;
+  const m = it.main, k = fin(m.strike) ? m.strike + 0.5 : parseFloat(m.line);
+  return { label: it.label, line: m.line, rung: m, yds: fin(k) ? k : null };
 }
 
 /* The likely range (P10 to P90) of a projection: { lo, hi, mean } or null. */
