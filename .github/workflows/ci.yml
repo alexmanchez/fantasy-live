@@ -37,8 +37,32 @@ jobs:
       - name: Runtime dependencies have no known high-severity advisory
         run: npm audit --omit=dev --audit-level=high
 
+      # Electron is the shipped runtime but a devDependency, so the step above never sees it (SR-04). This one fails on a high or
+      # critical advisory in the electron package itself; advisories in the build chain (electron-builder) are not shipped and only listed.
+      - name: Electron itself has no known high-severity advisory
+        run: |
+          npm audit --json > "$RUNNER_TEMP/audit.json" || true
+          node -e "
+            const j = JSON.parse(require('fs').readFileSync(process.argv[1], 'utf8')), all = j.vulnerabilities || {}, v = all.electron;
+            const others = Object.entries(all).filter(([n]) => n !== 'electron').map(([n, x]) => n + ' ' + x.severity);
+            if (others.length) console.log('build-time advisories (not shipped):', others.join(', '));
+            if (v && (v.severity === 'high' || v.severity === 'critical')) {
+              console.error('electron ' + require('./package-lock.json').packages['node_modules/electron'].version + ' has a ' + v.severity + ' advisory:');
+              for (const x of v.via || []) if (typeof x === 'object') console.error(' -', x.title, x.url, 'affects', x.range);
+              process.exit(1);
+            }
+            console.log('electron', require('./package-lock.json').packages['node_modules/electron'].version + ':', v ? v.severity + ' advisory only' : 'no advisory');
+          " "$RUNNER_TEMP/audit.json"
+
       - name: Unit tests
         run: npm run test:unit
+
+      # The Electron binary (about 100 MB) is kept between runs, keyed on the lockfile (TQ-14).
+      - name: Cache the Electron binary
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/electron
+          key: electron-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
 
       # Electron 42+ has no postinstall download: fetch the binary once, here, so a download problem is not reported as a test failure.
       - name: Download the Electron binary

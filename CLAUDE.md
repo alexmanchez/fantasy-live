@@ -16,14 +16,16 @@ league 1330096, keep that league (`loadCfg`, `LEGACY_LEAGUE`). Each user's team 
   players, "Team A".."Team L", live / upcoming / final games, a bye, drives, Kalshi live data, props, market projections, D/ST model, season,
   free agents). `test/fixture-shape.test.js` rebuilds it and fails when `buildSnapshot` emits a key the fixture lacks or drops one it has:
   after a snapshot change run `node test/fixtures/make-full.js` and review the diff.
-- CI: `.github/workflows/ci.yml` runs on pull requests and pushes to main (syntax check, `npm audit --omit=dev`, unit tests, then the full suite under xvfb).
+- CI: `.github/workflows/ci.yml` runs on pull requests and pushes to main (syntax check, `npm audit --omit=dev`, a high or critical advisory in
+  `electron` itself fails, unit tests, then the full suite under xvfb; the Electron binary is cached). `.github/dependabot.yml` proposes Electron
+  patch / minor updates (grouped) and action updates weekly; the owner tests an Electron upgrade on his PC before merging.
 - `npm run dist` builds the Windows installer (`dist/Fantasy-Live-Setup-<version>.exe`, electron-builder NSIS, unsigned);
   `npm run dist:mac` (macOS only) the Mac disk image (`dist/Fantasy-Live-<version>-mac.dmg`, universal, ad-hoc signed, not notarised:
   Gatekeeper's "Open Anyway" once). `npm run pack` builds the unpacked app. On macOS main.js sets a minimal app menu (`macMenu`: Quit,
   clipboard roles for the sign-in form, Cmd+R refresh, full screen); Windows has none. Pushing a tag `v<version>` (must match package.json)
   runs `.github/workflows/release.yml`: full suite on ubuntu, then the installer on windows and the unit tests + disk image on macos, then
   a separate job (the only one with `contents: write`) publishes the GitHub Release with `gh`, its body `.github/RELEASE_NOTES.md`
-  (install steps for leaguemates) above the generated notes. Run by hand it stops at the installer artifacts (dry run).
+  (install steps for leaguemates) above the generated notes. Run by hand it stops at the installer artifacts (dry run). A tag whose commit is not on main fails the first job.
   Tags can't be pushed from the cloud sandbox: push them from Alex's PC.
 - App icon and logo: `build/logo.js` draws the mark as SVG (a striped sunset behind a palm tree and a football, over a teal and a hot-pink line, on a navy tile;
   a heavier version with fewer parts below 48 px, a cream Daylight tile, a one-colour glyph). `npx electron build/make-icon.js` (Linux: under `xvfb-run -a`)
