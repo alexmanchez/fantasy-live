@@ -84,6 +84,7 @@ body.cmd .mk-side{top:12px}
 .yp-o{display:flex;align-items:center;gap:8px;min-width:0}
 .yp-b{width:64px;margin:0}
 .yp-p{text-align:right;font-variant-numeric:tabular-nums}
+.yp.po .yp-r{grid-template-columns:170px minmax(0,1fr) auto 64px 44px}
 .yp-odds{display:flex;flex-wrap:wrap;gap:6px 20px;margin:10px 0 6px;padding-top:10px;border-top:1px solid var(--line2);font-size:var(--fs-1);color:var(--mut)}
 .yp-odds b{color:var(--tx);font-size:var(--fs-h)}
 /* the bracket: every round title on one baseline; the games of a column spread over the height of the tallest one */

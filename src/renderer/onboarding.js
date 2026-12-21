@@ -106,7 +106,13 @@ export function emptyHero(d) {
   if (a === 'noLeague') return `<div class="onb onb-st"><h2>Which league do you want to follow?</h2><p class="onb-lead">You're signed in to ESPN. Open your league on ESPN, copy the page's web address and paste it here.</p>${leagueRow(d)}</div>`;
   if (BAD_AUTH.includes(a)) return `<div class="onb onb-st"><h2>No matchup to show yet</h2><p class="onb-lead">${a === 'error' ? 'ESPN could not be reached. The app keeps trying.' : 'Your matchup will appear here once the problem at the top of the page is fixed.'}</p></div>`;
   if (d.needTeam) return picker(d);
-  if (d.bye) return `<div class="onb onb-st"><h2>${esc((d.myId != null && teamName(d, d.myId)) || 'Your team')} has no matchup this week.</h2><p class="onb-lead">Click a matchup in the strip at the top to watch it live.</p></div>`;
+  if (d.bye) {
+    // AL-01 / TB-03: no game because the season is over, or a first-round playoff bye
+    const me = esc((d.myId != null && teamName(d, d.myId)) || 'Your team'), Z = d.season, c = Z && Z.complete && Z.bracket && Z.names ? Z.names[Z.bracket.champ] : null;
+    if (d.seasonOver) return `<div class="onb onb-st"><h2>The season is over.</h2><p class="onb-lead">${c ? `Champion: <b>${esc(c)}</b> 🏆. ` : ''}${me} had no game in the last week. The Season tab has the final standings and the bracket.</p></div>`;
+    if (Z && Z.phase === 'playoffs' && Z.bracket && (Z.bracket.byes || []).includes(d.myId) && d.matchupPeriod === Z.regN + 1) return `<div class="onb onb-st"><h2>${me} has a first-round bye.</h2><p class="onb-lead">Your playoff run starts next week: the Season tab shows who you are likely to meet. Click a matchup in the strip at the top to watch it live.</p></div>`;
+    return `<div class="onb onb-st"><h2>${me} has no matchup this week.</h2><p class="onb-lead">Click a matchup in the strip at the top to watch it live.</p></div>`;
+  }
   return loading(d);
 }
 

@@ -81,6 +81,10 @@ function wkLabel(d) {
   const w = d.mpWeeks;
   return Array.isArray(w) && w.length > 1 ? `Weeks ${w[0]}-${w[w.length - 1]} · week ${Math.max(1, w.indexOf(d.week) + 1)} of ${w.length}` : `Week ${d.week}`;
 }
+// The scorebug's title: the playoff round of the matchup (snap.round: 'Quarterfinal' … 'Championship', 'Consolation') beside the week,
+// and "Season over" once ESPN has moved past the league's last week (snap.seasonOver: the game shown is the last one, with its final).
+const titleOf = d => `${d.seasonOver ? 'Season over · ' : ''}${d.round ? `${d.round} · ` : ''}${wkLabel(d)}`;
+const champH = d => { const Z = d.season, c = d.seasonOver && Z && Z.complete && Z.bracket && Z.names ? Z.names[Z.bracket.champ] : null; return c ? `<span class="sb-wk">Champion: <b>${esc(c)}</b> 🏆</span>` : ''; };
 /* The scorebug: about 160 px. Row 1 state and week; row 2 the two scores and the live margin between them;
    row 3 what each side has left and one projected number per side (liveproj's rule, ESPN's and the market's own numbers in its popover);
    then the win-chance bar (ESPN's number, the app's model as a tick); last row the newest point change of this matchup with its game clock (absent until something happens). Once it scrolls away, a one-line
@@ -114,8 +118,8 @@ function renderHero() {
   const pj = allDone ? `<span class="sb-pj"></span>` : `<span class="sb-pj">${pjLbl} <b>${f1(proj(me))}</b> – <b>${f1(proj(op))}</b> <span class="${pm >= 0 ? 'up' : 'dn'}">(${pm >= 0 ? '+' : '−'}${f1(Math.abs(pm))})</span></span>`;
   const mini = `<div class="sbmini" aria-hidden="true">${pill}<b class="ell">${a}</b><b class="sb-ms">${f1(me.act)}</b><span class="sb-mdash mut">–</span><b class="sb-ms">${f1(op.act)}</b><b class="ell">${b}</b>${w != null ? `<span class="sb-mw"><span class="mut">Win</span> <b class="cme">${w}%</b></span>` : ''}</div>`;
   setH(el, `
-    <h1 class="vh">${a} vs ${b}, week ${esc(d.week)}</h1>
-    <div class="sb-r1">${pill}<span class="sb-wk">${esc(wkLabel(d))}</span></div>
+    <h1 class="vh">${a} vs ${b}, ${esc(titleOf(d))}</h1>
+    <div class="sb-r1">${pill}<span class="sb-wk">${esc(titleOf(d))}</span>${champH(d)}</div>
     <div class="sb-r2">
       <div class="sb-tm">${logo(me)}<div class="tmb"><div class="nm">${a}</div><div class="rc">${rec(me)}</div></div><span class="sb-sc ${lead ? 'lead' : 'trail'} cme-u">${f1(me.act)}</span></div>
       <div class="sb-mid"><span class="vh" role="status">${esc(mgSay)}</span></div>
@@ -203,7 +207,9 @@ function renderLeague() {
   const d = S;
   if (!d.league) { setH($('standings'), ''); return; }
   const byId = {}; for (const m of d.league) { byId[m.h.id] = m.h; byId[m.a.id] = m.a; }
-  if (d.standingsOff) { setH($('standings'), `<div class="h"><span>Standings if this week plays out</span></div><div class="mut">Regular season is over. See the Season tab for the playoff picture.</div>`); return; }
+  // DC-07: after the regular season this card has nothing to say (the Season tab has the bracket): it is hidden, not a dead sentence
+  const wl = $('w-lg'); if (wl) wl.classList.toggle('wdg-off', !!d.standingsOff);
+  if (d.standingsOff) { setH($('standings'), ''); return; }
   // records as W-L, with -T only when there is a tie
   const rec = (w, l, t) => w == null ? '–' : `${w}-${l}${t > 0 ? '-' + t : ''}`;
   setH($('standings'), `<div class="h"><span>Standings if this week plays out</span><span class="sm hsub">${d.playoff ? `top ${d.playoff} make it · ` : ''}ties broken by points for</span></div><table class="stbl stw"><colgroup><col class="c-n"><col><col class="c-r"><col class="c-r"><col class="c-p"><col class="c-p"></colgroup><thead><tr><th>#</th><th>Team</th><th class="r"${mpOf(d) > 1 ? ` title="Record after matchup ${mpOf(d) - 1}"` : ''}>Now</th><th class="r" title="${mpOf(d) ? `Record if matchup ${mpOf(d)} ends as projected` : 'Projected record'}">Proj</th><th class="r" title="PF with this week's projection added">PF</th><th class="r" title="PA with this week's projection added">PA</th></tr></thead><tbody>${d.standings.map((r, i) => `<tr class="${r.id === d.myId ? 'me-row' : ''} ${i === d.playoff - 1 ? 'cut' : ''}"><td>${i + 1}</td><td><span class="tnm">${teamLogo(byId[r.id] || r)}<span class="ell">${esc(r.name)}</span></span></td><td class="r mut nw">${rec(r.w, r.l, r.t)}</td><td class="r nw"><b>${rec(r.pw, r.pl, r.pt)}</b></td><td class="r">${fmt0(r.pf)}</td><td class="r mut">${fmt0(r.pa)}</td></tr>`).join('')}</tbody></table>`);

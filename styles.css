@@ -769,6 +769,7 @@ body.cmd .rzr{padding-left:20px;padding-right:20px}
 
 /* draggable widgets */
 .wdg{position:relative;min-width:0;display:flex;flex-direction:column;gap:10px}
+.wdg.wdg-off{display:none}
 .wdg.dragging,.gwrap.dragging{opacity:.35}
 .wcol.drop-target{outline:2px dashed color-mix(in srgb,var(--me) 40%,transparent);outline-offset:4px;border-radius:14px}
 .lay-reset{font-size:12px}
