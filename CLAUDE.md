@@ -15,7 +15,13 @@ league 1330096, keep that league (`loadCfg`, `LEGACY_LEAGUE`). Each user's team 
   `test/fixtures/snapshot-full.json` is the snapshot main.js itself builds from the synthetic world in `test/fixtures/world.js` (invented
   players, "Team A".."Team L", live / upcoming / final games, a bye, drives, Kalshi live data, props, market projections, D/ST model, season,
   free agents). `test/fixture-shape.test.js` rebuilds it and fails when `buildSnapshot` emits a key the fixture lacks or drops one it has:
-  after a snapshot change run `node test/fixtures/make-full.js` and review the diff.
+  after a snapshot change run `node test/fixtures/make-full.js` and review the diff. The world also holds the live states that broke on real
+  game days (a Kalshi stoppage with no down, props "vs kickoff", settled and unpriced rungs, a game without Polymarket, a bench D/ST on the
+  live model, catch-up / points-allowed / extra-point feed items, thin and partial projections, waivers, roofs): `test/fixture-coverage.test.js`
+  requires every key path the renderer reads, every null and every enum value of `test/fixtures/live-states.json` (shapes and plain words
+  written from a real snapshot by `node test/fixtures/live-states.js <last.json>`), with a short list of known gaps.
+  `test/fixtures/sanitize.js --in=<snapshot> --out=<folder>` turns a real snapshot into fixtures (Team A..L, TA..TL, no logos, owners, league
+  name or id) and writes nothing if its self-check finds any real string left; it prints counts only.
 - CI: `.github/workflows/ci.yml` runs on pull requests and pushes to main (syntax check, `npm audit --omit=dev`, a high or critical advisory in
   `electron` itself fails, unit tests, then the full suite under xvfb; the Electron binary is cached). `.github/dependabot.yml` proposes Electron
   patch / minor updates (grouped) and action updates weekly; the owner tests an Electron upgrade on his PC before merging.
@@ -55,9 +61,17 @@ Main process (repo root):
   in-flight de-duplication, timeout (per attempt), one quick retry of a connection failure or timeout (never of an HTTP answer), and the
   cause code on every error. Pure Node, tested by `test/net.test.js`.
 - `guards.js` — input guards of the main process: the sign-in window's host list (exact host or sub-domain), the one page the main window may
-  show (this app's own `index.html`), the hosts a link may be opened on in the system browser (`open` IPC and `window.open`: https, espn.com,
-  kalshi.com, polymarket.com, github.com), and the shape of ids from the renderer (Kalshi ticker, ESPN ids). Pure, `test/guards.test.js`.
+  show (this app's own `index.html`), the one link the system browser may open (`open` IPC and `window.open`: this repo's GitHub releases page
+  or a page under it, compared on the parsed path, `releasePage`), the shape of ids from the renderer (Kalshi ticker, ESPN ids), team logos
+  (`teamLogo`: https on `*.espncdn.com` or an uploaded logo whose path is one image id, else `''` and the page shows initials), NFL team colours
+  (`hexColor`: six hex digits), the ESPN cookie domain (dot boundary) and the IPC sender (`okIpcSender`: inside Electron every handler answers
+  only the main window's top frame showing index.html). Pure, `test/guards.test.js`.
   main.js also refuses every browser permission request on both sessions and reloads a crashed renderer (at most 3 times a minute).
+  The CSP in `index.html` sets `connect-src`, `frame-src`, `object-src`, `base-uri`, `form-action` and `worker-src` to `'none'` (the page never
+  fetches: on a `file:` page `'self'` would match every local file); `test/smoke/secure.test.js` checks it, with the chart modal open.
+- `coverage.js` — one counts-only main.log line (`coverage: N starters to play, market projections …, kickoff prices on …, Kalshi live data
+  for …, Polymarket for …, free agents …, season sim …`) when the counts change, at most every 2 minutes, from the snapshot written to
+  last.json: a feature that silently falls back in the real league shows as a zero. Pure, `test/coverage.test.js`.
 - `update.js` — "new version available": GitHub's latest release of alexmanchez/fantasy-live (`api.github.com/repos/…/releases/latest`)
   against `package.json`'s version (semver, drafts and pre-releases ignored), through `net.getJSON` on its own timer in main.js (30 s after
   start, then every 6 h, never in the tick). A newer one is `snap.update` / `cfg:get` `update` = `{ v, url }`: a small "New version" link in the

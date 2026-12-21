@@ -13,6 +13,8 @@ const DST = require('./dstproj');
 const LP = require('./liveproj');
 const { logFile } = require('./logfile');
 const G = require('./guards');
+// one main.log line of counts (props, market projections, kickoff prices, Kalshi live, Polymarket, free agents, weekly projections) when they change
+const covLog = (t => (snap, now) => { try { const l = t(snap, now); if (l) LOG(l); } catch {} })(require('./coverage').tracker());
 const GST = require('./gamestats');
 const UPD = require('./update');
 const WX = require('./weather');
@@ -1514,7 +1516,7 @@ function resetLeagueData(why) {
 //              | 'error' (another failure and no last good data). needLogin === (auth === 'signedOut').
 //   stale      true when the league part is served from last good data because ESPN is failing (sources.espn.ok === false, so sustained).
 //              snap.league, standings, me/op, feed, season stay populated from that last good data.
-//   teams      [{ id, name, abbrev, logo }] whenever the league has loaded.
+//   teams      [{ id, name, abbrev, logo }] whenever the league has loaded. logo (also me/op/league/season) is '' unless ESPN serves it (guards.js teamLogo).
 //   myId       the valid pick (cfg.pick: this league, season and account, team exists), else the team owned by the signed-in ESPN account, else null (never a default).
 //   needTeam   true when the league loaded but myId is null. Then me/op/alerts/swings/props/byGame are only present for a matchup picked
 //              from the strip (focusId); league, standings, games, season and feed (mine/opp false) are still populated.
@@ -1917,7 +1919,7 @@ function sendSnap(snap, force) {
   const send = live && (force || key !== sentKey || now - sentAt >= HEARTBEAT_MS);
   if (!send && !dueWrite) return;
   const body = JSON.stringify(snap);
-  if (dueWrite) { lastWrite = now; lastIO = lastIO.then(() => fsp.writeFile(ud('last.json'), body)).catch(() => {}); }
+  if (dueWrite) { lastWrite = now; lastIO = lastIO.then(() => fsp.writeFile(ud('last.json'), body)).catch(() => {}); covLog(snap, now); }
   if (send) { sentKey = key; sentAt = now; win.webContents.send('data', body); }
 }
 async function tick(force) {
