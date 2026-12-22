@@ -47,7 +47,7 @@ test('weather: a game card badges only material conditions, a lineup row marks a
     { eval: "[...document.querySelectorAll('#c-side .wxl')].map(e => [...e.querySelectorAll('.wxb')].map(b => b.textContent).join('+')).join(' | ')", want: 'Heavy rain | Wind 24 mph+14°F' },
     { eval: "document.querySelectorAll('#h2h .lr-wx').length > 4 && !!document.querySelector('.wxl[title*=\"Open-Meteo\"]')", want: true },
     { click: '#tCmp' },
-    { text: { sel: '#ssBody', includes: ['WEATHER', 'Wind 24 mph', 'ESPN 13.5 becomes 11.5', 'WEATHER · TIEBREAKER', '27% apart', 'tiebreaker only', 'Market projections already include the forecast'], notRe: 'NaN|undefined' } },
+    { text: { sel: '#ssBody', includes: ['WEATHER', 'Wind 24 mph', 'ESPN 13.5 becomes 11.5', 'WEATHER · TIEBREAKER', '27% apart', 'tiebreaker only', 'Market projections are not adjusted for weather; the prices may already reflect the forecast.'], notRe: 'NaN|undefined' } },
     // an ordinary day and a dome: no badge, no chip, no weather line; the dome is named once on the card
     { send: 'snapshot-full.json', mut: "for (const g of s.games) { if (g.wx) g.wx = g.state === 'in' ? { roof: 'dome' } : { roof: 'open', temp: 55, wind: 6, rain: 0, snow: 0, k: [] }; } for (const t of [s.me, s.op]) for (const x of [...t.S, ...t.bn]) delete x.wx;" },
     { eval: "document.querySelectorAll('.wxl, .lr-wx, .ss-wv').length", want: 0 },
@@ -78,7 +78,7 @@ test('couch mode: F9 shows the ten-foot view, Esc leaves it and the page is as b
     { send: 'snapshot-full.json' }, { exists: '#hero.sb' },
     { eval: "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'F9', bubbles: true })), document.body.classList.contains('couch')" },
     { visible: '#couch .cz-n' },
-    { text: { sel: '#couch', includes: ['58.3', '45.9', 'ESPN win chance', 'MODEL', 'A. Ashgrove', 'Esc or F9'], notRe: 'NaN|undefined' } },
+    { text: { sel: '#couch', includes: ['58.3', '38.7', 'ESPN win chance', 'MODEL', 'A. Ashgrove', 'Esc or F9'], notRe: 'NaN|undefined' } },
     // no small text: nothing in the layer under 18 CSS px
     { eval: "[...document.querySelectorAll('#couch *')].filter(e => e.childElementCount === 0 && e.textContent.trim()).every(e => parseFloat(getComputedStyle(e).fontSize) >= 18)" },
     { send: 'snapshot-full.json', set: { 'me.act': 61.3 } }, { text: { sel: '#couch .cz-n', includes: ['61.3'] } },
@@ -88,6 +88,60 @@ test('couch mode: F9 shows the ten-foot view, Esc leaves it and the page is as b
     // F9 is a toggle; Settings offers it too
     { eval: "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'F9', bubbles: true })), document.dispatchEvent(new KeyboardEvent('keydown', { key: 'F9', bubbles: true })), document.body.classList.contains('couch')", want: false },
     { click: '#bSet' }, { click: '#sCouch' }, { eval: "document.body.classList.contains('couch')" }
+  ]);
+  expectClean(res);
+});
+
+test('round 3 projections: a near tie prints two decimals and its true margin, win chances never 0% / 100% while open, an empty slot and the market\'s "done" are written from data', () => {
+  const MUT = "s.me.act = 76.94; s.op.act = 76.9; s.me.winProb = 0.996; s.op.winProb = 0.004; s.wp = 0.9991;"
+    + " const b = s.me.S.find(x => x.n === 'B. Fairweather'); b.done = 'market'; delete b.mkt; b.live = b.act; b.rem = 0;"
+    + " s.alerts = [{ lvl: 'red', kind: 'empty', slot: '<b id=xse>FLEX</b>', n: 'W. <img id=xssn src=x>', id: 1, pts: 8 }, { lvl: 'red', kind: 'empty', slot: 'K' }];";
+  const res = run([
+    { send: 'snapshot-full.json', mut: MUT }, { exists: '#hero.sb' },
+    { eval: "[...document.querySelectorAll('#hero .sb-sc')].map(e => e.textContent).join(' ')", want: '76.94 76.90' },
+    { text: { sel: '#hero .sb-mid', includes: ['Leading by 0.04'], notRe: 'Tied' } },
+    { text: { sel: '#hero .sb-wp', includes: ['>99%', '<1%', 'MODEL'], notRe: '100%|\\b0%' } },
+    { text: { sel: '#h2h .lnal', includes: ['slot is empty and scores nothing', 'Start W. <img id=xssn src=x> (8.0) there.', 'Your K slot is empty and scores nothing.'] } },
+    { absent: '#xse' }, { absent: '#xssn' },
+    { eval: "[...document.querySelectorAll('#h2h .lr-done')].some(e => /not injury news/.test(e.dataset.pop) && /^proj /.test(e.textContent))", want: true },
+    { eval: "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'F9', bubbles: true })), document.body.classList.contains('couch')" },
+    { text: { sel: '#couch', includes: ['76.94', '76.90', '>99%', '<1%'], notRe: '100%|NaN|undefined' } },
+    { eval: "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })), document.body.classList.contains('couch')", want: false }
+  ]);
+  expectClean(res);
+});
+
+test('expected points: Free agents flags a buy-low player and filters to him, the player page and Compare show scored against expected, with the source named', () => {
+  const res = run([
+    { send: 'snapshot-full.json' },
+    { click: '#nFA' },
+    // the one free agent with a real workload and little to show for it carries the chip; the column and the filter are there.
+    // His game is on, so he is in the folded "Game started" group: the Buy low filter lists him without opening it
+    { eval: "document.querySelectorAll('#vFA tr.fa-r .xchip.buy').length", want: 0 },
+    { click: '[data-faplayed]' },
+    { eval: "[...document.querySelectorAll('#vFA tr.fa-r')].filter(r => r.querySelector('.xchip.buy')).map(r => r.querySelector('b.ell').textContent).join()", want: 'Marlo Redfern' },
+    { text: { sel: '#vFA thead', includes: ['Workload'] } },
+    { eval: "document.querySelector('#vFA .xchip.buy').title.includes('ffopportunity') && document.querySelector('#vFA .xchip.buy').title.includes('through Week 13')", want: true },
+    { click: '[data-fabl]' },
+    { eval: "document.querySelectorAll('#vFA tr.fa-r').length", want: 1 },
+    { text: { sel: '#vFA tr.fa-r .fa-xp', includes: ['15.4', '−9.8'], notRe: 'NaN|undefined' } },
+    { click: '[data-fabl]' }, { click: '[data-faplayed]' },
+    { eval: "document.querySelectorAll('#vFA tr.fa-r .xchip.buy').length", want: 0 },
+    { click: '[data-fabl]' },
+    { eval: "document.querySelectorAll('#vFA tr.fa-r').length", want: 1 },
+    { click: '[data-fabl]' },
+    // a roster player's page: the card from the game-log answer, the Exp column in the log, the credit line
+    { click: '#nPlayers' }, { click: '#vPlayers [data-pid]' }, { wait: 600 },
+    { text: { sel: '#xpc', includes: ['Actual vs expected', 'through Week 1', '12.1', '9.4', 'Touchdowns', 'too few to read anything into', 'Model output', 'ffopportunity (ffverse), CC BY-SA 4.0'], notRe: 'NaN|undefined' } },
+    { text: { sel: '#glog thead', includes: ['Exp'] } },
+    // Compare: one workload line per player who has the data
+    { click: '#nMatch' }, { click: '#tCmp' },
+    { text: { sel: '#ssBody .ss-xp', includes: ['WORKLOAD', 'last 4 (Wk 10–13)', 'scored', 'workload worth'], notRe: 'NaN|undefined' } },
+    { click: '#ssClose' },
+    // no expected-points data (before the file is read, or an older snapshot): no column, no filter, no chip, no card
+    { send: 'snapshot-full.json', mut: "delete s.ep; for (const t of [s.me, s.op]) for (const x of [...t.S, ...t.bn]) delete x.ep; for (const x of [...s.fa.rows, ...s.fa.dst]) delete x.ep;" },
+    { click: '#nFA' },
+    { eval: "document.querySelectorAll('#vFA .xchip, #vFA [data-fabl], #vFA .fa-xp').length", want: 0 }
   ]);
   expectClean(res);
 });

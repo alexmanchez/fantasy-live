@@ -495,6 +495,27 @@ test('BR-02 / NF-03: lineup alerts cross IPC as data, never as HTML; a flex slot
   assert.deepStrictEqual([sw.n, sw.pts, sw.over, sw.overPts, sw.d], ['B. Bench', 11, 'R. Back', 4, 7]);
 });
 
+test('MC-04: an empty starting slot is in the lineup data and a red lineup alert, with the bench player who may fill it', async () => {
+  const L = league(), kick = kickIn(1);
+  const pe = (slot, id, name, pos, proj) => ({ lineupSlotId: slot, playerPoolEntry: { appliedStatTotal: 0, player: { id, fullName: name, defaultPositionId: pos, proTeamId: 6, injuryStatus: 'ACTIVE', stats: [{ scoringPeriodId: 5, statSourceId: 1, appliedTotal: proj }] } } });
+  L.status.settings.rosterSettings = { lineupSlotCounts: { 0: 1, 4: 2, 6: 1, 20: 3, 21: 1 } };
+  // two WR slots, one filled; the bench has a TE (cannot play WR) and a WR (can)
+  L.score.schedule[0].home.rosterForCurrentScoringPeriod.entries = [pe(0, 1, 'Quin Back', 1, 18), pe(4, 2, 'Wes Wide', 3, 14), pe(6, 3, 'Tim End', 4, 9), pe(20, 4, 'Ty Bench', 4, 12), pe(20, 5, 'Will Bench', 3, 8)];
+  fresh(L); mode.pro = DAL_WSH(kick);
+  const s = await load();
+  assert.deepStrictEqual(s.me.empty, [{ slot: 4, slotName: 'WR' }]);
+  assert.deepStrictEqual(s.op.empty.map(e => e.slotName).sort(), ['TE', 'WR', 'WR'], 'the other side: its one player sits in the QB slot of the test league');
+  assert.deepStrictEqual(s.alerts.filter(a => a.kind === 'empty'), [{ lvl: 'red', kind: 'empty', slot: 'WR', n: 'W. Bench', id: 5, pts: 8 }]);
+  // nobody on the bench may fill it: the alert still names the slot
+  L.score.schedule[0].home.rosterForCurrentScoringPeriod.entries.pop(); mode.fantasy = L;
+  const s2 = await load();
+  assert.deepStrictEqual(s2.alerts.filter(a => a.kind === 'empty'), [{ lvl: 'red', kind: 'empty', slot: 'WR' }]);
+  // a full lineup: none
+  L.score.schedule[0].home.rosterForCurrentScoringPeriod.entries.push(pe(4, 6, 'Wade Wide', 3, 11)); mode.fantasy = L;
+  const s3 = await load();
+  assert.deepStrictEqual(s3.me.empty, []); assert.ok(!s3.alerts.some(a => a.kind === 'empty'));
+});
+
 // ---------- package C: reliability ----------
 test('RL-01: a failed league-meta request while scores keep refreshing is not stale; it only counts once it is sustained', async () => {
   fresh(league()); await load();

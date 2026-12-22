@@ -25,9 +25,9 @@ Module.prototype.require = function (n) { return n === 'electron' ? electron : o
 const file = path.join(__dirname, '..', 'main.js');
 const src = fs.readFileSync(file, 'utf8') + `
 module.exports = { cfgIdle: () => cfgIO, ckDirty, espnBad, espnSettle, sweepCaches, sendSnap, FAIL, buildSnapshot, kickAll, loadCfg, saveCfg, resetLeagueData, SRC, WD, mkLoop, tick, LOOPS, loadKalshi, propsForGame, propsCached, propCache, pmFor, pmCache, pmPropsCached, pmPropCache,
-  tickReal: () => realTick(), feed, feedChange, feedSettle, ringAdd, ringUpdate, matchPlay, tdRole, playRing, ud, pickTeam,
+  tickReal: () => realTick(), feed, feedChange, feedSettle, ringAdd, ringUpdate, matchPlay, tdRole, playRing, ringSeen, ud, pickTeam,
   getCfg: () => ({ ...cfg }), mhSize: () => Object.keys(mhCache).length, marketHistory, state: () => ({ busy }), setWin: w => { win = w; }, hook: fn => { buildSnapshot = fn; }, unhook: () => { buildSnapshot = realBuild; },
-  focus: v => { focusTid = v; }, nflHostSet: i => { nflHost = i; }, kal: () => ({ kalUse, kalFails }), T_KAL, T_KAL_ALT,
+  focus: v => { focusTid = v; }, nflHostSet: i => { nflHost = i; }, T_KAL, KAL_BUDGET_MS,
   // makes every current run of failures look sustained (old enough, enough runs): the next failing run then marks its source as failing
   age: (ms = 120000) => { for (const o of [...Object.values(SRC), ...Object.values(espnBad)]) if (o.failAt) { o.failAt -= ms; o.fails += 3; } },
   heartbeatDue: () => { sentAt -= HEARTBEAT_MS; },
@@ -175,7 +175,7 @@ const COOK = mkp(1, 'J. Cook', 'James Cook', 'RB'), BASS = mkp(2, 'T. Bass', 'Ty
 const C = { tid: 1, team: 'Team 1', tot: 50, oppName: 'Team 2', oppTot: 40, mine: true, opp: false };
 const TD_RUN = 'J.Cook up the middle for 5 yards, TOUCHDOWN. T.Bass extra point is GOOD, Center-R.Ferguson, Holder-T.Doman.';
 const TD_PASS = 'J.Allen pass short right to K.Shakir for 12 yards, TOUCHDOWN. T.Bass extra point is GOOD, Center-R.Ferguson, Holder-T.Doman.';
-const clearFeed = () => { M.feed.length = 0; for (const k in M.playRing) delete M.playRing[k]; };
+const clearFeed = () => { M.feed.length = 0; for (const k in M.playRing) delete M.playRing[k]; for (const k in M.ringSeen) delete M.ringSeen[k]; };
 
 test('feed: a touchdown credits the scorer only; the kicker is an extra point, the QB is flagged as passer', () => {
   clearFeed(); const now = 1e12;
@@ -221,7 +221,7 @@ test('feed: one touchdown flag per player per play: a later change updates the e
   assert.strictEqual(M.feed.length, 2, 'another player on the same text is a different item');
 });
 
-test('feed: unmatched changes: 4+ points are "unmatched", not a stat correction; a small gain is one only after its play never came; a loss at once', () => {
+test('feed: unmatched changes: 4+ points are "unmatched", not a stat correction; a small gain or a loss is one only after its play never came (MC-05)', () => {
   clearFeed(); const now = 1e12;
   M.feedChange(COOK, 8.5, BUF, C, now);
   assert.ok(M.feed[0].unmatched === true && !M.feed[0].corr && M.feed[0].play === '' && !M.feed[0].td);
@@ -231,7 +231,8 @@ test('feed: unmatched changes: 4+ points are "unmatched", not a stat correction;
   M.feedSettle(now + 91000); assert.ok(M.feed[0].corr === true && !M.feed[0].unmatched, 'no play in 90 s: a stat correction');
   assert.ok(M.feed[1].unmatched === true && !M.feed[1].corr, 'the 8.5 stays unmatched');
   M.feedChange(ALLEN, -2, BUF, C, now);
-  assert.ok(M.feed[0].corr === true);
+  assert.ok(M.feed[0].unmatched === true && !M.feed[0].corr, 'a loss waits for its play too');
+  M.feedSettle(now + 91000); assert.ok(M.feed[0].corr === true && !M.feed[0].unmatched);
   M.feedChange(BASS, 2, BUF, C, now);
   assert.ok(M.feed[0].unmatched === true && !M.feed[0].corr, 'two points with no play is neither a touchdown nor a tiny correction');
 });
@@ -328,18 +329,15 @@ test('pmPropsCached: a failed refresh keeps the quotes and their time and waits 
   restoreFetch();
 });
 
-// ---------- SW2-06: Kalshi host fallback ----------
-test('loadKalshi: the second host is only tried after a network error or timeout, never after a 429/503', async () => {
-  const hosts = [];
+// ---------- RL-07 (round 3): the Kalshi game list has one host ----------
+test('RL-07: loadKalshi asks only the primary host, whatever the failure', async () => {
+  const hosts = [], ro = { ...net.opts };
+  Object.assign(net.opts, { retryMinMs: 1, retryMaxMs: 2 });
   const run = fn => { net.reset(); hosts.length = 0; globalThis.fetch = async url => { hosts.push(new URL(url).host); return fn(url); }; return M.loadKalshi(); };
-  await assert.rejects(run(() => bad(429)), e => e.status === 429);
-  assert.deepStrictEqual(hosts, ['api.elections.kalshi.com']);
-  await assert.rejects(run(() => bad(503)), e => e.status === 503);
-  assert.deepStrictEqual(hosts, ['api.elections.kalshi.com']);
-  await assert.rejects(run(() => bad(500)), e => e.status === 500);
-  assert.deepStrictEqual(hosts, ['api.elections.kalshi.com']);
-  assert.strictEqual(M.kal().kalFails, 0, 'an HTTP answer is not a connection failure');
-  restoreFetch();
+  for (const st of [429, 503, 500]) { await assert.rejects(run(() => bad(st)), e => e.status === st); assert.deepStrictEqual(hosts, ['api.elections.kalshi.com']); }
+  for (let i = 0; i < 4; i++) await assert.rejects(run(() => { throw new TypeError('fetch failed'); }), e => e.net === true);
+  assert.ok(hosts.every(h => h === 'api.elections.kalshi.com'), 'no second host after failed runs in a row');
+  Object.assign(net.opts, ro); restoreFetch();
 });
 
 test('SH-17: more than 100 open game events: the game list follows Kalshi\'s cursor; a failed later page keeps the first', async () => {
@@ -357,30 +355,16 @@ test('SH-17: more than 100 open game events: the game list follows Kalshi\'s cur
   restoreFetch();
 });
 
-test('RL-05: the second Kalshi host is tried only after 3 failed runs in a row, with one short attempt, and is remembered while it works', async () => {
-  const P = 'api.elections.kalshi.com', X = 'external-api.kalshi.com', hosts = [], ro = { ...net.opts };
+test('RL-08 (round 3): later game-list pages are one attempt each and stop at the run budget, under the kalshi watchdog', async () => {
+  const urls = [], ro = { ...net.opts };
   Object.assign(net.opts, { retryMinMs: 1, retryMaxMs: 2 });
-  let primaryDown = true, altOk = true;
-  globalThis.fetch = async url => {
-    const h = new URL(url).host; hosts.push(h);
-    if (h === P) { if (primaryDown) throw new TypeError('fetch failed'); return ok({ events: [{ event_ticker: 'P' }] }); }
-    return altOk ? ok({ events: [{ event_ticker: 'X' }] }) : ok({ error: 'not this API' });
-  };
-  const run = () => { hosts.length = 0; return M.loadKalshi(); };
-  net.reset(); M.hardReset();
-  await assert.rejects(run(), e => e.net === true); assert.deepStrictEqual(hosts, [P, P], 'first failure: the primary (one retry) only');
-  await assert.rejects(run(), e => e.net === true); assert.deepStrictEqual(hosts, [P, P]);
-  let ev = await run();
-  assert.deepStrictEqual(hosts, [P, X], 'third failed run in a row: one attempt at the second host'); assert.strictEqual(ev[0].event_ticker, 'X');
-  ev = await run(); assert.deepStrictEqual(hosts, [X], 'the host that works is asked first'); assert.strictEqual(ev[0].event_ticker, 'X');
-  // the second host answers with something that is not the API: not trusted, back to the primary, its failure is the one reported
-  altOk = false;
-  await assert.rejects(run(), e => e.net === true); assert.deepStrictEqual(hosts, [X, P]);
-  assert.strictEqual(M.kal().kalUse, 0);
-  // the primary recovers: the count starts again
-  primaryDown = false; ev = await run(); assert.deepStrictEqual(hosts, [P]); assert.strictEqual(ev[0].event_ticker, 'P'); assert.strictEqual(M.kal().kalFails, 0);
-  // worst case of one run (primary: 2 attempts + pause, second host: 1 short attempt) stays under the kalshi loop watchdog
-  assert.ok(2 * M.T_KAL + ro.retryMaxMs + M.T_KAL_ALT < M.WD.loops.kalshi);
+  net.reset();
+  globalThis.fetch = async url => { urls.push(url); if (/cursor=/.test(url)) throw new TypeError('fetch failed'); return ok({ events: [{ event_ticker: 'A' }], cursor: 'c1' }); };
+  const ev = await M.loadKalshi();
+  assert.strictEqual(ev.length, 1, 'the first page stays');
+  assert.strictEqual(urls.filter(u => /cursor=/.test(u)).length, 1, 'a failed later page is not retried');
+  // worst case: the first page with its retry, then later pages started only while one more attempt fits the budget
+  assert.ok(2 * M.T_KAL + ro.retryMaxMs <= M.KAL_BUDGET_MS && M.KAL_BUDGET_MS < M.WD.loops.kalshi);
   Object.assign(net.opts, ro); restoreFetch();
 });
 
@@ -388,8 +372,8 @@ test('RL-06: every loop watchdog is longer than the longest legitimate run of th
   const two = ms => 2 * ms + net.opts.retryMaxMs, L = M.WD.loops;
   assert.ok(L.fa > 6 * (two(15000) + 150), 'free agents: 6 requests in sequence');
   assert.ok(L.nfl > 2 * two(6000), 'scoreboard: both hosts');
-  assert.ok(L.meta > 2 * two(8000), 'league meta + pro schedule');
-  assert.ok(L.score > two(7000) + 2 * two(8000), 'scoreboard, after a first meta load');
+  assert.ok(L.meta > M.WD.cookieMs + 2 * two(8000), 'cookie read + league meta + pro schedule (RL-08)');
+  assert.ok(L.score > M.WD.cookieMs + two(7000) + 2 * two(8000), 'cookie read + scoreboard, after a first meta load (RL-08)');
 });
 
 test('RL-06: a run the watchdog gave up on cannot write when it comes back late', async () => {
@@ -428,7 +412,7 @@ test('ESPN: a 200 with the wrong shape is a failure and the last good data stays
 });
 
 test('ESPN: a first load with an empty schedule array is accepted (a league with no matchups yet)', async () => {
-  fresh({ default: { status: L100.status, score: { schedule: [] } } }, A);
+  set({ leagueId: 100, teamId: 0 }); fresh({ default: { status: L100.status, score: { schedule: [] } } }, A);
   const s = await load();
   assert.strictEqual(s.sources.espn.ok, true); assert.strictEqual(s.teams.length, 4);
 });
@@ -436,7 +420,7 @@ test('ESPN: a first load with an empty schedule array is accepted (a league with
 // ---------- BR2-05: watchdogs ----------
 test('watchdog: a hung cookie read returns the last known cookies after the limit', async () => {
   const w = { ...M.WD }; M.WD.cookieMs = 60;
-  fresh(F, A); await M.buildSnapshot();
+  set({ leagueId: 100, teamId: 0 }); fresh(F, A); await M.buildSnapshot();
   cookieHang = true; const t = Date.now();
   const s = await M.buildSnapshot();
   assert.ok(Date.now() - t < 1000, 'the snapshot was built'); assert.ok(s.seq > 0);
@@ -454,17 +438,19 @@ test('watchdog: a loop run that never returns is given up and the loop is free a
 
 test('watchdog: busy never stays true past the limit; a failed build repeats the last good snapshot with an error, never a blank one', async () => {
   const w = { ...M.WD }; M.WD.busyMs = 80; sent.length = 0;
+  // the app's own snapshot counter, whatever ran before (TQ-09: run alone, it is still near 0)
+  set({ leagueId: 100, teamId: 0 }); fresh(F, A); const s0 = await M.buildSnapshot();
   M.setWin({ isDestroyed: () => false, webContents: { send: (c, d) => sent.push(d) } });
   M.hook(() => new Promise(() => {}));
   await M.tickReal(); assert.strictEqual(M.state().busy, false, 'released after the limit'); assert.strictEqual(sent.length, 0, 'nothing sent before the first good snapshot');
-  M.hook(async () => ({ seq: 41, t: Date.now(), errors: [], games: [{ id: 'g' }], me: { id: 1 } }));
+  M.hook(async () => ({ seq: s0.seq, t: Date.now(), errors: [], games: [{ id: 'g' }], me: { id: 1 } }));
   await M.tickReal(); assert.strictEqual(sent.length, 1);
   M.hook(() => { throw new Error('boom'); });
   await M.tickReal();
   assert.ok(sent.every(x => typeof x === 'string'), 'snapshots travel as one JSON string (RL-03)');
   const last = JSON.parse(sent[sent.length - 1]);
   assert.strictEqual(sent.length, 2); assert.ok(last.games.length === 1 && last.me.id === 1, 'the previous data is still there');
-  assert.ok(last.errors.length === 1 && /problem/.test(last.errors[0])); assert.ok(last.seq > 41);
+  assert.ok(last.errors.length === 1 && /problem/.test(last.errors[0])); assert.ok(last.seq > s0.seq);
   M.hook(() => new Promise(() => {})); await M.tickReal(); assert.strictEqual(M.state().busy, false); assert.strictEqual(sent.length, 3);
   M.unhook(); Object.assign(M.WD, w); M.setWin(null);
 });
@@ -485,7 +471,8 @@ test('config: written atomically with a .bak of the last good file; a corrupt fi
 test('config: when both files are unreadable the defaults load and one banner message is sent once', async () => {
   const f = path.join(userData, 'config.json');
   fs.writeFileSync(f, '{"leagueId": 77'); fs.writeFileSync(f + '.bak', 'null');
-  M.loadCfg(); assert.strictEqual(M.getCfg().leagueId, 1330096);
+  M.loadCfg(); assert.strictEqual(M.getCfg().leagueId, 0, 'AL-06: no evidence of the legacy league, so no league (the welcome panel asks)');
+  set({ leagueId: 100 });
   fresh(F, A); let s = await M.buildSnapshot();
   assert.ok(s.errors.includes('Settings file was unreadable and has been reset'));
   s = await M.buildSnapshot(); assert.ok(!s.errors.includes('Settings file was unreadable and has been reset'), 'only once');
@@ -510,7 +497,11 @@ test('CO-04: a first run has no league and asks for it; an earlier version\'s us
   wipe(); fs.writeFileSync(f, JSON.stringify({ season: 0, notify: false })); M.loadCfg();
   assert.strictEqual(M.getCfg().leagueId, 1330096); assert.strictEqual(M.getCfg().notify, false, 'the other settings are kept');
   await M.saveCfg(); assert.strictEqual(JSON.parse(fs.readFileSync(f, 'utf8')).leagueId, 1330096, 'written out, so it stays');
-  wipe(); fs.writeFileSync(path.join(userData, 'last.json'), '{}'); M.loadCfg(); assert.strictEqual(M.getCfg().leagueId, 1330096);
+  wipe(); fs.writeFileSync(path.join(userData, 'last.json'), '{"seq":5,"leagueId":1330096,"teams":[]}'); M.loadCfg(); assert.strictEqual(M.getCfg().leagueId, 1330096);
+  wipe(); fs.writeFileSync(path.join(userData, 'feed.json'), '{"week":3,"league":1330096,"feed":[]}'); M.loadCfg(); assert.strictEqual(M.getCfg().leagueId, 1330096);
+  // AL-06: leftovers of another league, or a bare main.log, are no evidence: no league
+  wipe(); fs.writeFileSync(path.join(userData, 'last.json'), '{"seq":5,"leagueId":555777}'); M.loadCfg(); assert.strictEqual(M.getCfg().leagueId, 0);
+  wipe(); fs.writeFileSync(path.join(userData, 'main.log'), 'started v1.2.5\n'); M.loadCfg(); assert.strictEqual(M.getCfg().leagueId, 0);
   wipe(); set({ leagueId: 100, teamId: 0 });
 });
 
@@ -559,9 +550,10 @@ test('BR-09: mhist, player, gamelog, drive, history and open refuse a malformed 
     assert.strictEqual(urls.length, 0, 'nothing was requested: ' + urls[0]);
     assert.strictEqual(await handlers.drive({}, '__proto__', 1), null); assert.strictEqual(await handlers.drive({}, { a: 1 }, 1), null); assert.strictEqual(await handlers.drive({}, 'nope', 1), null);
     assert.strictEqual(await handlers.history({}, '__proto__'), null); assert.strictEqual(await handlers.history({}, null), null);
-    for (const u of ['https://user:pass@espn.com/', 'https://example.com/', 'http://espn.com/', 'file:///etc/passwd', 'ms-settings:', null, {}]) await handlers.open({}, u);
+    for (const u of ['https://user:pass@espn.com/', 'https://example.com/', 'http://espn.com/', 'https://www.espn.com/nfl/', 'https://github.com/o/r/releases', 'https://github.com/alexmanchez/fantasy-live/releases/../../../x', 'file:///etc/passwd', 'ms-settings:', null, {}]) await handlers.open({}, u);
     assert.deepStrictEqual(opened, [], 'no link outside the allow-list was opened');
-    await handlers.open({}, 'https://www.espn.com/nfl/'); assert.deepStrictEqual(opened, ['https://www.espn.com/nfl/']);
+    // SR-10: the only link the app opens is its releases page (the "New version" notice)
+    await handlers.open({}, 'https://github.com/alexmanchez/fantasy-live/releases/tag/v9.0.0'); assert.deepStrictEqual(opened, ['https://github.com/alexmanchez/fantasy-live/releases/tag/v9.0.0']);
     // a well-formed ticker is fetched, with the ticker in the path as given
     await handlers.mhist({}, 'KXNFLGAME-26DEC13AAABBB-AAA');
     assert.ok(urls.length > 0 && urls.every(u => u.startsWith('https://api.elections.kalshi.com/trade-api/v2/series/KXNFLGAME/markets/KXNFLGAME-26DEC13AAABBB-AAA/candlesticks?')), urls[0]);
@@ -595,11 +587,36 @@ test('cfg:set refuses a league id that is not a safe integer (BR-09)', () => {
   for (const v of [1e21, 1e12, -5, 1.5, '1e21']) assert.strictEqual(set({ leagueId: v }).leagueId, before, String(v));
 });
 
+test('AC-01: Text size is one of five steps, saved in config.json, sent to the page; Ctrl + / - / 0 step it', async () => {
+  const msgs = []; let prevented = 0;
+  M.setWin({ isDestroyed: () => false, webContents: { send: (ch, v) => msgs.push([ch, v]), toggleDevTools: noop }, isFullScreen: () => false, setFullScreen: noop });
+  try {
+    set({ textSize: 1 }); msgs.length = 0;
+    for (const v of [0.8, 2, 1.2, 'x', null, -1]) assert.strictEqual(set({ textSize: v }).textSize, 1, String(v));
+    assert.deepStrictEqual(msgs, [], 'an invalid size sends nothing');
+    assert.strictEqual(set({ textSize: 1.3 }).textSize, 1.3);
+    assert.deepStrictEqual(msgs, [['textSize', 1.3]]);
+    assert.strictEqual(get().textSize, 1.3);
+    await M.cfgIdle();
+    assert.strictEqual(JSON.parse(fs.readFileSync(path.join(userData, 'config.json'), 'utf8')).textSize, 1.3);
+    const key = (k, o = {}) => wcOn['before-input-event']({ preventDefault: () => { prevented++; } }, { type: 'keyDown', key: k, code: '', control: process.platform !== 'darwin', meta: process.platform === 'darwin', alt: false, ...o });
+    msgs.length = 0;
+    key('='); assert.strictEqual(get().textSize, 1.5);
+    key('='); assert.strictEqual(get().textSize, 1.5, 'stays at the largest');
+    key('-'); assert.strictEqual(get().textSize, 1.3);
+    key('0'); assert.strictEqual(get().textSize, 1);
+    assert.deepStrictEqual(msgs.map(m => m[1]), [1.5, 1.5, 1.3, 1]);
+    assert.strictEqual(prevented, 4);
+    key('=', { control: false, meta: false }); assert.strictEqual(get().textSize, 1, 'no modifier: not a zoom key');
+  } finally { set({ textSize: 1 }); M.setWin(null); }
+});
+
 test('NFL scores: a 403 from one ESPN host falls back to the other and is never called a sign-in problem', async () => {
   const real = globalThis.fetch, hits = [];
+  await M.LOOPS.nfl.p;   // a scoreboard run still going from start-up (when this test runs alone) would add its own hits (TQ-09)
   try {
     globalThis.fetch = async url => { if (/\/sports\/football\/nfl\/scoreboard/.test(url)) { hits.push(new URL(url).host); return /site\.api\.espn\.com/.test(url) ? bad(403) : ok({ events: [] }); } return real(url); };
-    fresh(L100, A); M.nflHostSet(0);
+    set({ leagueId: 100, teamId: 0 }); fresh(L100, A); M.nflHostSet(0);
     await M.LOOPS.nfl.go();
     assert.deepStrictEqual(hits, ['site.api.espn.com', 'site.web.api.espn.com']);
     assert.strictEqual(M.SRC.nfl.ok, true, 'the other host answered');

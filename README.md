@@ -27,11 +27,15 @@ click **Done**, open **System Settings > Privacy & Security**, scroll to "Fantas
 The data folder is `~/Library/Application Support/fantasy-live`; to uninstall, drag the app to the Trash.
 Shortcuts on a Mac: Cmd+R refreshes, Control-Cmd+F is full screen.
 
+Text too small? **Settings > Text size** (90% to 150%), or Ctrl + and Ctrl − (Cmd + and Cmd − on a Mac); Ctrl 0 goes back to 100%.
+
 When a newer version is out, a small **New version** link appears in the top bar (and in Settings). It opens the Releases page:
 download the new installer and run it over the old one (on a Mac, drag the new app over the old one). Your sign-in and settings are kept. The app never downloads or installs anything by itself.
 
-Your ESPN login is stored only on your own computer, in `%APPDATA%\fantasy-live` with your settings and logs. Nothing is sent
-anywhere except ESPN, Kalshi, Polymarket and GitHub (only to check for a newer version). **Sign out** in the app removes the ESPN session. To uninstall, use Windows
+You sign in on ESPN's own page. Fantasy Live never stores your password: it keeps only ESPN's sign-in cookie, on your own computer
+(`%APPDATA%\fantasy-live`, with your settings and logs), and sends it only to ESPN. The app talks to ESPN (your league, scores, player
+photos), Kalshi and Polymarket (prices), Open-Meteo (game-day weather), Google Fonts (the app's typefaces) and GitHub (to see if a newer
+version is out). Nothing else, and it sends none of your data to any of them except ESPN. **Sign out** in the app removes the ESPN session. To uninstall, use Windows
 Settings > Apps > Installed apps > Fantasy Live > Uninstall; delete `%APPDATA%\fantasy-live` too if you also want to remove
 your sign-in and settings.
 
@@ -49,3 +53,9 @@ your sign-in and settings.
    To rehearse without publishing, run the Release workflow by hand (Actions > Release > Run workflow): it stops after uploading the installer as a workflow artifact. Check with `gh release view vX.Y.Z` (or `gh run watch`).
 
 To build locally: `npm run dist` writes `dist/Fantasy-Live-Setup-<version>.exe`; `npm run dist:mac` (on a Mac only) writes `dist/Fantasy-Live-<version>-mac.dmg`; `npm run pack` makes an unpacked app in `dist/win-unpacked`.
+
+## Data credits
+- Expected fantasy points ("Actual vs expected", the "Buy low" flag): [ffopportunity](https://github.com/ffverse/ffopportunity) by the ffverse
+  team, data licensed [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Fantasy Live reads the published weekly file and
+  rescores it with your league's settings; none of ffopportunity's code is used.
+- Game weather: [Open-Meteo](https://open-meteo.com/) (CC BY 4.0).

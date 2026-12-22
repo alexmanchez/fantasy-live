@@ -13,9 +13,11 @@
 // A D/ST in progress is 'model' too: the live D/ST model (dstproj.projectLive), row.model = { mean, p10, p90, live: true, oppPts, oppSrc }.
 // A player whose game is in progress keeps the same rule (the market projection is live).
 //
-// "vs your starter" (`up`) compares a player who has not kicked off with the weakest starter of MY team he could replace (an empty
-// lineup slot or a starter on bye counts as 0). My starters are valued here, by the same engine and the same Kalshi ladders as the free
-// agents, so the answer does not depend on which matchup is on screen. Like is compared with like: when one side has a market (or
+// "vs your starter" (`up`) compares a player who has not kicked off with the player of MY best lineup he would push out (TB-01): the
+// best lineup is built from my starters and bench players who have not kicked off, so a bench player better than a starter counts before
+// any free agent (up.bench says the one pushed out sits on my bench now); an empty lineup slot or a starter on bye counts as 0. My
+// players are valued here, by the same engine and the same Kalshi ladders as the free agents, so the answer does not depend on which
+// matchup is on screen. Like is compared with like: when one side has a market (or
 // model) number and the other only ESPN's, both sides use ESPN's projection and up.espn says so.
 //
 // The simulations behind the numbers are memoised on their inputs (mktproj.projectFull per player, dstproj.project per defense), so a
@@ -104,20 +106,23 @@ const slimModel = m => ({ mean: m.mean, p10: m.p10, p90: m.p90, src: m.src, opp:
  *            gameOf(proId) -> { ab, gid, state: 'PRE'|'LIVE'|'FINAL'|'BYE', frac, vs, kick, kickTs, clock, oppPts?, oppFinal? (in progress) },
  *            propsOf(g) -> Kalshi prop rows for that game (or null), dstOf(g) -> { totals, td, implied: { [ab]: pts }, asOf } (or null),
  *            oppOf(g) -> opponent abbreviation, kc(ab) -> Kalshi team code, teams: { id: { abbrev, name } }, myId,
+ *            epOf(r, g) -> the player's actual-vs-expected summary (ep.js) or null: travels on the row as `ep`, changes no number,
  *            wxOf(g) -> the game's weather (weather.js view) or null: ESPN-based numbers of a game with material weather are multiplied by
  *            the position's factor and the row says so (wx: { m, k }); market projections are left alone,
- *            starters: my lineup, [{ id, n, pid, slot, slotName, state, calc: { full, pos, out, act, proj, slot, a, pr, g } }]: each is valued
+ *            actOf(id) (optional) -> a rostered player's stat line this week from the league data ({ appliedTotal, stats, appliedStats }),
+            starters: my lineup, [{ id, n, pid, slot, slotName, state, calc: { full, pos, out, act, proj, slot, a, pr, g } }]: each is valued
  *            here like a free agent (calc.a / calc.pr are mktproj.pickStats maps); or with val (and optionally kind, espn) given directly;
- *            an empty slot is { empty: true, val: 0 } }
+ *            an empty slot is { empty: true, val: 0 }; el (optional): the starting slots he may fill (player.el),
+ *            bench: my bench players in the same shape (with el); with bench, the comparison is with my best lineup (TB-01) }
  * @returns { rows: [...skill players and kickers], dst: [...all D/STs] }, both sorted by `best`, highest first. A D/ST row's model is
  *   the short form { mean, p10, p90, src, opp, oppPts, tdSrc, tdP, asOf } (or the live one); the full model is in player().
  */
 function view(o) {
   const teams = o.teams || {};
-  const base = (r, g) => ({ id: r.id, n: r.n, full: r.full, pos: r.pos, pid: r.pid, ab: g.ab, vs: g.vs || '', kick: g.kick || '', state: g.state, clock: g.clock || '',
+  const base = (r, g) => ({ id: r.id, n: r.n, full: r.full, pos: r.pos, pid: r.pid, ab: g.ab, vs: g.vs || '', kick: g.kick || '', ...(g.kickTs != null ? { kickTs: g.kickTs } : {}), state: g.state, clock: g.clock || '',
     inj: r.inj && r.inj !== 'ACTIVE' ? r.inj : '', out: r.out, status: r.onTeamId ? 'T' : r.status === 'WAIVERS' ? 'W' : 'FA', waiverAt: r.status === 'WAIVERS' ? r.waiverAt : null,
     own: r.own == null ? null : r1(r.own), ownChg: r.ownChg == null ? null : r1(r.ownChg), avg: r.avg == null ? null : r1(r.avg),
-    act: r.a ? r.a.appliedTotal || 0 : 0, espn: r.pr && typeof r.pr.appliedTotal === 'number' ? r1(r.pr.appliedTotal) : null, head: head(r, g.ab) });
+    act: r.a ? r.a.appliedTotal || 0 : 0, espn: r.pr && typeof r.pr.appliedTotal === 'number' ? r1(r.pr.appliedTotal) : null, head: head(r, g.ab), ...epOf(o, r, g) });
   const dstW = DST.weights(o.scoringItems);
   const settle = (x, g, r) => {   // the headline number when no market or pre-game model applies: the one projection rule (liveproj.js)
     if (g.state === 'BYE') { x.best = 0; x.src = 'bye'; return; }
@@ -129,7 +134,8 @@ function view(o) {
   };
 
   // every D/ST first: the model needs the other defense's touchdown expectation
-  const dstRecs = (o.rows || []).filter(r => r.pos === 'D/ST').map(r => ({ r, g: o.gameOf(r.proId) }));
+  const recs = (o.rows || []).map(r => withAct(o, r));
+  const dstRecs = recs.filter(r => r.pos === 'D/ST').map(r => ({ r, g: o.gameOf(r.proId) }));
   const tdByAb = {};
   for (const { r, g } of dstRecs) if (r.pr) tdByAb[g.ab] = DST.tdMean(r.pr.stats);
   const dst = dstRecs.map(({ r, g }) => {
@@ -142,7 +148,7 @@ function view(o) {
     return x;
   });
 
-  const rows = (o.rows || []).filter(r => r.pos !== 'D/ST' && !r.onTeamId).map(r => {
+  const rows = recs.filter(r => r.pos !== 'D/ST' && !r.onTeamId).map(r => {
     const g = o.gameOf(r.proId), x = base(r, g);
     settle(x, g, r);
     const c = skillCalc(o, rec(r), g);
@@ -155,31 +161,80 @@ function view(o) {
     return x;
   });
 
-  // the weakest starter each available player could replace (only players and starters that have not kicked off)
+  // TB-01: "vs your starter" is measured against MY BEST LINEUP, not my starters as set. The open slots are those of starters who have not
+  // kicked off (a starter on bye, an empty slot included); a slot whose player is in progress or final is locked. The best lineup fills
+  // the open slots from those starters and my bench players who have not kicked off and are not out (lineup.js-style exact maximum: the
+  // lineups that fit form a matroid, so adding players by value, highest first, whenever they still fit, is optimal). A free agent is then
+  // compared with the player of that lineup he would push out: the lowest-valued one whose removal lets him fit (an empty slot or a starter
+  // on bye counts as 0). A bench player better than a starter takes the starter's place first, so the tab never advises an add who would
+  // sit behind my own bench.
   const dstById = Object.fromEntries(dst.map(d => [d.id, d]));
-  const open = (o.starters || []).filter(s => s.state === 'PRE' || s.state === 'BYE').map(s => {
-    if (s.empty || s.state === 'BYE') return { ...s, val: 0, zero: true };   // an empty slot or a starter on bye is worth 0 whatever the yardstick
+  const value = s => {   // a roster player's number, valued here like a free agent: { val, kind, espn }
     const d = s.pid === 16 ? dstById[s.id] : null;
     if (d) return { ...s, val: d.best, kind: d.src, espn: d.out ? 0 : wxe(d.espn, d.wx) };   // my own D/ST: the number its row shows
     if (typeof s.val === 'number' || !s.calc) return s;
     const c = s.calc, espn = c.out ? 0 : wxe(c.proj, wxm(o, c.pos, c.g)), k = skillCalc(o, c, c.g);
     return k.m ? { ...s, val: k.m.mean, kind: srcOf(k.m), espn } : { ...s, val: espn, kind: 'espn', espn };
-  }).filter(s => typeof s.val === 'number');
+  };
+  const slotsFor = pid => Object.keys(ELIG).map(Number).filter(k => ELIG[k].includes(pid));
+  const openSlots = [], pool = [];
+  for (const s of o.starters || []) {
+    if (s.state !== 'PRE' && s.state !== 'BYE') continue;   // in progress or final: his slot is locked
+    openSlots.push(s.slot);
+    if (s.empty || s.state === 'BYE') { pool.push({ ...s, val: 0, zero: true, el: [s.slot], rank: 2 }); continue; }   // worth 0 whatever the yardstick
+    const v = value(s);
+    if (typeof v.val === 'number') pool.push({ ...v, el: [...new Set([s.slot, ...(Array.isArray(s.el) ? s.el : slotsFor(s.pid))])], rank: 0 });
+  }
+  for (const b of o.bench || []) {
+    if (b.state !== 'PRE' || b.empty || (b.calc && b.calc.out) || b.out) continue;
+    const v = value(b);
+    if (typeof v.val === 'number') pool.push({ ...v, bench: true, el: Array.isArray(b.el) ? b.el : slotsFor(b.pid), rank: 1 });
+  }
+  const fits = xs => fitSlots(xs.map(x => x.el), openSlots);
+  // highest value first; on a tie a starter keeps his place before a bench player, and a placeholder worth 0 comes last
+  const best = [];
+  for (const x of pool.slice().sort((a, b) => b.val - a.val || a.rank - b.rank)) if (best.length < openSlots.length && fits([...best, x])) best.push(x);
+  { const m = fits(best) || []; best.forEach((x, i) => { x.at = x.bench ? openSlots[m[i]] : x.slot; }); }   // a bench player is named by the slot he would fill
   for (const x of [...rows, ...dst]) {
     if (x.state !== 'PRE' || x.status === 'T' || x.best == null) continue;
     const xe = x.out ? 0 : wxe(x.espn, x.wx);   // ESPN's projection as the app counts it (weather included), like the starter's
+    const xel = slotsFor(x.pid);
+    if (!xel.some(k => openSlots.includes(k))) continue;
     // lowest value first; at equal value an empty slot, then the position's own slot before a flex
-    const own = s => (ELIG[s.slot] || []).length === 1 ? 0 : 1;
-    const c = open.filter(s => (s.empty || s.id !== x.id) && (ELIG[s.slot] || []).includes(x.pid)).map(s => {
+    const own = s => (ELIG[s.at] || []).length === 1 ? 0 : 1;
+    const c = best.filter((s, i) => s.id !== x.id && fits([...best.slice(0, i), ...best.slice(i + 1), { el: xel }])).map(s => {
       // one side priced by a market or the model, the other only by ESPN: both on ESPN's projection
       const mixed = !s.zero && s.kind != null && mkKind(s.kind) !== mkKind(x.src);
       return mixed && s.espn != null && xe != null ? { ...s, val: s.espn, mine: xe, basis: 'espn' } : { ...s, mine: x.best, basis: mixed ? 'mixed' : '' };
     }).sort((a, b) => a.val - b.val || !!b.empty - !!a.empty || own(a) - own(b))[0];
-    if (c) x.up = { d: r1(c.mine - c.val), n: c.n, slot: c.slotName, val: r1(c.val), ...(c.basis === 'espn' ? { espn: true } : c.basis === 'mixed' ? { mixed: true } : {}), ...(c.empty ? { empty: true } : c.state === 'BYE' ? { bye: true } : {}) };
+    if (c) x.up = { d: r1(c.mine - c.val), n: c.n, slot: c.bench ? slotName(c.at) : c.slotName, val: r1(c.val), ...(c.basis === 'espn' ? { espn: true } : c.basis === 'mixed' ? { mixed: true } : {}), ...(c.empty ? { empty: true } : c.state === 'BYE' ? { bye: true } : c.bench ? { bench: true } : {}) };
   }
   const by = (a, b) => (b.best == null ? -1 : b.best) - (a.best == null ? -1 : a.best) || (b.own || 0) - (a.own || 0);
   return { rows: rows.sort(by), dst: dst.sort(by) };
 }
+
+// Can these players fill distinct open slots? els[i]: the slot ids player i may fill; slots: the open slot ids (one entry per slot).
+// Returns the slot index of each player (an exact bipartite matching, augmenting paths) or null when they do not all fit.
+function fitSlots(els, slots) {
+  const at = new Array(slots.length).fill(-1), mine = new Array(els.length).fill(-1);
+  const go = (i, seen) => {
+    for (let j = 0; j < slots.length; j++) {
+      if (seen[j] || !els[i].includes(slots[j])) continue;
+      seen[j] = true;
+      if (at[j] < 0 || go(at[j], seen)) { at[j] = i; mine[i] = j; return true; }
+    }
+    return false;
+  };
+  for (let i = 0; i < els.length; i++) if (!go(i, [])) return null;
+  return mine;
+}
+
+// LD-06: a rostered player's points this week from the league data the lineups use (o.actOf(id) -> { appliedTotal, stats, appliedStats },
+// refreshed with the live scores), not from the player-pool list, which is read every 5 to 10 minutes. Others keep the list's numbers.
+const withAct = (o, r) => { const a = r.onTeamId && o.actOf ? o.actOf(r.id) : null; return a && typeof a.appliedTotal === 'number' ? { ...r, a } : r; };
+
+// Actual vs expected points lately (ep.js summary, injected by main.js): { ep } or nothing.
+const epOf = (o, r, g) => { const e = o.epOf ? o.epOf(r, g) : null; return e ? { ep: e } : null; };
 
 // The one projection rule applied to a parse() record.
 const liveOf = (r, g, dstW, w) => LP.playerLive({ pos: r.pos, out: r.out, act: r.a ? r.a.appliedTotal || 0 : 0, proj: r.pr ? r.pr.appliedTotal || 0 : 0, g, name: r.full, wx: w ? w.m : null,
@@ -223,13 +278,15 @@ function dstCalc(o, r, g, otherTd) {
  *   mkt (full mktproj result incl. det, + asOf), mktSkip, model (D/ST: dstproj result incl. parts, tiers, ladder) }, items: prop items }
  */
 function player(o, id) {
-  const r = (o && o.rows || []).find(x => x.id === id);
-  if (!r) return null;
+  const r0 = (o && o.rows || []).find(x => x.id === id);
+  if (!r0) return null;
+  const r = withAct(o, r0);
   const g = o.gameOf(r.proId), act = r.a ? r.a.appliedTotal || 0 : 0, proj = r.pr ? r.pr.appliedTotal || 0 : 0, teams = o.teams || {};
   const w = wxm(o, r.pos, g), lv = liveOf(r, g, DST.weights(o.scoringItems), w), live = lv.live;
   const p = { id: r.id, brk: null, n: r.n, full: r.full, pid: r.pid, pos: r.pos, slot: null, slotName: r.pos, act, proj, live, liveSrc: lv.src, rem: Math.max(0, live - act), g, out: r.out, inj: r.inj || '', head: head(r, g.ab),
     fa: { status: r.onTeamId ? 'T' : r.status === 'WAIVERS' ? 'W' : 'FA', owner: r.onTeamId && teams[r.onTeamId] ? teams[r.onTeamId].name || teams[r.onTeamId].abbrev : '' } };
   if (lv.wx || (w && r.pos === 'D/ST' && g.state === 'PRE' && !r.out)) p.wx = w;
+  Object.assign(p, epOf(o, r, g));
   if (r.pos === 'D/ST') {
     const other = {}; for (const x of o.rows) if (x.pos === 'D/ST' && x.pr) other[o.gameOf(x.proId).ab] = DST.tdMean(x.pr.stats);
     const c = dstCalc(o, r, g, opp => other[opp]);

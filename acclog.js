@@ -13,9 +13,19 @@
 // score() is the scorecard for one league and season. Its headline counts only readings whose market number could carry a flag
 // (not thin); `flagged` is the subset that was flagged. A tie is the two misses within 0.05 of each other.
 //
+// When may the card say who is closer (AM-01)? Only when a simple significance rule is met, otherwise it says "too early to call":
+// a two-sided exact sign test on the player-games where one side was closer (ties left out) gives p < SIG_P (0.05), AND the readings
+// span at least MIN_WEEKS (3) NFL weeks, because the player-games of one Sunday slate are not independent of each other. `call` is then
+// 'mkt' or 'espn' (for the headline and for flagged), else null. Example: 58 v 45 gives p = 0.24 (no call), 8 v 6 gives p = 0.79.
+//
+// A reading with no kickoff time (older free-agent readings, AM-02) counts as stale when it settled more than STALE_NOKT_H hours after
+// it was read: the game then kicked off more than a day after the reading.
+//
 // Pure module: no Electron, no file access. main.js loads, tracks on each snapshot build and saves; tested by test/disagree.test.js.
 
-const STALE_H = 24, EXPIRE_D = 10, MAX_DONE = 6000, TIE = 0.05;
+const { Phi } = require('./mathutil');
+
+const STALE_H = 24, STALE_NOKT_H = 28, EXPIRE_D = 10, MAX_DONE = 6000, TIE = 0.05, SIG_P = 0.05, MIN_WEEKS = 3;
 const fin = x => typeof x === 'number' && Number.isFinite(x);
 const r1 = x => Math.round(x * 10) / 10;
 
@@ -34,7 +44,9 @@ function clean(j) {
 /**
  * @param store   as above (changed in place)
  * @param ctx     { season, leagueId, week }
- * @param players [{ id, n, pos, state: 'PRE' | 'LIVE' | 'FINAL' | 'BYE', act, mkt (mean), espn, dis (disagree.gap result or null), kt? }]
+ * @param players [{ id, n, pos, state: 'PRE' | 'LIVE' | 'FINAL' | 'BYE', act, mkt (mean), espn, dis (disagree.gap result or null), kt?, out? }]
+ *                The same player may appear twice (a roster player of the focused matchup and the league's rosters): a later entry
+ *                without numbers never undoes a reading, and the first FINAL one settles it.
  * @param now     ms
  * @returns true when the store changed (the caller saves it)
  */
@@ -46,6 +58,8 @@ function track(store, ctx, players, now) {
     if (!p || p.id == null) continue;
     const k = `${ctx.season}-${ctx.leagueId}-w${ctx.week}-${p.id}`, cur = store.pending[k];
     if (p.state === 'PRE') {
+      // AM-03: a player ruled out before kickoff would settle at 0 and hand ESPN a "win" decided by the injury report: drop his reading
+      if (p.out) { if (cur) { delete store.pending[k]; changed = true; } continue; }
       if (!p.dis || !fin(p.mkt) || !fin(p.espn) || done.has(k)) continue;
       const espn = r1(p.espn);
       if (cur && cur.mkt === p.mkt && cur.espn === espn && cur.flag === p.dis.flag && cur.thin === !!p.dis.thin) { if (now - cur.t >= 3600000) { cur.t = now; changed = true; } continue; }   // same reading, seen again: its time moves on (and is saved) once an hour
@@ -65,7 +79,7 @@ function track(store, ctx, players, now) {
 
 /**
  * @returns { n, mkt, espn, tie (how many times each was closer), maeMkt, maeEspn (average miss, 1 decimal; null with n 0), weeks,
- *            flagged: { n, mkt, espn, tie } }
+ *            call ('mkt' | 'espn' | null: the significance rule above), flagged: { n, mkt, espn, tie, call } }
  */
 function score(store, ctx) {
   const side = () => ({ n: 0, mkt: 0, espn: 0, tie: 0 });
@@ -73,12 +87,24 @@ function score(store, ctx) {
   let em = 0, ee = 0;
   for (const r of (store && store.done) || []) {
     if (!ctx || r.s !== ctx.season || r.l !== ctx.leagueId || r.thin) continue;
-    if (fin(r.kt) && r.kt - r.t > STALE_H * 3600000) continue;
+    if (fin(r.kt) ? r.kt - r.t > STALE_H * 3600000 : fin(r.ft) && r.ft - r.t > STALE_NOKT_H * 3600000) continue;
     const m = Math.abs(r.act - r.mkt), e = Math.abs(r.act - r.espn), w = Math.abs(m - e) < TIE ? 'tie' : m < e ? 'mkt' : 'espn';
     all.n++; all[w]++; em += m; ee += e; weeks.add(r.w);
     if (r.flag) { flagged.n++; flagged[w]++; }
   }
-  return { ...all, maeMkt: all.n ? r1(em / all.n) : null, maeEspn: all.n ? r1(ee / all.n) : null, weeks: weeks.size, flagged };
+  const call = x => { const p = signP(x.mkt, x.espn); return weeks.size >= MIN_WEEKS && p < SIG_P ? (x.mkt > x.espn ? 'mkt' : 'espn') : null; };
+  return { ...all, maeMkt: all.n ? r1(em / all.n) : null, maeEspn: all.n ? r1(ee / all.n) : null, weeks: weeks.size, call: call(all), flagged: { ...flagged, call: call(flagged) } };
 }
 
-module.exports = { empty, clean, track, score, STALE_H, EXPIRE_D };
+// Two-sided exact sign test: the chance of a split at least this uneven between a and b if each side were closer half the time.
+function signP(a, b) {
+  const n = a + b, k = Math.min(a, b);
+  if (!(n > 0)) return 1;
+  if (n > 1000) return Math.min(1, 2 * Phi((k + 0.5 - n / 2) / Math.sqrt(n / 4)));   // 2^-n underflows: the normal approximation is exact enough there
+  let c = 1, t = 0;   // c = C(n, i) / 2^n, built up term by term so large n never overflows
+  for (let i = 0; i < n; i++) c /= 2;
+  for (let i = 0; i <= k; i++) { t += c; c = c * (n - i) / (i + 1); }
+  return Math.min(1, 2 * t);
+}
+
+module.exports = { empty, clean, track, score, signP, STALE_H, STALE_NOKT_H, EXPIRE_D, SIG_P, MIN_WEEKS };

@@ -20,6 +20,22 @@ test('gap: flagged only at 2 points AND 15% of ESPN, big at 4 points AND 25%', (
   assert.strictEqual(gap(15, 20).big, true);
 });
 
+test('test-quality A2-A4: gap and swap thresholds at their boundaries', () => {
+  // the 2-point and 15% rules at exactly the line (ESPN 10: 15% is 1.5, so the 2 points decide; ESPN 20: 15% is 3)
+  assert.strictEqual(gap(12, 10).flag, 'up'); assert.strictEqual(gap(11.9, 10).flag, null);
+  assert.strictEqual(gap(23, 20).flag, 'up'); assert.strictEqual(gap(22.9, 20).flag, null);
+  // big: 4 points and 25%; a 4.5-point gap that is 20% of ESPN is flagged but not big (A4)
+  assert.deepStrictEqual([gap(27, 22.5).flag, gap(27, 22.5).big], ['up', false]);
+  assert.strictEqual(gap(20, 16).big, true); assert.strictEqual(gap(19.9, 16).big, false);
+  assert.strictEqual(gap(25, 20).big, true, '5 points and exactly 25%');
+  // A2: a market pricing exactly half of the points is trusted; just under half is not
+  assert.strictEqual(gap(14, 10, { mktShare: 0.5 }).flag, 'up'); assert.strictEqual(gap(14, 10, { mktShare: 0.49 }).flag, null);
+  // A3: the market's swap advice needs a 2-point lead; 1.8 gives nothing
+  const st = pl(1, 'S. One', 2, 10, 10), b18 = pl(2, 'B. Two', 20, 11.8, 10), b20 = pl(3, 'B. Three', 20, 12, 10);
+  assert.deepStrictEqual(DIS.swaps({ starters: [st], bench: [b18], canPlay }), []);
+  assert.strictEqual(DIS.swaps({ starters: [st], bench: [b20], canPlay }).length, 1);
+});
+
 test('gap: a thin, touchdown-only or mostly-ESPN market number is never flagged', () => {
   for (const x of [{ quality: 'thin' }, { tdOnly: true }, { mktShare: 0.3 }]) {
     const r = gap(17.4, 11.8, x);
@@ -121,8 +137,47 @@ test('acclog score: who was closer, flagged subset, thin and stale readings left
     { k: 'f', s: 2026, l: 78, w: 15, mkt: 20, espn: 10, flag: 'up', thin: false, t: T0, kt: T0 + H, act: 20 },      // another league
     { k: 'g', s: 2025, l: 77, w: 15, mkt: 20, espn: 10, flag: 'up', thin: false, t: T0, kt: T0 + H, act: 20 },      // another season
   ];
-  assert.deepStrictEqual(ACC.score({ done }, CTX), { n: 3, mkt: 1, espn: 1, tie: 1, maeMkt: 2, maeEspn: 2.7, weeks: 2, flagged: { n: 2, mkt: 1, espn: 0, tie: 1 } });
-  assert.deepStrictEqual(ACC.score(ACC.empty(), CTX), { n: 0, mkt: 0, espn: 0, tie: 0, maeMkt: null, maeEspn: null, weeks: 0, flagged: { n: 0, mkt: 0, espn: 0, tie: 0 } });
+  assert.deepStrictEqual(ACC.score({ done }, CTX), { n: 3, mkt: 1, espn: 1, tie: 1, maeMkt: 2, maeEspn: 2.7, weeks: 2, call: null, flagged: { n: 2, mkt: 1, espn: 0, tie: 1, call: null } });
+  assert.deepStrictEqual(ACC.score(ACC.empty(), CTX), { n: 0, mkt: 0, espn: 0, tie: 0, maeMkt: null, maeEspn: null, weeks: 0, call: null, flagged: { n: 0, mkt: 0, espn: 0, tie: 0, call: null } });
+});
+
+test('AM-01: the scorecard names a side only past a two-sided sign test at p < 0.05 and three logged weeks', () => {
+  // the audit's numbers: 58 v 45 and 8 v 6 are no result
+  assert.ok(Math.abs(ACC.signP(58, 45) - 0.237) < 0.001); assert.ok(Math.abs(ACC.signP(8, 6) - 0.791) < 0.001);
+  assert.strictEqual(ACC.signP(0, 0), 1); assert.strictEqual(ACC.signP(5, 5), 1);
+  assert.ok(ACC.signP(15, 5) < 0.05 && ACC.signP(14, 6) > 0.05, 'the boundary: 15 v 5 (p 0.041) calls, 14 v 6 (p 0.115) does not');
+  assert.ok(ACC.signP(2600, 2400) < 0.01 && ACC.signP(2510, 2490) > 0.5, 'large samples do not underflow');
+  const row = (i, w, win, flag = null) => ({ k: 'r' + i, s: 2026, l: 77, w, mkt: win ? 11 : 14, espn: win ? 14 : 11, flag, thin: false, t: T0, kt: T0 + H, act: 10 });
+  const mk = (weeks, a, b, flagA = 0) => { const d = []; let i = 0; for (let j = 0; j < a; j++) d.push(row(i++, 14 + (j % weeks), true, j < flagA ? 'up' : null)); for (let j = 0; j < b; j++) d.push(row(i++, 14 + (j % weeks), false)); return { done: d }; };
+  assert.strictEqual(ACC.score(mk(3, 15, 5), CTX).call, 'mkt');
+  assert.strictEqual(ACC.score(mk(3, 5, 15), CTX).call, 'espn');
+  assert.strictEqual(ACC.score(mk(3, 14, 6), CTX).call, null, 'not significant');
+  assert.strictEqual(ACC.score(mk(2, 40, 5), CTX).call, null, 'significant, but two weeks are mostly one slate: too early');
+  const f = ACC.score(mk(3, 15, 5, 10), CTX).flagged;
+  assert.deepStrictEqual(f, { n: 10, mkt: 10, espn: 0, tie: 0, call: 'mkt' });
+});
+
+test('AM-02: a reading with no kickoff time that settled over 28 hours after it was read is stale', () => {
+  const r = (k, ft) => ({ k, s: 2026, l: 77, w: 14, mkt: 14, espn: 10, flag: 'up', thin: false, t: T0, ft, act: 16 });
+  assert.strictEqual(ACC.score({ done: [r('a', T0 + 27 * H), r('b', T0 + 29 * H)] }, CTX).n, 1);
+});
+
+test('AM-03: a player ruled out before kickoff loses his reading; one ruled out after it is untouched', () => {
+  const s = ACC.empty();
+  ACC.track(s, CTX, [rd(1, 'PRE'), rd(2, 'PRE')], T0);
+  assert.strictEqual(ACC.track(s, CTX, [rd(1, 'PRE', { out: true, dis: null })], T0 + H), true);
+  assert.strictEqual(s.pending['2026-77-w14-1'], undefined);
+  assert.strictEqual(ACC.track(s, CTX, [rd(1, 'FINAL', { act: 0, dis: null })], T0 + 6 * H), false, 'nothing to settle at 0');
+  ACC.track(s, CTX, [rd(2, 'LIVE', { out: true, dis: null })], T0 + 3 * H);
+  assert.ok(s.pending['2026-77-w14-2'], 'in progress: the reading is frozen whatever the status says');
+});
+
+test('AM-05: a second entry for the same player without numbers never undoes the reading; the FINAL one settles it', () => {
+  const s = ACC.empty();
+  ACC.track(s, CTX, [rd(1, 'PRE'), rd(1, 'PRE', { mkt: undefined, dis: null })], T0);
+  assert.ok(s.pending['2026-77-w14-1']);
+  ACC.track(s, CTX, [rd(1, 'FINAL', { act: 12, dis: null }), rd(1, 'FINAL', { act: 12, dis: null })], T0 + 6 * H);
+  assert.strictEqual(s.done.length, 1);
 });
 
 test('acclog clean: a damaged file loads as what is usable', () => {

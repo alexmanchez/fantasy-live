@@ -19,3 +19,15 @@ test('parseLeague: digits, a pasted league link with or without a season, and wh
   assert.match(parseLeague('https://fantasy.espn.com/football/players/add', DEC).err, /no league in it/);
   assert.strictEqual(nflSeason(DEC), 2026); assert.strictEqual(nflSeason(MAR), 2026, 'January to May is still last season'); assert.strictEqual(nflSeason(new Date(2027, 5, 1)), 2027);
 });
+
+test('AL-05 / RG-10: a basketball, baseball, hockey or women\'s basketball league link is named as such, not taken as football', async () => {
+  const { parseLeague } = await load();
+  for (const [u, sport] of [['https://fantasy.espn.com/basketball/league?leagueId=999888', 'basketball'], ['https://fantasy.espn.com/baseball/team?leagueId=999888&teamId=2', 'baseball'],
+    ['fantasy.espn.com/hockey/league?leagueId=999888&seasonId=2026', 'hockey'], ['https://fantasy.espn.com/womens-basketball/league?leagueId=999888', "women's basketball"],
+    ['https://www.espn.com/fantasy/basketball/league?leagueId=999888', 'basketball']]) {
+    const r = parseLeague(u, DEC);
+    assert.strictEqual(r.leagueId, undefined, u); assert.match(r.err, new RegExp(`ESPN ${sport} league\\. Fantasy Live follows football leagues`), u);
+  }
+  assert.deepStrictEqual(parseLeague('https://fantasy.espn.com/football/league?leagueId=999888', DEC), { leagueId: 999888 }, 'football is accepted');
+  assert.deepStrictEqual(parseLeague('https://www.espn.com/fantasy/football/league?leagueId=999888', DEC), { leagueId: 999888 });
+});

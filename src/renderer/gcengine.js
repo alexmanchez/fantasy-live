@@ -77,7 +77,7 @@ function prep(pl, m, dir) {
   const td = !!pl.sc && /touchdown/i.test(ty);
   const lane = /\bleft\b/i.test(t) ? .2 : /\bright\b/i.test(t) ? .8 : /middle/i.test(t) ? .5 : (t.length % 2 ? .38 : .62);
   const deep = /\bdeep\b/i.test(t);
-  const a = { k, s, e: e0, lane, td, txt: t, y: pl.y || Math.round(e0 - s), dur: 1.2 };
+  const a = { k, s, e: e0, lane, td, txt: t, y: Number.isFinite(pl.y) ? pl.y : Math.round(e0 - s), dur: 1.2 };   // GC-04: 0 yards is a real value, not a missing one
   const mfd = /&\s*(\d+)/.exec(pl.dd || ''); a.fd = mfd ? s + Number(mfd[1]) : null; if (a.fd != null && a.fd >= 100) a.fd = null;
   const m2 = / to (?:the )?([A-Z]{2,3}) (-?\d+|end ?zone)/i.exec(t);
   if (k === 'kick') {
@@ -297,11 +297,13 @@ function marks(c, los, fd) {
   if (S.persp) c.restore();
 }
 // Drive trail: one bar per play, styled by play type (see the key under the field).
-//   run = solid · pass = dashed · penalty = yellow dots · kick/punt = thin white dots · loss/sack = red · score = gold · incomplete = ring
+//   run = solid white · pass = dashed sky blue · penalty = yellow dots · kick/punt = thin white dots · loss/sack = red · score = gold · incomplete = ring
+//   The colours are fixed (never the team's jersey: a black or dark green one vanished on the turf) and match the key (`.gckey` in styles.css).
+const TRAIL = { run: '#ffffff', pass: '#6fd8ff' };
 function trail(c, st, D, n, K) {
   st.hits = [];
   if (!D || !D.plays) return;
-  const col = K[D.away ? 0 : 1].j, lanes = S.persp ? [.895, .94, .985] : [.89, .935, .98];
+  const lanes = S.persp ? [.895, .94, .985] : [.89, .935, .98];
   const first = D.plays.find(pl => kind(pl) !== 'kick'), start = first ? first.s : D.plays.length ? D.plays[D.plays.length - 1].e : D.start;
   if (start != null && (first || n >= D.plays.length)) { if (S.low) { const d = P(start, 0), e = P(start, 1); c.fillStyle = 'rgba(255,255,255,.7)'; for (let y = q(d.y); y < e.y; y += 2 * U) c.fillRect(q(d.x), y, U, U); } else { c.setLineDash([7, 7]); vline(c, start, 2, 'rgba(255,255,255,.75)'); c.setLineDash([]); } }
   for (let i = 0; i < n && i < D.plays.length; i++) {
@@ -309,7 +311,7 @@ function trail(c, st, D, n, K) {
     if (k === 'kick' || k === 'none') continue;
     const a = P(Math.min(pl.s, e), v), b = P(Math.max(pl.s, e), v), zero = Math.abs(e - pl.s) < .5;
     const loss = (D.away ? e - pl.s : pl.s - e) < -.5 && k !== 'punt' && k !== 'fg';
-    const fill = pl.sc ? '#f5c542' : k === 'pen' ? '#ffd400' : k === 'int' || loss ? '#ff4d4d' : k === 'punt' || k === 'fg' ? '#ffffff' : col;
+    const fill = pl.sc ? '#f5c542' : k === 'pen' ? '#ffd400' : k === 'int' || loss ? '#ff4d4d' : k === 'punt' || k === 'fg' ? '#ffffff' : k === 'pass' ? TRAIL.pass : TRAIL.run;
     const dash = k === 'pass' || k === 'int' ? [11, 7] : k === 'pen' ? [1, 9] : k === 'punt' || k === 'fg' ? [1, 7] : null, thin = k === 'punt' || k === 'fg';
     if (S.low) {
       const x0 = q(a.x), w = Math.max(U, q(b.x) - x0), y = q(a.y);
@@ -318,8 +320,8 @@ function trail(c, st, D, n, K) {
       else { const on = k === 'pass' || k === 'int' ? 2 : 1, per = k === 'pass' || k === 'int' ? 3 : 2; for (let i2 = 0; i2 * U < w - .01; i2++) if (i2 % per < on) c.fillRect(x0 + i2 * U, y, U, U); }
     } else if (zero) { c.beginPath(); c.arc(a.x, a.y, 4.2, 0, 7); c.fillStyle = 'rgba(0,0,0,.6)'; c.fill(); c.strokeStyle = k === 'pen' ? '#ffd400' : 'rgba(255,255,255,.9)'; c.lineWidth = 2.2; c.stroke(); }
     else {
-      c.lineCap = 'round'; c.beginPath(); c.moveTo(a.x, a.y); c.lineTo(b.x, b.y); c.strokeStyle = 'rgba(0,0,0,.62)'; c.lineWidth = 12; c.stroke();
-      c.lineCap = dash && dash[0] > 1 ? 'butt' : 'round'; if (dash) c.setLineDash(dash); c.strokeStyle = fill; c.lineWidth = thin ? 4 : 6.5; c.stroke(); c.setLineDash([]); c.lineCap = 'butt';
+      c.lineCap = 'round'; c.beginPath(); c.moveTo(a.x, a.y); c.lineTo(b.x, b.y); c.strokeStyle = 'rgba(0,0,0,.7)'; c.lineWidth = 13; c.stroke();
+      c.lineCap = dash && dash[0] > 1 ? 'butt' : 'round'; if (dash) c.setLineDash(dash); c.strokeStyle = fill; c.lineWidth = thin ? 4 : 7; c.stroke(); c.setLineDash([]); c.lineCap = 'butt';
       if (k === 'int') { const x = dirEnd(D, pl, a, b); c.strokeStyle = '#ff4d4d'; c.lineWidth = 2.6; c.beginPath(); c.moveTo(x - 5, a.y - 5); c.lineTo(x + 5, a.y + 5); c.moveTo(x + 5, a.y - 5); c.lineTo(x - 5, a.y + 5); c.stroke(); }
     }
     st.hits.push({ x0: a.x - 7, x1: b.x + 7, y: a.y, i, tip: (pl.dd ? pl.dd + ' — ' : '') + pl.t });
@@ -434,7 +436,12 @@ function item(m, p, i, fast) { const dir = m.drive.away ? 1 : -1, a = prep(p, m,
 // explicit requests from the drive list: animate one play, or the whole drive
 function show(id, from, to, fast) {
   const st = states[id], D = st && st.m && st.m.drive; if (!D) return;
-  try { st.queue = reduced() ? [] : D.plays.slice(from, to).map((p, j) => item(st.m, p, from + j, fast)); st.cur = null; st.dirty = true; } catch (e) { st.queue = []; }
+  try {
+    st.queue = reduced() ? [] : D.plays.slice(from, to).map((p, j) => item(st.m, p, from + j, fast)); st.cur = null; st.dirty = true;
+    // reduced motion (GC-10): the clicked play (the last one of a replay) is drawn at once in its final state and stays until the next live play
+    const i = Math.min(D.plays.length, to == null ? D.plays.length : to) - 1;
+    if (reduced() && i >= from) { const x = item(st.m, D.plays[i], i, false); st.cur = { ...x, still: true }; st.t = x.pre + x.a.dur; }
+  } catch (e) { st.queue = []; st.cur = null; }
   wake();
 }
 // A live play waits at most this long to be drawn: one that arrived while its tab or card was hidden is stale by the time the field shows again.
@@ -445,7 +452,7 @@ function set(id, m) {
   const dk = D ? D.id + '|' + (m.viewing ? 'v' : 'l') : 'none';
   // Only ever the newest live play: it replaces whatever is still waiting (plays that came in while the field was hidden are never
   // replayed one after another). A clicked play or "Replay drive" (show) is the only way to queue more than one.
-  const latest = () => { const i = plays.length - 1, x = item(m, plays[i], i, false); st.queue = x.a.k !== 'none' && !reduced() ? [{ ...x, auto: Date.now() }] : st.queue.filter(q => !q.auto); };
+  const latest = () => { const i = plays.length - 1, x = item(m, plays[i], i, false); st.queue = x.a.k !== 'none' && !reduced() ? [{ ...x, auto: Date.now() }] : st.queue.filter(q => !q.auto); if (st.cur && st.cur.still) st.cur = null; };
   try {
     if (st.dk !== dk) {
       const first = st.dk === undefined; st.queue = []; st.cur = null;
@@ -483,12 +490,12 @@ function frame(now) {
     if (sk !== sizeKey || cv !== st.cv) { st.dirty = true; st.cv = cv; }
     const next = () => { while (st.queue.length) { const x = st.queue.shift(); if (!x.auto || Date.now() - x.auto <= AUTO_MAX_MS) { st.cur = x; st.t = 0; return; } } };
     if (!st.cur) next();
-    if (st.cur) { st.t += dt * st.cur.speed; if (st.t > st.cur.pre + st.cur.a.dur + st.cur.post) { st.cur = null; st.dirty = true; next(); } }
+    if (st.cur && !st.cur.still) { st.t += dt * st.cur.speed; if (st.t > st.cur.pre + st.cur.a.dur + st.cur.post) { st.cur = null; st.dirty = true; next(); } }
     if (!st.cur && !st.dirty) continue;
     st.dirty = false;
     U = st.U;
     try { draw(cv, st, reduced() ? 0 : clock); } catch (e) { st.cur = null; st.queue = []; if (!warned) { warned = true; console.error('GameCast draw failed', e); } }
-    if (st.cur) busy = true;
+    if (st.cur && !st.cur.still) busy = true;
   }
   sizeKey = sk;
   if (busy) requestAnimationFrame(frame); else looping = false;
@@ -506,7 +513,7 @@ document.addEventListener('click', e => {
 window.GC = {
   opt, set,
   setOpt(k, v) { opt[k] = v; try { localStorage.setItem('fl.gc', JSON.stringify(opt)); } catch (e) {} },
-  kind,
+  kind, prep,   // prep: a play's choreography, for tests
   play(id, i) { show(id, i, i + 1, false); },
   replay(id) { show(id, 0, undefined, true); },
   hits(id) { return (states[id] || {}).hits || []; },

@@ -234,3 +234,72 @@ test('RL-08: a fractional priority runs ahead of prio 0 but stays in the low lan
   await Promise.all([net.getJSON(h + 'a'), net.getJSON(h + 'b'), net.getJSON(h + 'c'), net.getJSON(h + 'live', {}, 1000, 0.5)]);
   assert.deepStrictEqual(order, ['a', 'live', 'b', 'c']);
 });
+
+// ---------- round 3 RL-02: an HTTP answer proves the host is up ----------
+test('round 3 RL-02: two 404s on a host leave the quick retry armed: a reset of the next call is still rescued', async () => {
+  let n = 0;
+  const calls = setup(async url => { if (url.includes('/prop')) return errRes(404); if (n++ === 0) throw netErr('ECONNRESET'); return okRes({ events: [] }); });
+  const h = 'https://api.elections.kalshi.com/trade-api/v2/';
+  for (const i of [1, 2, 3]) await assert.rejects(net.getJSON(h + 'events/prop' + i), e => e.status === 404 && e.tries === 1);
+  assert.deepStrictEqual(await net.getJSON(h + 'events?list'), { events: [] });
+  assert.strictEqual(calls.length, 5, 'three 404s (never retried) + the reset + its retry');
+  const st = net.hostState()['api.elections.kalshi.com'];
+  assert.strictEqual(st.fails, 0); assert.strictEqual(st.lastErr, null, 'a 404 is not recorded as a failure of the host');
+  const x = net.takeStats()['api.elections.kalshi.com'];
+  assert.deepStrictEqual([x.ok, x.fail, x.retried, x.h4xx], [1, 0, 1, 3]);
+});
+
+test('round 3 RL-02: 400, 401, 403 and 404 are answers (h4xx); 429, 500, 503, timeouts and unreadable bodies are host failures', async () => {
+  for (const st of [400, 401, 403, 404]) {
+    setup(async () => errRes(st));
+    await assert.rejects(net.getJSON('https://site.api.espn.com/a' + st), e => e.status === st);
+    const x = net.takeStats()['site.api.espn.com'];
+    assert.deepStrictEqual([x.fail, x.h4xx, net.hostState()['site.api.espn.com'].fails], [0, 1, 0], String(st));
+  }
+  for (const st of [429, 500, 503]) {
+    setup(async () => errRes(st));
+    await assert.rejects(net.getJSON('https://site.api.espn.com/b' + st), e => e.status === st);
+    const x = net.takeStats()['site.api.espn.com'];
+    assert.deepStrictEqual([x.fail, x.h4xx, net.hostState()['site.api.espn.com'].fails], [1, 0, 1], String(st));
+  }
+  setup(async () => ({ ok: true, status: 200, headers: { get: () => null }, json: async () => JSON.parse('<html>') }));
+  await assert.rejects(net.getJSON('https://site.api.espn.com/html'));
+  assert.strictEqual(net.hostState()['site.api.espn.com'].fails, 1, 'an unreadable body is a failure of the host');
+});
+
+test('round 3 RL-02: a 404 between two connection failures re-arms the retry (the host answered)', async () => {
+  let mode = 'down';
+  const calls = setup(async () => { if (mode === '404') return errRes(404); throw netErr('ECONNRESET'); });
+  const h = 'https://site.api.espn.com/r';
+  await assert.rejects(net.getJSON(h + 1)); await assert.rejects(net.getJSON(h + 2));
+  await assert.rejects(net.getJSON(h + 3), e => e.tries === 1, 'two failed calls in a row: no more retries');
+  mode = '404'; await assert.rejects(net.getJSON(h + 4), e => e.status === 404);
+  mode = 'down'; const before = calls.length;
+  await assert.rejects(net.getJSON(h + 5), e => e.tries === 2 && e.code === 'ECONNRESET');
+  assert.strictEqual(calls.length - before, 2);
+});
+
+test('TQ-11 N1 / N6: the 429 backoff stops at its cap; the retry pause stays within retryMinMs..retryMaxMs', async () => {
+  setup(async () => errRes(429));
+  Object.assign(net.opts, { baseBackoffMs: 5, maxBackoffMs: 40 });
+  const host = 'api.elections.kalshi.com';
+  let last = 0;
+  for (let i = 0; i < 8; i++) {
+    await assert.rejects(net.getJSON(`https://${host}/c${i}`), e => { last = e.retryInMs; return e.status === 429; });
+    await sleep(last + 5);
+  }
+  assert.strictEqual(last, 40, 'after 8 consecutive 429s the cooldown is the cap, no more');
+  let n = 0, t1 = 0, t2 = 0;
+  setup(async () => { if (n++ === 0) { t1 = Date.now(); throw netErr('ECONNRESET'); } t2 = Date.now(); return okRes({}); });
+  Object.assign(net.opts, { retryMinMs: 60, retryMaxMs: 120 });
+  await net.getJSON('https://site.api.espn.com/p');
+  assert.ok(t2 - t1 >= 55 && t2 - t1 < 400, `pause ${t2 - t1} ms`);
+});
+
+test('o.text: the body comes back as text (a CSV file), through the same queue; the JSON request for the same URL is a separate call', async () => {
+  const calls = setup(async (_u, o) => ({ ok: true, status: 200, headers: { get: () => null }, json: async () => ({ a: 1 }), text: async () => `accept=${o.headers.Accept}\nx,y\n1,2\n` }));
+  const [t, j] = await Promise.all([net.getJSON('https://github.com/f.csv', { Accept: 'text/csv' }, 1000, 0, { text: true }), net.getJSON('https://github.com/f.csv', { Accept: 'text/csv' })]);
+  assert.strictEqual(t, 'accept=text/csv\nx,y\n1,2\n');
+  assert.deepStrictEqual(j, { a: 1 });
+  assert.strictEqual(calls.length, 2);
+});

@@ -7,6 +7,7 @@ import { S, viewingOther, selGame, view } from './state.js';
 import { gcField } from './gamecast.js';
 import { DRAG, gameOrder } from './layout.js';
 import { GC } from './gcengine.js';
+import { driveHasBall, endWord } from './gcplay.js';
 import { fairOf, chanceH, chgH } from './markets.js';
 import { termH } from './pop.js';
 
@@ -28,7 +29,9 @@ export function spot(g) {
   if (pos == null && lp) { const e = lp.e != null ? lp.e : lp.s; if (typeof e === 'number' && isFinite(e)) { pos = e; fromDrive = true; } }
   if (pos == null) return null;
   const hasPoss = String(s.poss) === String(g.home.id) || String(s.poss) === String(g.away.id);
-  const possHome = hasPoss ? String(s.poss) === String(g.home.id) : fromDrive && D.away === false, possAway = hasPoss ? String(s.poss) === String(g.away.id) : fromDrive && D.away === true;
+  // GC-07: ESPN sends no possession right after a kickoff; the live drive may still say who has the ball (gcplay.js driveHasBall)
+  const byDrive = fromDrive || driveHasBall(D, pos);
+  const possHome = hasPoss ? String(s.poss) === String(g.home.id) : byDrive && D.away === false, possAway = hasPoss ? String(s.poss) === String(g.away.id) : byDrive && D.away === true;
   const dir = possHome ? -1 : possAway ? 1 : 0;
   let gain = null;
   if (dir && s.dist > 0) gain = /goal/i.test(s.dd || '') ? (dir > 0 ? 100 : 0) : Math.min(100, Math.max(0, pos + dir * s.dist));
@@ -48,7 +51,7 @@ export function field(g) {
   if (g.state === 'in') {
     const sp = spot(g);
     if (sp) {
-      const rz = sp.dir && (sp.dir > 0 ? sp.pos >= 80 : sp.pos <= 20);
+      const rz = liveDown(g.sit && g.sit.down) && sp.dir && (sp.dir > 0 ? sp.pos >= 80 : sp.pos <= 20);   // GC-02: no red zone without a down in play
       if (rz) {
         const x0 = sp.dir > 0 ? X(80) : X(0), x1 = sp.dir > 0 ? X(100) : X(20);
         const ezx = sp.dir > 0 ? W - ez : 0;
@@ -169,6 +172,9 @@ export function kl(g) {
 }
 // Inside the 20 of the goal the offense attacks (the ball spot and direction come from one source).
 const redAt = sp => !!sp && !!sp.dir && (sp.dir > 0 ? sp.pos >= 80 : sp.pos <= 20);
+// GC-02: a red zone needs a down in play (1 to 4). After a touchdown both sources keep the try's spot (Kalshi with down null, ESPN with
+// down -1 and isRedZone still set) until the kickoff: that is no red zone, and naming the scoring team there was wrong.
+const liveDown = d => Number.isInteger(d) && d >= 1 && d <= 4;
 // One source per game per snapshot for everything that describes the moment: score, clock, down and distance, possession and red zone.
 // Kalshi's live feed when it is fresh (kl): then nothing of ESPN's situation is mixed in, so a down Kalshi does not have yet (right after
 // a score) is shown as no down, never as ESPN's old one. Otherwise ESPN's own values and no Kalshi live data. `src` says which.
@@ -183,11 +189,11 @@ export function mg(g0) {
       const poss = K.possHome == null ? null : K.possHome ? g0.home.id : g0.away.id;
       g = { ...g0, src: 'kalshi', detail: g0.half ? g0.detail : K.detail, away: { ...g0.away, score: K.away }, home: { ...g0.home, score: K.home },
         sit: { ...g0.sit, dd: K.dd, sdd: '', poss, possText: '', down: K.down || null, dist: K.goal ? null : K.yfd || null, red: false, last: K.last || g0.sit.last } };
-      g.sit.red = redAt(spot(g));
+      g.sit.red = liveDown(K.down) && redAt(spot(g));
     } else {
       g = { ...g0, src: 'espn', klive: null, sit: { ...g0.sit } };
       const sp = spot(g);
-      g.sit.red = sp && sp.dir ? redAt(sp) : !!g0.sit.red && (!sp || sp.pos <= 20 || sp.pos >= 80);
+      g.sit.red = liveDown(g0.sit.down) && (sp && sp.dir ? redAt(sp) : !!g0.sit.red && (!sp || sp.pos <= 20 || sp.pos >= 80));
     }
   } else if (g0.klive) g = { ...g0, klive: null };
   mgC.set(g0, g);
@@ -235,7 +241,7 @@ function gameCard(g0, dense) {
   return `<div class="gc ${live ? 'live' : ''}${dense ? ' dense' : ''} clk2" ${RB} data-gid="${esc(g.id)}" aria-label="${esc(`${g.away.ab} ${g.away.score}, ${g.home.ab} ${g.home.score}, ${clockQ(g.detail)}. Open this game`)}">
     <div class="row">
       <div class="t"><img src="${esc(g.away.logo)}" alt=""><div><div class="ab">${esc(g.away.ab)}${ballA}</div><div class="rec">${esc(g.away.rec)}</div></div><div class="sc" style="margin-left:auto">${g.state === 'pre' ? '' : g.away.score}</div></div>
-      <div class="clk" data-clk="${K ? 'kalshi' : 'espn'}">${live ? `<span class="tlive">${esc(clockQ(g.detail))}</span>${K ? '<i class="ktag" title="Score and clock from Kalshi\'s live feed">KALSHI LIVE</i>' : ''}` : g.state === 'post' ? 'Final' : esc(new Date(g.date).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))}<div class="mut">${esc(((g.tv || '') + roofTxt(g)).replace(/^ · /, ''))}</div></div>
+      <div class="clk" data-clk="${K ? 'kalshi' : 'espn'}">${live ? `<span class="tlive">${esc(clockQ(g.detail))}</span>${K ? '<i class="ktag" title="Score and clock from Kalshi\'s live feed">KALSHI LIVE</i>' : ''}` : g.state === 'post' ? endWord(g) : esc(new Date(g.date).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))}<div class="mut">${esc(((g.tv || '') + roofTxt(g)).replace(/^ · /, ''))}</div></div>
       <div class="t r"><img src="${esc(g.home.logo)}" alt=""><div><div class="ab">${ballH}${esc(g.home.ab)}</div><div class="rec">${esc(g.home.rec)}</div></div><div class="sc" style="margin-right:auto">${g.state === 'pre' ? '' : g.home.score}</div></div>
     </div>
     ${live && (g.sit.dd || g.sit.red || K) ? `<div class="dd"><span><b>${esc(g.sit.dd)}</b>${K && K.review ? ' <span class="rz">UNDER REVIEW</span>' : ''}</span><span>${g.sit.red ? '<span class="rz">RED ZONE</span> ' : ''}${K && !dense ? `<span class="tos" title="Timeouts left: ${esc(g.away.ab)} ${K.toA ?? '?'}, ${esc(g.home.ab)} ${K.toH ?? '?'}">${toDots(g.away.ab, K.toA)} ${toDots(g.home.ab, K.toH)}</span>` : ''}</span></div>` : '<div class="gap8"></div>'}
@@ -260,7 +266,7 @@ function upcomingCard(g) {
 function finalRow(g) {
   const bg = S.byGame && S.byGame[g.id], aw = g.away.score > g.home.score, hw = g.home.score > g.away.score;
   const pl = bg ? [...bg.me.map(p => [p, false]), ...bg.op.map(p => [p, true])].map(([p, o]) => `<span class="pc${o ? ' op' : ''}" title="${o ? 'Opponent: ' : ''}${esc(p.n)}">${esc(p.n)} <b>${f1(p.act)}</b></span>`).join('') : '';
-  return `<div class="gfr clk2" ${RB} data-gid="${esc(g.id)}" aria-label="${esc(`Final: ${g.away.ab} ${g.away.score}, ${g.home.ab} ${g.home.score}. Open this game`)}"><span class="gfr-s${aw ? ' w' : ''}"><img src="${esc(g.away.logo)}" alt="">${esc(g.away.ab)} <b>${g.away.score}</b></span><span class="gfr-s${hw ? ' w' : ''}"><img src="${esc(g.home.logo)}" alt="">${esc(g.home.ab)} <b>${g.home.score}</b></span><span class="gfr-p">${pl}</span></div>`;
+  return `<div class="gfr clk2" ${RB} data-gid="${esc(g.id)}" aria-label="${esc(`${endWord(g)}: ${g.away.ab} ${g.away.score}, ${g.home.ab} ${g.home.score}. Open this game`)}"><span class="gfr-s${aw ? ' w' : ''}"><img src="${esc(g.away.logo)}" alt="">${esc(g.away.ab)} <b>${g.away.score}</b></span><span class="gfr-s${hw ? ' w' : ''}"><img src="${esc(g.home.logo)}" alt="">${esc(g.home.ab)} <b>${g.home.score}</b></span><span class="gfr-p">${pl}</span></div>`;
 }
 // Compact live cards: on by itself once 3 or more of my games are live (full cards would not fit on the first screen); the Compact
 // switch overrides that and is remembered ('1' on, '0' off, unset = automatic).

@@ -41,9 +41,14 @@ function bannerOf(d, a) {
   if (d.stale) return { cls: 'note', html: wrap(`Reconnecting to ESPN.${E.length ? ' ' + plainErrs(E) : ''}`) };
   if (E.length) return { cls: 'err', html: wrap(`${plainErrs(E)}${Object.values(d.sources || {}).some(x => x && x.ok === false) ? ' Reconnecting.' : ''}`) };
   if (d.seasonBack) return { cls: 'note', html: wrap(`League ${esc(d.leagueId)} has not been set up for ${esc(d.seasonYear + 1)} on ESPN yet, so this is the ${esc(d.seasonYear)} season.`) };
+  // AL-03: a past season chosen in Settings (or kept from an old link) is said once, with the current season one click away
+  if (pastSeason(d)) return { cls: 'note', html: wrap(`You're following the ${esc(d.seasonYear)} season of this league.`, btn('curSeason', 'Follow the current season') + btn('keepSeason', `Keep ${esc(d.seasonYear)}`)) };
   if (d.needTeam && d.me) return { cls: 'note', html: wrap(`You haven't picked your team yet, so nothing here is marked as yours.`, btn('teamset', 'Pick your team')) };
   return { cls: '', html: '' };
 }
+const keepKey = d => `${d.leagueId}:${d.seasonYear}`;
+const keptSeason = d => { try { return localStorage.getItem('fl.keepSeason') === keepKey(d); } catch { return true; } };
+const pastSeason = d => !!d && d.seasonAuto === false && Number(d.seasonYear) < nflSeason() && !keptSeason(d);
 function paintBanner(d, a) { const b = bannerOf(d, a), el = $('banner'); if (el.className !== b.cls) el.className = b.cls; setH(el, b.html); }
 
 export function renderChrome(d) {
@@ -76,20 +81,24 @@ function welcome(d) {
   return `<div class="onb"><div class="onb-mark" aria-hidden="true">${TILE}</div>
     <h1>Welcome to Fantasy Live</h1>
     <p class="onb-lead">A live game-day screen for your ESPN fantasy football league.</p>
-    <ul class="onb-pts"><li>Your matchup, scored play by play as it happens</li><li>Win odds from ESPN, Kalshi and Polymarket</li><li>Projected standings and playoff odds for the season</li></ul>
+    <ul class="onb-pts"><li>Your matchup, scored play by play as it happens</li><li>Your win chance from ESPN, with live Kalshi and Polymarket prices for every NFL game and your players' props</li><li>Projected standings and playoff odds for the season</li></ul>
     ${none ? row : ''}
     <div class="onb-cta">${btn('login', 'Sign in to ESPN', 'primary big')}</div>
-    <p class="mut sm">Your ESPN login is stored only on this computer.</p>
+    <p class="mut sm">You sign in on ESPN's own page. Fantasy Live never stores your password: it keeps only ESPN's sign-in cookie, on this computer, and sends it only to ESPN.</p>
     ${none ? '' : row}</div>`;
 }
 
+// AL-07: a login that manages several teams picks among those (snap.ownTeams). AL-11: a team whose name another team shares shows its
+// manager's ESPN display name (snap.teams[].mgr), else its abbreviation, under the name.
 function picker(d) {
-  const T = d.teams || [], picked = pick && Date.now() - pick.t < 6000 ? pick : null;
+  const own = Array.isArray(d.ownTeams) && d.ownTeams.length > 1 ? d.ownTeams : null;
+  const T = (d.teams || []).filter(t => !own || own.includes(t.id)), picked = pick && Date.now() - pick.t < 6000 ? pick : null;
   if (!T.length) return loading(d);
-  const pn = picked ? teamName(d, picked.id) : null;
+  const pn = picked ? teamName(d, picked.id) : null, dup = n => (d.teams || []).filter(t => t.name === n).length > 1;
+  const sub = t => (t.mgr || dup(t.name) ? `<span class="onb-mgr mut sm">${esc(t.mgr || t.abbrev || '')}</span>` : '');
   return `<div class="onb onb-wide" aria-busy="${picked ? 'true' : 'false'}"><h2>${pn ? `Loading ${esc(pn)}…` : 'Which team is yours?'}</h2>
-    <p class="onb-lead">Your ESPN login doesn't own a team in this league. Pick yours to see your matchup. You can change this later in Settings.</p>
-    <div class="onb-teams">${T.map(t => `<button class="onb-team${picked && picked.id === t.id ? ' sel' : ''}" data-fl="pick" data-id="${esc(t.id)}"${picked ? ' disabled' : ''}>${t.logo ? `<img class="onb-av" src="${esc(t.logo)}" alt="" data-ini="${inits(t.name)}" data-cls="onb-av ini">` : `<span class="onb-av ini">${inits(t.name)}</span>`}<span class="onb-tn">${esc(t.name)}</span></button>`).join('')}</div>
+    <p class="onb-lead">${own ? `Your ESPN login manages ${own.length} teams in this league.` : 'Your ESPN login doesn\'t own a team in this league.'} Pick yours to see your matchup. You can change this later in Settings.</p>
+    <div class="onb-teams">${T.map(t => `<button class="onb-team${picked && picked.id === t.id ? ' sel' : ''}" data-fl="pick" data-id="${esc(t.id)}"${picked ? ' disabled' : ''}>${t.logo ? `<img class="onb-av" src="${esc(t.logo)}" alt="" data-ini="${inits(t.name)}" data-cls="onb-av ini">` : `<span class="onb-av ini">${inits(t.name)}</span>`}<span class="onb-tn">${esc(t.name)}${sub(t)}</span></button>`).join('')}</div>
     <div class="onb-cta">${btn('switch', 'Switch account')}${btn('league', 'Change league')}</div></div>`;
 }
 
@@ -105,11 +114,22 @@ export function emptyHero(d) {
   if (a === 'signedOut') return welcome(d);
   if (a === 'noLeague') return `<div class="onb onb-st"><h2>Which league do you want to follow?</h2><p class="onb-lead">You're signed in to ESPN. Open your league on ESPN, copy the page's web address and paste it here.</p>${leagueRow(d)}</div>`;
   if (BAD_AUTH.includes(a)) return `<div class="onb onb-st"><h2>No matchup to show yet</h2><p class="onb-lead">${a === 'error' ? 'ESPN could not be reached. The app keeps trying.' : 'Your matchup will appear here once the problem at the top of the page is fixed.'}</p></div>`;
+  // AL-02: a league that is not head-to-head points (snap.leagueType) has no matchup to draw
+  if (d.leagueType) return `<div class="onb onb-st"><h2>This league scores by ${esc(TYPE_WORD[d.leagueType] || 'another format')}.</h2><p class="onb-lead">Fantasy Live follows head-to-head points leagues, so it has no matchup to show for this one. The Free agents tab still lists who is available.</p>${btn('league', 'Change league')}</div>`;
   if (d.needTeam) return picker(d);
-  if (d.bye) return `<div class="onb onb-st"><h2>${esc((d.myId != null && teamName(d, d.myId)) || 'Your team')} has no matchup this week.</h2><p class="onb-lead">Click a matchup in the strip at the top to watch it live.</p></div>`;
+  // AL-10: before the draft there are no lineups
+  if (d.predraft) return `<div class="onb onb-st"><h2>Your league hasn't drafted yet.</h2><p class="onb-lead">${d.predraft.at ? `The draft is on ${esc(new Date(d.predraft.at).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}. ` : ''}Your matchup appears here after the draft.</p></div>`;
+  if (d.bye) {
+    // AL-01 / TB-03: no game because the season is over, or a first-round playoff bye
+    const me = esc((d.myId != null && teamName(d, d.myId)) || 'Your team'), Z = d.season, c = Z && Z.complete && Z.bracket && Z.names ? Z.names[Z.bracket.champ] : null;
+    if (d.seasonOver) return `<div class="onb onb-st"><h2>The season is over.</h2><p class="onb-lead">${c ? `Champion: <b>${esc(c)}</b> 🏆. ` : ''}${me} had no game in the last week. The Season tab has the final standings and the bracket.</p></div>`;
+    if (Z && Z.phase === 'playoffs' && Z.bracket && (Z.bracket.byes || []).includes(d.myId) && d.matchupPeriod === Z.regN + 1) return `<div class="onb onb-st"><h2>${me} has a first-round bye.</h2><p class="onb-lead">Your playoff run starts next week: the Season tab shows who you are likely to meet. Click a matchup in the strip at the top to watch it live.</p></div>`;
+    return `<div class="onb onb-st"><h2>${me} has no matchup this week.</h2><p class="onb-lead">Click a matchup in the strip at the top to watch it live.</p></div>`;
+  }
   return loading(d);
 }
 
+const TYPE_WORD = { TOTAL_POINTS: 'total points', H2H_CATEGORY: 'head-to-head categories', H2H_MOST_CATEGORIES: 'head-to-head categories', ROTO: 'rotisserie categories' };
 const WHAT = { players: 'your players', market: 'market projections', season: 'the season simulation' };
 export function emptyMsg(kind) {
   const d = S, a = authOf(d), what = WHAT[kind];
@@ -117,7 +137,9 @@ export function emptyMsg(kind) {
   if (a === 'signedOut') return `Sign in to ESPN to see ${what}.`;
   if (a === 'noLeague') return `Choose your league on the Matchup tab to see ${what}.`;
   if (BAD_AUTH.includes(a)) return `Can't show ${what} yet. Fix the problem shown at the top of the page first.`;
+  if (d.leagueType) return `Fantasy Live follows head-to-head points leagues, so there is nothing to show here for this league.`;
   if (d.needTeam) return `Pick your team on the Matchup tab to see ${what}.`;
+  if (d.predraft) return `Nothing to show here until your league has drafted.`;
   if (kind === 'season') return 'Running the season simulation. This usually takes a few seconds.';
   if (d.bye) return `Your team has no matchup this week, so there is nothing to show here. Click a matchup on the Matchup tab to look at another team.`;
   return `Loading ${what}…`;
@@ -182,6 +204,8 @@ async function act(k, b) {
     else if (k === 'lgEdit') { lg = { open: true, val: String((lg.shown ?? (S && S.leagueId)) ?? ''), err: '', shown: lg.shown }; paintHero(); const i = $('onbLg'); if (i) { i.focus(); i.select(); } }
     else if (k === 'lgCancel') { lg.open = false; lg.err = ''; paintHero(); }
     else if (k === 'lgSave') await saveLeague();
+    else if (k === 'curSeason') await window.fl.setCfg({ season: 0 });
+    else if (k === 'keepSeason') { try { localStorage.setItem('fl.keepSeason', keepKey(S)); } catch {} paintBanner(S, authOf(S)); }
     else if (k === 'tourNext') { if (tour.i >= STEPS.length - 1) endTour(); else { tour.i++; paintTour(); } }
     else if (k === 'tourSkip') endTour();
   } catch {}
@@ -190,9 +214,10 @@ async function saveLeague() {
   const r = parseLeague(lg.val), n = r.leagueId;
   if (!n) { lg.err = r.err; paintHero(); return; }
   lg.open = false; lg.err = '';
-  // a season in the pasted link is kept (the current NFL season means "auto"); without one the season setting is left alone
+  // the current NFL season in a pasted link means "auto"; an older one is ignored here (AL-03: links in old chats and e-mails carry last
+  // season's seasonId; Settings is the place to pick a past season); without one the season setting is left alone
   const patch = {}; if (S && n !== S.leagueId) patch.leagueId = n;
-  if (r.season != null) { const sn = r.season === nflSeason() ? 0 : r.season; if (!S || sn !== (S.seasonAuto === false ? S.seasonYear : 0)) patch.season = sn; }
+  if (r.season != null && r.season >= nflSeason()) { const sn = r.season === nflSeason() ? 0 : r.season; if (!S || sn !== (S.seasonAuto === false ? S.seasonYear : 0)) patch.season = sn; }
   if (Object.keys(patch).length) { if (patch.leagueId) lg.shown = n; await window.fl.setCfg(patch); }
   paintHero();
 }

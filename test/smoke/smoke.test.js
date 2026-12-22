@@ -82,7 +82,7 @@ test('live: free agents tab ranks available players and labels each number', () 
     { send: 'snapshot-live.json' },
     { click: '#nFA' },
     { count: { sel: '#vFA tr.fa-r', min: 8 } },
-    { text: { sel: '#vFA', includes: ['Player A', 'Vs my starter', 'WOULD START FOR YOU', 'BENCH DEPTH', 'ALREADY PLAYED OR ON BYE'], re: 'Mkt[\\s\\S]*ESPN', notRe: 'undefined|NaN|null' } },
+    { text: { sel: '#vFA', includes: ['Player A', 'Vs my starter', 'WOULD START FOR YOU', 'BENCH DEPTH', 'GAME STARTED, PLAYED OR ON BYE'], re: 'Mkt[\\s\\S]*ESPN', notRe: 'undefined|NaN|null' } },
     // DS-04: compact rows, headers aligned like their cells, sort buttons that fill the header, no focusable source tag in a row
     { eval: `[...document.querySelectorAll('#vFA tr.fa-r')].every(r => r.getBoundingClientRect().height <= 46)` },
     { eval: `[...document.querySelectorAll('#vFA .fa-th')].every(b => b.getBoundingClientRect().height >= 32)` },
@@ -210,7 +210,7 @@ test('FT-05: a rostered D/ST opened from the Free agents list shows the model an
 test('BR-02: lineup alerts are written from data and escaped', () => {
   const res = run([
     { send: 'snapshot-live.json', mut: `s.me.leftN = 1; s.me.S[0].g = { ...s.me.S[0].g, state: 'PRE' }; s.alerts = [{ lvl: 'red', kind: 'out', n: 'P. <img id=xssal src=x>', slot: '<b id=xssb>WR</b>' }, { lvl: 'warn"><img id=xsslvl src=x>', kind: 'swap', n: 'B. Bench', pts: 11, over: 'R. Back', overPts: 4, slot: 'FLEX', d: 7 }, { lvl: 'warn', kind: 'inj', n: 'T. End', inj: 'QUESTIONABLE' }, { lvl: 'warn', html: '<img id=xsshtml src=x>' }];` },
-    { text: { sel: '#h2h .lnal', includes: ['is OUT and in your lineup', 'Start B. Bench (11.0) over R. Back (4.0) at FLEX: +7.0', 'T. End is listed questionable', '<img id=xssal'] } },
+    { text: { sel: '#h2h .lnal', includes: ['is OUT and in your lineup: swap in someone who hasn\'t played yet', 'Start B. Bench (proj 11.0) over R. Back (proj 4.0) at FLEX: +7.0', 'T. End is listed questionable', '<img id=xssal'] } },
     { absent: '#xssal' }, { absent: '#xssb' }, { absent: '#xsslvl' }, { absent: '#xsshtml' },
     { count: { sel: '#h2h .lnal .al.red', min: 1 } },
     { absent: '#insights .al.red' },   // lineup advice is at the top of the Lineups card, not under "What you need"
@@ -292,7 +292,8 @@ test('CO-04: with no league the welcome panel asks for it first and takes a past
     typeIn('onbLg', 'https://fantasy.espn.com/football/players/add'), { click: '#hero [data-fl="lgSave"]' },
     { text: { sel: '#onbLgH', includes: ['no league in it'] } },
     typeIn('onbLg', 'https://fantasy.espn.com/football/league/standings?leagueId=424242&seasonId=2025'), { click: '#hero [data-fl="lgSave"]' },
-    { eval: cfgOf('leagueId'), want: 424242 }, { eval: cfgOf('season'), want: 2025 },
+    // AL-03 (round 3): last season's seasonId in an old link is not kept from the welcome box (Settings picks a past season)
+    { eval: cfgOf('leagueId'), want: 424242 }, { eval: `window.fl.getCfg().then(c => c.season !== 2025)` },
     { text: { sel: '#hero', includes: ['424242'] } }
   ]);
   expectClean(res);
@@ -407,6 +408,24 @@ test('SH-11: a player page says how much each prop line has traded, and tags a l
     { click: '#nPlayers' },
     { click: `#vPlayers tr.pb-r[data-pid="${p.id}"]` },
     { text: { sel: '#vPlayers', includes: ['540 contracts', 'NO TRADES YET'] } }
+  ]);
+  expectClean(res);
+});
+
+test('the Venue column of the ladder in the market dialog links each line to its page on Kalshi or Polymarket', () => {
+  const tk = 'KXNFLTD-26DEC21BUFMIA-BUFASHGROVE1-1';
+  const ext = i => `document.querySelectorAll('#mlad .ladt tbody tr')[${i}].querySelector('.vlnk').dataset.ext`;
+  const res = run([
+    { send: 'snapshot-full.json' },
+    { click: '#nPlayers' },
+    { click: '#vPlayers tr.pb-r[data-pid="5001"]' },
+    { click: `#vPlayers tr[data-tk="${tk}"]` },
+    { count: { sel: '#mlad .ladt tbody tr .vlnk[role="button"]', min: 3 } },
+    { eval: `${ext(0)} === 'https://kalshi.com/markets/kxnfltd/kxnfltd-26dec21bufmia' && ${ext(2)} === 'https://polymarket.com/event/nfl-buf-mia-2026-12-21'` },
+    { calls: { ch: 'open', n: 0 } },
+    { click: '#mlad .ladt tbody tr .vlnk' },
+    { calls: { ch: 'open', n: 1 } },
+    { exists: '#mlad .ladt' }   // the dialog stays open, on the same line
   ]);
   expectClean(res);
 });
@@ -546,6 +565,19 @@ test('d: tabs are a tablist, the Market tab is called Projections, and the page 
   expectClean(res);
 });
 
+test('projections: "Through the game" charts the selected player with what the number is made of, and "Biggest moves" lists the jumps', () => {
+  const res = run([
+    { send: 'snapshot-full.json' },
+    { click: '#nMarket' },
+    { wait: 600 }, { send: 'snapshot-full.json' },
+    { text: { sel: '#vMarket .pj', includes: ['Through the game', 'Markets to come', 'ESPN to come', 'market projection', 'rebuilt from Kalshi'], notRe: 'undefined|NaN' } },
+    { exists: '#vMarket .pj svg.pj-svg path' },
+    { exists: '#vMarket .pj .pj-bar i' },
+    { text: { sel: '#vMarket', includes: ['Biggest moves'], notRe: 'undefined|NaN' } }
+  ]);
+  expectClean(res);
+});
+
 test('d: Settings is a labelled modal dialog with the celebration and reduce-motion controls, and Reduce motion takes effect', () => {
   const res = run([
     { send: 'snapshot-live.json' },
@@ -611,7 +643,7 @@ test('SH-05: Kalshi\'s fantasy-points line always carries the Sleeper label, als
   const res = run([
     { send: 'snapshot-live.json' },
     { click: '#nMarket' },
-    { text: { sel: '#vMarket', includes: ['Not projected from markets', 'Kalshi pts (Sleeper PPR)'], notRe: 'lists[^:]*Fantasy pts' } }
+    { text: { sel: '#vMarket', includes: ['Not projected from markets', 'Fantasy pts* (Kalshi, Sleeper PPR)'], notRe: 'lists[^:]*Fantasy pts\\*?[,;:]' } }   // never the bare chip name in a list (AC-17)
   ]);
   expectClean(res);
 });
@@ -831,9 +863,11 @@ test('around the NFL: a row opens that game, also when none of my players is in 
       g.drive = { id: 'd9', away: true, start: 25, live: true, desc: '1 play, 5 yards', result: '', plays: [{ s: 25, e: 30, y: 5, t: 'A.Back up the middle to CAR 30 for 5 yards.', ty: 'Rush', dd: '1st & 10', sc: false }] };
       g.drives = [{ id: 'd9', ab: 'CAR', away: true, desc: '1 play, 5 yards', result: '', isScore: false, q: 1, startText: '', endText: '', n: 1 }];` },
     { exists: `#ticker .tk[data-gid="${OTHER}"]` },
+    // the game tabs list every game of the week, this matchup's games first
+    { eval: `(() => { const t = [...document.querySelectorAll('#market .tabs .seg')], i = t.findIndex(b => b.classList.contains('oth')); return i > 0 && t.length - i === document.querySelectorAll('#ticker .tk').length && t.slice(i).every(b => b.classList.contains('oth')) && !t[0].classList.contains('oth'); })()` },
     { click: `#ticker .tk[data-gid="${OTHER}"]` },
     { exists: `#market .gcast[data-gcg="${OTHER}"]` },
-    { text: { sel: '#market .tabs .seg.on', includes: ['CAR', 'TB', 'not in this matchup'] } },
+    { text: { sel: '#market .tabs .seg.on.oth', includes: ['CAR', 'TB'] } },
     { text: { sel: '#market .dlist', includes: ['CAR', '1 play, 5 yards'] } },
     { send: 'd-four-live.json', mut: `const g = s.games.find(x => x.id === '${OTHER}'); g.state = 'in'; g.detail = '8:30 - 1st';` },
     { exists: `#market .gcast[data-gcg="${OTHER}"]` }
@@ -846,14 +880,15 @@ test('win chart: thinned history (a point every 121 s) is one line, a real gap i
   const hist = `s.hist = []; for (let i = 0; i < 300; i++) s.hist.push({ t: now - 66 * 3.6e6 + i * 121070, wp: 0.5 + 0.2 * Math.sin(i / 20), me: 10, op: 12 });
     const base = now - 300 * 2000; for (let i = 0; i < 300; i++) s.hist.push({ t: base + i * 2000, wp: 0.6, me: 20, op: 12 });`;
   const moves = `(document.querySelector('#wpsvg path').getAttribute('d').match(/M/g) || []).length`;
+  // a matchup still being played (snapshot-live.json is finished: its scorebug shows the result and no win chart, DC-14)
   const res = run([
     { eval: `(localStorage.setItem('showWP', '1'), true)` },
-    { send: 'snapshot-live.json', mut: hist },
+    { send: 'snapshot-full.json', mut: hist },
     { click: '#tWP' }, { exists: '#wpsvg path' },
     { eval: `document.querySelector('#tWP').getAttribute('aria-expanded')`, want: 'true' },
     { eval: moves, want: 2 },                                // the thinned part, then the long stretch with no samples before the recent part
     { eval: `[...document.querySelectorAll('#wpsvg svg text')].map(t => t.textContent).filter(t => /AM|PM/.test(t)).map(t => /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) \\d/.test(t)).join()`, want: 'true,true,true,true,true' },
-    { send: 'snapshot-live.json', mut: `s.hist = []; for (let i = 0; i < 100; i++) s.hist.push({ t: now - 2600000 + i * 20000 + (i >= 50 ? 600000 : 0), wp: 0.5, me: 1, op: 2 });` },
+    { send: 'snapshot-full.json', mut: `s.hist = []; for (let i = 0; i < 100; i++) s.hist.push({ t: now - 2600000 + i * 20000 + (i >= 50 ? 600000 : 0), wp: 0.5, me: 1, op: 2 });` },
     { eval: moves, want: 2 },                                // ten minutes asleep: the solid line stops there
     { eval: `document.querySelectorAll('#wpsvg path.wpgap').length`, want: 2 },   // and a dashed stretch carries each team's last reading across, so the line is in one piece
     { eval: `/^M[\\d.]+,[\\d.]+H[\\d.]+V[\\d.]+$/.test(document.querySelector('#wpsvg path.wpgap').getAttribute('d'))`, want: true },
@@ -985,7 +1020,7 @@ test('DS-10: large windows scale the page (1920 by 1.15, 2560 by 1.4), the heade
     { size: '2560x1440' },
     { eval: `Math.abs(innerWidth - 1829) <= 1` },
     { eval: `(() => { const h = document.getElementById('hero').offsetHeight; return h >= 140 && h <= 172; })()` },
-    { exists: 'body.cmd' },   // from 1800 CSS px the Matchup page is the three-column command center: the lineups column is narrower, rows keep their height
+    { exists: 'body.cmd' },   // from a 1955 px window (zoom.js cmdOn) the Matchup page is the three-column command center: the lineups column is narrower, rows keep their height
     { eval: `document.getElementById('w-h2h').getBoundingClientRect().width >= 540 && ${ROWS}.every(r => Math.abs(r.offsetHeight - 44) <= 1)` },
     { eval: HEADER_WHOLE },
     { eval: `Math.abs(document.querySelector('.top .brand').getBoundingClientRect().left - document.getElementById('hero').getBoundingClientRect().left) <= 2` }
@@ -1028,7 +1063,7 @@ const CONTRAST = `(() => {
   const card = rgba('card'), bad = [];
   const pairs = [['tx','card'],['tx2','card'],['mut','card'],['mut','bg'],['dim','card'],['dim','card2'],['dim','bg'],['me','card'],['opp','card'],['live','card'],['live','live-bg'],
     ['up','up-bg'],['up-mark','card'],['dn','card'],['mkt','card'],['mkt','mkt-bg'],['warn','card'],['warn','warn-bg'],['alert-tx','card'],['pre','card'],['axis','card'],['chart-a','card'],['chart-b','card'],
-    ['me2','me-bg'],['warn-box-tx','warn-box'],['alert-box-tx','alert-box'],['good-box-tx','good-box'],['focus','card',3],['focus','bg',3],['ctl','card',3]];
+    ['me2','me-bg'],['field','card'],['field','field-bg'],['mut','up-bg'],['mut','me-bg'],['mut','opp-bg'],['warn','card2'],['rz','card'],['warn-box-tx','warn-box'],['alert-box-tx','alert-box'],['good-box-tx','good-box'],['focus','card',3],['focus','bg',3],['ctl','card',3]];
   for (const [f, b, min = 4.5] of pairs) { const bg = over(rgba(b), card), r = cr(over(rgba(f), bg), bg); if (r < min) bad.push(f + ' on ' + b + ' ' + r.toFixed(2)); }
   probe.remove(); return bad;
 })()`;
@@ -1229,10 +1264,10 @@ test('the standings card fits its card at 1280 and 1920, with short headers and 
 test('the projection popovers are small tables (ESPN / Market / Likely range), not a paragraph', () => {
   const res = run([
     { send: 'snapshot-full.json' },
-    { eval: `(() => { const t = [...document.querySelectorAll('#h2h .lr-pm')].find(x => /^proj 22\\.3/.test(x.textContent)); t.click(); const p = document.getElementById('flpop'); const tx = [...p.querySelectorAll('.popt tr')].map(r => [...r.children].map(c => c.textContent.trim()).join('|')); p.remove; return tx.join(' / ') === '|So far|Rest|Total / ESPN + weather|17.0|5.3|22.3 / Market thin|17.0|10.0|27.0 / Likely range|||18.7–36.8' && p.querySelectorAll('.popn').length === 3 && /heavy rain takes −27% for a QB/.test(p.textContent) && /Kalshi props \\(TD, Pass yds, Pass TD\\)/.test(p.textContent) || tx.join(' / '); })()` },
+    { eval: `(() => { const t = [...document.querySelectorAll('#h2h .lr-pm')].find(x => /^proj 22\\.3/.test(x.textContent)); t.click(); const p = document.getElementById('flpop'); const tx = [...p.querySelectorAll('.popt tr')].map(r => [...r.children].map(c => c.textContent.trim()).join('|')); p.remove; return tx.join(' / ') === '|So far|Rest|Total / ESPN + weather|17.0|5.3|22.3 / Market|17.0|10.0|27.0 / Likely range|||18.7–36.8' && p.querySelectorAll('.popn').length === 3 && /heavy rain takes −27% for a QB/.test(p.textContent) && /Kalshi props \\(TD, Pass yds, Pass TD\\)/.test(p.textContent) || tx.join(' / '); })()` },
     { eval: `(document.body.click(), !document.getElementById('flpop'))` },
     { eval: `(() => { const t = [...document.querySelectorAll('#h2h .lr-pm')].find(x => /^proj 11\\.5/.test(x.textContent)); t.click(); const tx = [...document.querySelectorAll('#flpop .popt tr')].map(r => [...r.children].map(c => c.textContent.trim()).join('|')).join(' / '); return tx === '|Projected / ESPN|13.5 / With cold −15%|11.5 / Market|14.0 / Likely range|4.6–25.3' || tx; })()` },
-    { eval: `(() => { document.querySelector('#hero .sb-pjl').click(); const tx = [...document.querySelectorAll('#flpop .popt tr')].map(r => [...r.children].map(c => c.textContent.trim()).join('|')).join(' / '); return /^\\|Projected\\|ESPN\\|Market \\/ You\\|106\\.7\\|111\\.0\\|[0-9.]+ \\/ Opponent\\|98\\.9\\|112\\.0\\|/.test(tx) || tx; })()` },
+    { eval: `(() => { document.querySelector('#hero .sb-pjl').click(); const tx = [...document.querySelectorAll('#flpop .popt tr')].map(r => [...r.children].map(c => c.textContent.trim()).join('|')).join(' / '); return /^\\|Projected\\|ESPN\\|Market \\/ You\\|106\\.7\\|111\\.0\\|[0-9.]+ \\/ Opponent\\|91\\.7\\|112\\.0\\|/.test(tx) || tx; })()` },
   ]);
   assert.ok(res.ok, res.msg);
 });
@@ -1249,7 +1284,7 @@ test('Matchup page: lineups, what you need, game, props, standings; nothing is s
     if (document.getElementById('league')) bad.push('the league scoreboard card is back');
     if (!cmd) {
       if (!(y('w-h2h') < y('w-ins') && y('w-ins') < y('w-market') && y('w-market') < y('w-props') && y('w-props') < y('w-lg'))) bad.push('order: lineups, what you need, game, props, standings');
-      if (innerWidth >= 1800) bad.push('no command center at ' + innerWidth);
+      if (innerWidth * window.fl.zoomInfo().z >= 1955) bad.push('no command center at ' + innerWidth);
     } else {
       const L = document.getElementById('c-left').getBoundingClientRect(), R = document.getElementById('c-right').getBoundingClientRect(), H = r('hero');
       if (!(L.right <= R.left + 1 && R.right <= side.left + 1)) bad.push('the three columns overlap');
@@ -1262,7 +1297,7 @@ test('Matchup page: lineups, what you need, game, props, standings; nothing is s
     }
     return bad.length ? innerWidth + ' px: ' + bad.join('; ') : true; })()`;
   const steps = [{ eval: `(localStorage.setItem('fl.tour', '1'), true)` }];
-  for (const size of ['1280x720', '1920x1080', '2560x1440', '3440x1440']) for (const fx of ['snapshot-full.json', 'd-four-live.json']) steps.push({ size }, { send: fx }, { eval: OK }, { eval: `document.body.classList.contains('cmd') === (innerWidth >= 1800)` });
+  for (const size of ['1280x720', '1920x1080', '2560x1440', '3440x1440']) for (const fx of ['snapshot-full.json', 'd-four-live.json']) steps.push({ size }, { send: fx }, { eval: OK }, { eval: `document.body.classList.contains('cmd') === (innerWidth * window.fl.zoomInfo().z >= 1955)` });
   // the other tabs still scroll in the command center
   steps.push({ exists: 'body.cmd' }, { click: '#nSeason' }, { eval: `(() => { const c = document.getElementById('content'); return c.scrollHeight > c.clientHeight ? getComputedStyle(c).overflowY === 'auto' : true; })()` }, { click: '#nMatch' });
   expectClean(run(steps));
@@ -1274,22 +1309,22 @@ test('game day: who swings it, the red-zone strip, the win-chance move on a feed
     g.sit.red = true; g.sit.possText = 'MIA 8'; g.sit.dd = '1st & Goal at MIA 8'; g.sit.poss = g.away.id;
     g.kalshi.asOf = now; g.pm.asOf = now;
     s.feed.forEach((x, i) => { x.t -= i * 600000; });
-    const f = s.feed[1]; s.hist = [{ t: f.t - 5000, wp: 0.5, me: 1, op: 1 }, { t: f.t + 30000, wp: 0.58, me: 1, op: 1 }];`;
+    const f = s.feed[1]; s.hist = [{ t: f.t - 5000, wp: 0.5, me: 1, op: 1 }, { t: f.t, wp: 0.58, me: 2, op: 1 }];`;   // the reading before the change and the one that holds it (AS-03)
   expectClean(run([
     { eval: `(localStorage.setItem('fl.tour', '1'), true)` },
     { send: 'snapshot-full.json', mut: MUT },
     // who swings it: the app's model, named; every row has a quiet-game and a big-game win chance and the track
     { text: { sel: '#swings', includes: ['Who swings it', 'model'], notRe: 'Plays that could flip it' } },
     { count: { sel: '#swings .swt tr', min: 3 } },
-    { eval: `[...document.querySelectorAll('#swings .swg')].every(e => /^\\d+%\\s*\\d+%$/.test(e.textContent.trim().replace(/\\s+/g, ' ')) && e.querySelector('.swb i') && e.querySelector('.swb u'))` },
-    { eval: `(() => { const r = [...document.querySelectorAll('#swings .swt tr')].map(tr => { const b = tr.querySelectorAll('.swg b'); return [tr.querySelector('.who').textContent, parseInt(b[0].textContent), parseInt(b[1].textContent)]; }); return r.every(([w, lo, hi]) => w === 'YOU' ? lo <= hi : lo >= hi) || JSON.stringify(r); })()` },
+    { eval: `[...document.querySelectorAll('#swings .swg')].every(e => /^(<1|>99|\\d+(\\.5)?)%\\s*(<1|>99|\\d+(\\.5)?)%$/.test(e.textContent.trim().replace(/\\s+/g, ' ')) && e.querySelector('.swb i') && e.querySelector('.swb u'))` },
+    { eval: `(() => { const r = [...document.querySelectorAll('#swings .swt tr')].map(tr => { const b = tr.querySelectorAll('.swg b'); const n = e => parseFloat(e.textContent.replace(/[<>]/g, '')); return [tr.querySelector('.who').textContent, n(b[0]), n(b[1])]; }); return r.every(([w, lo, hi]) => w === 'YOU' ? lo <= hi : lo >= hi) || JSON.stringify(r); })()` },
     // red zone: the team with the ball, the down, and whose players are in the game; it opens the game
     { exists: '#rz:not(.hid) .rzr.both' },
     { text: { sel: '#rz', includes: ['RED ZONE', 'BUF', '1st & Goal at MIA 8', 'yours:', 'A. Ashgrove', 'theirs:', 'P. Dunmore'] } },
     { eval: `document.querySelector('#rz .rzr').dataset.gid === String(${'`'}401990001${'`'})` },
     // the feed item with a reading on both sides shows ESPN's win chance before and after; the others show nothing
     { count: { sel: '#feed .fwp', min: 1, max: 1 } },
-    { text: { sel: '#feed .fwp', re: 'WIN\\s*50% → 58%' } },
+    { text: { sel: '#feed .fwp', re: 'ESPN WIN\\s*50% → 58%' } },   // whose win chance it is, on screen (AC-17)
     { eval: `/ESPN's win chance for you before and after/.test(document.querySelector('#feed .fwp').title)` },
     // both markets live and two-sided: one headline row, each venue still on its own row
     { text: { sel: '#games .gc.live .mk', includes: ['Markets', 'Kalshi', 'Polymarket', 'ESPN'] } },

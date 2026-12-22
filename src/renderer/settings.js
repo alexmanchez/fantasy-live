@@ -10,6 +10,7 @@ import { motionPref, setMotionPref } from './motion.js';
 import { tickerOn, setTickerOn } from './feed.js';
 import { parseLeague, nflSeason } from './leagueid.js';
 import { setCouch } from './couch.js';
+import { resetLayout } from './layout.js';
 
 // the switch is on when Daylight is on (its moon and sun say which theme is which; no word beside it)
 const themeLbl = () => { const light = document.documentElement.dataset.theme === 'light'; $('thFlip').setAttribute('aria-checked', light ? 'true' : 'false'); };
@@ -22,6 +23,11 @@ const acctHtml = (signedIn, confirm) => confirm
   ? `<span>Sign out of ESPN on this computer?</span><button id="sOutYes" class="danger">Yes, sign out</button><button id="sOutNo">Keep signed in</button>`
   : signedIn ? `<span class="st"><i class="dot ok"></i>Signed in</span><button id="sOut">Sign out</button>`
     : `<span class="st"><i class="dot"></i>Not signed in</span><button id="sIn" class="primary">Sign in</button>`;
+
+// Text size (AC-01): multiplies into the automatic zoom of large windows (preload.js); saved by the main process (textsize.js), which also
+// takes Ctrl / Cmd + "+", "-" and "0".
+const TEXT_SIZES = [0.9, 1, 1.15, 1.3, 1.5];
+const zoomKeys = /Mac/.test(navigator.platform || '') ? 'Cmd + and Cmd − change it from anywhere, Cmd 0 goes back to 100%.' : 'Ctrl + and Ctrl − change it from anywhere, Ctrl 0 goes back to 100%.';
 
 // A newer release on GitHub (snap.update / cfg:get update, checked by the main process): a small dot and link in the top bar and one
 // line in Settings. Both open the release page through the `open` IPC; nothing is downloaded or installed (RL-04, CO-16).
@@ -42,7 +48,7 @@ export async function openSettings(focusId) {
   const cur = nflSeason(), years = [cur, cur - 1, cur - 2];   // up to the NFL season in progress or last played, never next year's (CO-12)
   if (c.season && !years.includes(c.season)) years.push(c.season);
   const opt = (v, label, cur) => `<option value="${esc(v)}"${Number(v) === Number(cur) ? ' selected' : ''}>${esc(label)}</option>`;
-  const seasonOpts = cur => opt(0, 'Current season (auto)', cur) + years.map(y => opt(y, y + ' season', cur)).join('');
+  const seasonOpts = cur => opt(0, `Current season (auto, ${years[0]})`, cur) + years.map(y => opt(y, y + ' season', cur)).join('');
   // Team names exist only once the league has loaded; until then (or after the league or season is edited) only "Detect" is offered, never a raw team number
   const teamOpts = changed => [opt(0, 'Detect from my ESPN login', changed ? 0 : c.teamId), ...(changed ? [] : teams.map(t => opt(t.id, t.name, c.teamId)))].join('');
   const teamHint = changed => changed ? 'Pick your team after the new league loads.' : teams.length ? '' : 'Your team list appears once your league has loaded. Until then your team is detected from your ESPN login.';
@@ -56,7 +62,9 @@ export async function openSettings(focusId) {
       <label for="sTeam">Your team</label><select id="sTeam" aria-describedby="sTeamH">${teamOpts(false)}</select><div id="sTeamH" class="hint">${teamHint(false)}</div></section>
     <section class="sg" aria-labelledby="sgN"><h3 id="sgN">Alerts</h3><div class="ck"><input type="checkbox" id="sNot"${c.notify ? ' checked' : ''}><label for="sNot">Desktop alerts for big plays and lead changes</label></div><div class="ck"><input type="checkbox" id="sRz"${rzSoundOn() ? ' checked' : ''}><label for="sRz">Play a short sound when one of your games enters the red zone</label></div></section>
     <section class="sg" aria-labelledby="sgD"><h3 id="sgD">Display</h3>
-      <label for="sCeleb">Touchdown celebrations</label><select id="sCeleb">${cOpt('all', 'All plays')}${cOpt('mine', 'My players only')}${cOpt('off', 'Off')}</select>
+      <label for="sText">Text size</label><select id="sText" aria-describedby="sTextH">${TEXT_SIZES.map(v => `<option value="${v}"${Math.abs(v - (c.textSize || 1)) < 1e-9 ? ' selected' : ''}>${Math.round(v * 100)}%</option>`).join('')}</select>
+      <div id="sTextH" class="hint">${zoomKeys}</div>
+      <label for="sCeleb">Touchdown celebrations</label><select id="sCeleb">${cOpt('all', 'Both teams')}${cOpt('mine', 'Mine only')}${cOpt('off', 'Off')}</select>
       <div class="ck"><input type="checkbox" id="sMotion"${motionPref() ? ' checked' : ''}><label for="sMotion">Reduce motion: no scrolling ticker, no animations</label></div>
       <div class="ck"><input type="checkbox" id="sTicker"${tickerOn() ? ' checked' : ''}><label for="sTicker">Show the Big Plays ticker</label></div>
       <div class="srow" id="sLayRow" style="margin-top:10px">${layHtml(false)}</div>
@@ -82,6 +90,7 @@ export async function openSettings(focusId) {
     if (teamTouched && Number($('sTeam').value) !== c.teamId) patch.teamId = Number($('sTeam').value);
     if (leagueChanged()) patch.teamId = 0;                  // the old league's team id means nothing in the new league
     if ($('sNot').checked !== !!c.notify) patch.notify = $('sNot').checked;
+    if (Number($('sText').value) !== (c.textSize || 1)) patch.textSize = Number($('sText').value);
     setRzSound($('sRz').checked); setCelebMode($('sCeleb').value); setMotionPref($('sMotion').checked); setTickerOn($('sTicker').checked);
     if (Object.keys(patch).length) await window.fl.setCfg(patch);
     close();
@@ -97,7 +106,7 @@ export async function openSettings(focusId) {
     else if (b.id === 'sOutYes') { await window.fl.logout(); close(); }
     else if (b.id === 'sLay') { setH($('sLayRow'), layHtml(true)); $('sLayNo').focus(); }
     else if (b.id === 'sLayNo') { setH($('sLayRow'), layHtml(false)); $('sLay').focus(); }
-    else if (b.id === 'sLayYes') { try { localStorage.removeItem('fl.layout'); localStorage.removeItem('fl.layout2'); localStorage.removeItem('fl.gameOrder'); } catch {} location.reload(); }
+    else if (b.id === 'sLayYes') { resetLayout(); location.reload(); }
     else if (b.id === 'sTour') { close(); startTour(); }
     else if (b.id === 'sCouch') { close(); setCouch(true); }
     else if (b.id === 'sCel') { close(); const p = (S && S.me && S.me.S.find(x => x.head)) || {}; celebrate({ n: p.n || 'Your player', pos: p.pos || 'WR', ab: (p.g && p.g.ab) || '', head: p.head, d: 6.0, play: `${p.full || p.n || 'Player'} 34 Yd pass reception, TOUCHDOWN`, team: S && S.me ? S.me.name : '', tot: S && S.me ? S.me.act : 0, oppTot: S && S.op ? S.op.act : 0, oppName: S && S.op ? S.op.name : '', kind: 'TOUCHDOWN!' }); }

@@ -19,9 +19,11 @@ body.cmd .mk-side{top:12px}
 .pb-h h2{margin:0;font-size:var(--fs-h);font-weight:700}
 .pb-h .pts{font-size:var(--num-s)}
 .pb-scroll{overflow-x:auto}
-.pbt{width:100%;min-width:900px;border-collapse:collapse;table-layout:fixed;font-variant-numeric:tabular-nums;font-size:var(--fs-1)}
-.pbt .c-slot{width:44px} .pbt .c-p{width:auto} .pbt .c-g{width:186px} .pbt .c-pts{width:54px} .pbt .c-pj{width:54px} .pbt .c-mk{width:68px}
-.pbt .c-rg{width:96px} .pbt .c-td{width:52px} .pbt .c-y{width:112px} .pbt .c-dis{width:76px}
+/* DC-03: the numeric columns are sized to their content ("37.5%", "16.8 model", "Rush 60+ 48.5%"); the Player column is capped and a
+   last filler column takes the slack, so the numbers sit next to the names on a wide screen */
+.pbt{width:100%;min-width:1040px;border-collapse:collapse;table-layout:fixed;font-variant-numeric:tabular-nums;font-size:var(--fs-1)}
+.pbt .c-slot{width:44px} .pbt .c-p{width:26%} .pbt .c-g{width:186px} .pbt .c-pts{width:58px} .pbt .c-pj{width:58px} .pbt .c-mk{width:92px}
+.pbt .c-rg{width:96px} .pbt .c-td{width:66px} .pbt .c-y{width:146px} .pbt .c-dis{width:82px} .pbt .c-fill{width:auto}
 .pbt th,.pbt td{padding:0 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pbt .r{text-align:right} .pbt .l{text-align:left}
 .pbt thead th{font-size:var(--fs-2);font-weight:500;color:var(--mut);padding:0;height:32px;border-bottom:1px solid var(--line2)}
@@ -41,7 +43,7 @@ body.cmd .mk-side{top:12px}
 .pb-g{font-size:var(--fs-2)}
 .pb-st{display:inline-block;margin-right:6px;padding:1px 6px;border-radius:5px;font-size:var(--fs-over);font-weight:700;letter-spacing:.04em;text-transform:uppercase;vertical-align:1px}
 .pb-st.st-live{background:var(--live-bg);color:var(--live)}
-.pb-st.st-field{background:var(--warn-bg);color:var(--warn)}
+.pb-st.st-field{background:var(--field-bg);color:var(--field)}
 .pb-st.st-rz{background:var(--rz-bg);color:var(--alert-tx)}
 .pb-st.st-out{background:var(--alert-bg);color:var(--alert-tx)}
 .pb-pts .pts{font-size:18px}
@@ -84,6 +86,7 @@ body.cmd .mk-side{top:12px}
 .yp-o{display:flex;align-items:center;gap:8px;min-width:0}
 .yp-b{width:64px;margin:0}
 .yp-p{text-align:right;font-variant-numeric:tabular-nums}
+.yp.po .yp-r{grid-template-columns:170px minmax(0,1fr) auto 64px 44px}
 .yp-odds{display:flex;flex-wrap:wrap;gap:6px 20px;margin:10px 0 6px;padding-top:10px;border-top:1px solid var(--line2);font-size:var(--fs-1);color:var(--mut)}
 .yp-odds b{color:var(--tx);font-size:var(--fs-h)}
 /* the bracket: every round title on one baseline; the games of a column spread over the height of the tallest one */
@@ -165,3 +168,46 @@ body.cmd .mk-side{top:12px}
 .mk-hero .mcov{margin-top:10px}
 .np-n{font-weight:600;line-height:1.6}
 .np-n .term{font-weight:600}
+.pb-bye{margin:0 0 12px;padding:10px 14px}
+
+/* "Through the game" (projchart.js): the market projection over time and what it is made of */
+.pj .pj-made{margin:2px 0 12px}
+.pj .pj-bar{display:flex;height:10px;border-radius:5px;overflow:hidden;background:var(--line);gap:2px}
+.pj .pj-bar i{display:block;height:100%;transition:width .6s ease}
+.pj .pj-parts{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:8px;align-items:baseline}
+.pj .pj-parts .pj-eq{margin-left:auto}
+.pj-dot{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.pj .pj-svg{display:block;max-height:340px}
+.pj .pj-leg{display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:6px}
+.pj-mv{width:100%;border-collapse:collapse}
+.pj-mv td{padding:6px 0;border-top:1px solid var(--line)}
+.pj-mv tr:first-child td{border-top:0}
+.pj-mv td.r{text-align:right;padding-right:14px;white-space:nowrap}
+
+/* ---------- actual vs expected points (xp.js): chips, the Free agents column, the player-page card ---------- */
+.xchip{display:inline-block;padding:1px 6px;margin-left:6px;border-radius:5px;font:600 11px/15px Inter,sans-serif;white-space:nowrap;cursor:help;border:1px solid transparent}
+.xchip.buy{background:var(--good-box);border-color:var(--good-box-line);color:var(--good-box-tx)}
+.xchip.hot{background:var(--warn-bg);color:var(--warn)}
+.fa-xp{min-width:84px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.fa-xp b{color:var(--tx)}
+.xp-d{font-size:var(--fs-1)}
+.fr-xp{text-align:right}
+.ss-xp .xchip{vertical-align:1px}
+.xp-ts{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:var(--sp-3)}
+.xp-t{padding:10px 12px;border-radius:var(--r-m);background:var(--card2)}
+.xp-n{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;margin-top:4px}
+.xp-n .pts{font-size:24px}
+.xp-n .xp-e{color:var(--tx2)}
+.xp-dl{font-weight:700;font-variant-numeric:tabular-nums}
+.xp-say{margin-top:12px;font-size:var(--fs-2);color:var(--tx2)}
+.xp-say b{color:var(--tx)}
+.xp-say .xchip{margin-left:0;margin-right:4px}
+.xp-wk{display:flex;align-items:flex-end;gap:6px;height:112px;margin-top:14px;padding-top:6px}
+.xp-c{flex:1 1 0;max-width:44px;height:100%;display:flex;flex-direction:column;align-items:center;gap:3px}
+.xp-b{position:relative;flex:1 1 auto;width:100%;border-bottom:1px solid var(--line2)}
+.xp-b i{position:absolute;left:18%;right:18%;bottom:0;border-radius:3px 3px 0 0;background:var(--chart-a)}
+.xp-b u{position:absolute;left:0;right:0;height:2px;margin-bottom:-1px;background:var(--tx);text-decoration:none}
+.xp-key{margin-top:6px}
+.xp-key .xp-ka{display:inline-block;width:10px;height:10px;border-radius:2px;background:var(--chart-a);vertical-align:-1px}
+.xp-key .xp-ke{display:inline-block;width:14px;height:2px;background:var(--tx);vertical-align:3px;margin-left:10px}
+.xp-src{margin-top:10px}

@@ -8,6 +8,7 @@ import { setH, $, esc, f1, sgn } from './core.js';
 import { S, viewingOther } from './state.js';
 import { openDialog, dialogOpen } from './dialog.js';
 import { startSit, weatherCall } from './gameday.js';
+import { xpLine, xpTip } from './xp.js';
 import { condLabel, readingTxt, roofWord, isMaterial, wxPct, wxWord, WX_SRC } from './wx.js';
 
 const MAX = 3;
@@ -35,6 +36,12 @@ function wxH(x) {
   const w = x.wx;
   return `<div class="ss-g ss-wx" title="${esc(`Forecast for the game: ${readingTxt(wx)}. ${WX_SRC}.`)}"><span class="ss-src">WEATHER</span> ${wx.k.map(k => `<i class="wxb wx-${esc(k)}">${esc(condLabel(k, wx))}</i>`).join('')}${w ? ` ESPN <b>${f1(x.proj)}</b> becomes <b>${f1(x.live)}</b> <span class="mut">(${esc(x.pos)} ${esc(wxPct(w.m))} in ${esc(wxWord(w.k))})</span>` : ` <span class="mut">no adjustment for a ${esc(x.pos)}</span>`}</div>`;
 }
+// what his recent workload was worth next to what he scored (xp.js; model output from past games, not a projection for this week)
+function workH(x) {
+  if (!x.ep) return '';
+  const thru = S.ep && S.ep.thru;
+  return `<div class="ss-g ss-xp" title="${esc(xpTip(thru))}"><span class="ss-src">WORKLOAD</span> ${xpLine(x.ep, thru)}</div>`;
+}
 // the weather study's tiebreaker rule, in one sentence (weatherCall is the data)
 function weatherH(rows) {
   const c = weatherCall(rows, x => { const g = gameOf(x); return g && g.wx; }); if (!c) return '';
@@ -47,7 +54,7 @@ function weatherH(rows) {
   const adjTxt = `with the weather it is ${f1(c.adj[A.id])} against ${f1(c.adj[B.id])}`;
   return `<div class="ss-v ss-wv">${lbl} ${gapTxt}. ${c.tie
     ? `In conditions like these weather can decide a call this close (within about ${pct(c.win)}%): ${adjTxt}${c.flip ? `, which puts <b>${esc(B.x.n)}</b> ahead` : `, still <b>${esc(A.x.n)}</b>`}.`
-    : `That is more than weather usually decides (about ${pct(c.win)}% in conditions like these), so treat it as a tiebreaker only; ${adjTxt}.`} <span class="mut">Market projections already include the forecast.</span></div>`;
+    : `That is more than weather usually decides (about ${pct(c.win)}% in conditions like these), so treat it as a tiebreaker only; ${adjTxt}.`} <span class="mut">Market projections are not adjusted for weather; the prices may already reflect the forecast.</span></div>`;
 }
 const pos = (v, lo, hi) => Math.max(0, Math.min(100, ((v - lo) / (hi - lo)) * 100));
 function rowH(r, lo, hi) {
@@ -57,7 +64,7 @@ function rowH(r, lo, hi) {
   return `<div class="ss-row" role="group" aria-label="${esc(say)}">
     <div class="ss-who"><b>${esc(x.n)}</b> <span class="mut">${esc(x.pos)} · ${esc(x.slotName === 'BN' ? 'bench' : 'starting at ' + x.slotName)} · ${esc(x.g.vs)} · ${esc(x.g.kick)}</span></div>
     <div class="ss-nums"><span><span class="ss-l">ESPN</span> <b>${r.espn != null ? f1(r.espn) : '–'}</b></span><span class="cmk"><span class="ss-l">Market</span> <b>${m ? f1(m.mean) : '–'}</b>${m && m.thin ? ' <i class="mtag thin" title="Few or wide market prices behind this projection">thin market</i>' : ''}</span><span><span class="ss-l">Likely range</span> ${m ? `${f1(m.p10)}–${f1(m.p90)}` : '–'}</span><span><span class="ss-l">Market − ESPN</span> ${r.diff != null ? `<b class="${r.diff > 0 ? 'up' : r.diff < 0 ? 'dn' : ''}">${r.diff > 0 ? '+' : r.diff < 0 ? '−' : ''}${f1(Math.abs(r.diff))}</b>` : '–'}</span></div>
-    ${bar}${linesH(x)}${wxH(x)}</div>`;
+    ${bar}${linesH(x)}${wxH(x)}${workH(x)}</div>`;
 }
 const nameOf = (rows, id) => { const r = rows.find(q => q.id === id); return r ? r.x.n : ''; };
 function verdictH(v, rows) {

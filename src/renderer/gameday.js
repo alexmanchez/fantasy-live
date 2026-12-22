@@ -9,11 +9,25 @@ export function Phi(z) {
   return z >= 0 ? 0.5 * (1 + erf) : 0.5 * (1 - erf);
 }
 const Z80 = 1.2816;                                         // P10 / P90 of a normal curve
-// the spread main.js gives one player with points still to come (side(): varr)
-export const playerSd = rem => (rem > 0 ? 0.5 * rem + 2.5 : 0);
-const winAt = (diff, v) => (v < 0.25 ? (diff > 0 ? 1 : diff < 0 ? 0 : 0.5) : Phi(diff / Math.sqrt(v)));
+// The spread main.js gives one player's points still to come (liveproj.js playerSd, the same rule: keep the two identical; a test compares
+// them): (0.5 x his full-game projection + 2.5) x sqrt(share of the game left), the full-game projection being rem / frac; a live D/ST
+// takes its model's P10-P90 range. x: a lineup row { rem, liveSrc, liveModel, g: { state, frac } }.
+export function playerSd(x) {
+  if (!x) return 0;
+  const g = x.g || {}, st = g.state;
+  if (st === 'FINAL' || st === 'BYE') return 0;
+  const m = x.liveModel;
+  if (x.liveSrc === 'model' && m && Number.isFinite(m.p10) && Number.isFinite(m.p90)) return Math.max(0, (m.p90 - m.p10) / (2 * Z80));
+  const rem = Number(x.rem) || 0;
+  if (!(rem > 0)) return 0;
+  const f = st === 'LIVE' ? Math.min(1, Math.max(0, g.frac == null ? 1 : Number(g.frac))) : 1;
+  if (!(f > 0)) return 0;
+  return (0.5 * rem / f + 2.5) * Math.sqrt(f);
+}
+// a matchup is a step (decided) only when there is no spread at all; otherwise the curve, so the chance runs smoothly to 0 or 1 (AS-02)
+const winAt = (diff, v) => (v < 1e-6 ? (diff > 0 ? 1 : diff < 0 ? 0 : 0.5) : Phi(diff / Math.sqrt(v)));
 
-/* "Who swings it": for each starter with points still to come, the focused team's win chance if that one player has a quiet game
+/* "Who swings it": for each starter with points still to come (a live D/ST: whose model range is still open), the focused team's win chance if that one player has a quiet game
    (his P10) or a big one (his P90), everyone else unchanged. Same model as snap.wp: each team's projected total and spread (me.live,
    me.sd), a normal curve. A quiet game can never take back points already scored (the drop is at most the points he has left).
    Rows: { id, who: 'me' | 'op', lo, hi, swing } with lo / hi the win chance (0..1) after his quiet / big game, sorted by swing. */
@@ -23,9 +37,13 @@ export function swingRows(me, op, max = 6) {
   const rows = [];
   for (const [t, who, sign] of [[me, 'me', 1], [op, 'op', -1]]) {
     for (const x of t.S || []) {
-      if (!x || !(x.rem > 0.2)) continue;
-      const sd = playerSd(x.rem), rest = Math.max(0, v - sd * sd);
-      const quiet = -Math.min(x.rem, Z80 * sd), big = Z80 * sd;
+      if (!x) continue;
+      // a live D/ST's quiet and big games are its model's P10 and P90 (its mean can sit below its points so far: AS-05)
+      const m = x.liveSrc === 'model' && x.g && x.g.state === 'LIVE' && x.liveModel && Number.isFinite(x.liveModel.p10) && Number.isFinite(x.liveModel.p90) && fin(x.live) ? x.liveModel : null;
+      if (m ? !(m.p90 - m.p10 > 0.2) : !(x.rem > 0.2)) continue;
+      const sd = playerSd(x), rest = Math.max(0, v - sd * sd);
+      if (!(sd > 0)) continue;
+      const quiet = m ? Math.min(0, m.p10 - x.live) : -Math.min(x.rem, Z80 * sd), big = m ? Math.max(0, m.p90 - x.live) : Z80 * sd;
       const lo = winAt(diff + sign * quiet, rest), hi = winAt(diff + sign * big, rest);
       rows.push({ id: x.id, who, x, lo, hi, swing: Math.abs(hi - lo) });
     }
@@ -34,23 +52,26 @@ export function swingRows(me, op, max = 6) {
   return { base, rows: rows.slice(0, max) };
 }
 
-/* The win-chance move around one feed item, from ESPN's win-chance history of the matchup on screen (snap.hist: [{ t, wp }]).
-   before = the last reading at or before the change, after = the first reading at least `settle` ms after it; both must lie within
-   `near` ms of the change. Nothing when either is missing, when the move rounds to under one point, for a catch-up item, or when
-   another play of this matchup falls between the two readings (then the move cannot be pinned on this one). Items of the same play
-   (same play text: a passer and his receiver) share the move. Returns { from, to } as 0..1, or null. */
+/* The win-chance move of one feed item, from ESPN's win-chance history of the matchup on screen (snap.hist: [{ t, wp, me, op }]).
+   The main process stamps an item with the time of the reading that first holds its change (the hist point of the same tick; older
+   items were stamped a few ms after it). after = that reading (within `tol` ms of the item), before = the reading just before it, at
+   most `near` ms older; when both carry the totals (me, op), they must differ, or the change is not between them (AS-03).
+   Nothing when either reading is missing, when the move rounds to under one point, for a catch-up item, or when another play of this
+   matchup is in the same reading (the move cannot be pinned on this one). `feed` = this matchup's items. Items of the same play (same
+   play text: a passer and his receiver) share the move. Returns { from, to } as 0..1, or null. */
 export function wpMove(x, feed, hist, opt = {}) {
-  const near = opt.near ?? 150000, settle = opt.settle ?? 20000;
+  const near = opt.near ?? 150000, tol = opt.tol ?? 1000;
   if (!x || x.catchup || !fin(x.t) || !Array.isArray(hist) || hist.length < 2) return null;
   let b = null, a = null;
   for (const p of hist) {
     if (!p || !fin(p.t) || !fin(p.wp)) continue;
-    if (p.t <= x.t) b = p; else if (p.t >= x.t + settle) { a = p; break; }
+    if (p.t < x.t - tol) b = p; else { if (p.t <= x.t + tol) a = p; break; }
   }
-  if (!b || !a || x.t - b.t > near || a.t - x.t > near) return null;
+  if (!b || !a || a.t - b.t > near) return null;
+  if (fin(a.me) && fin(b.me) && fin(a.op) && fin(b.op) && a.me === b.me && a.op === b.op) return null;
   if (Math.round(a.wp * 100) === Math.round(b.wp * 100)) return null;
   const same = y => y === x || (x.play && y.play === x.play);
-  for (const y of feed || []) if (y && !same(y) && fin(y.t) && y.t > b.t && y.t <= a.t && Math.abs(y.d) >= 0.05) return null;
+  for (const y of feed || []) if (y && !same(y) && !y.catchup && fin(y.t) && Math.abs(y.t - a.t) <= tol && Math.abs(y.d) >= 0.05) return null;
   return { from: b.wp, to: a.wp };
 }
 
@@ -71,8 +92,11 @@ export function redZone(games, byGame) {
   const out = [];
   for (const g of games || []) {
     if (!g || g.state !== 'in' || !g.sit || !g.sit.red) continue;
+    // GC-02: a red zone needs a down in play and a team with the ball (after a score both sources keep the try's spot until the kickoff)
+    if (!(Number.isInteger(g.sit.down) && g.sit.down >= 1 && g.sit.down <= 4)) continue;
     const bg = byGame && byGame[g.id]; if (!bg) continue;
     const ab = g.sit.poss == null ? '' : String(g.sit.poss) === String(g.home.id) ? g.home.ab : String(g.sit.poss) === String(g.away.id) ? g.away.ab : '';
+    if (!ab) continue;
     // only the players this drive can score for or against: the offense with the ball, the defense facing it
     const inPlay = p => !ab || !p.ab || (RZ_DEF.test(p.pos || '') ? p.ab !== ab : p.ab === ab);
     const me = (bg.me || []).filter(inPlay).map(p => p.n), op = (bg.op || []).filter(inPlay).map(p => p.n);

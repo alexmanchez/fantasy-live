@@ -69,6 +69,7 @@ $('nFA').onclick = () => setView('fa');
 document.addEventListener('click', e => { if (e.target.closest && e.target.closest('#tCmp')) openCompare(suggestedPair(S)); });
 document.addEventListener('click', e => {
   const mu = e.target.closest('[data-mu]'); if (mu) { focusTeam(Number(mu.dataset.mu)); return; }
+  const ext = e.target.closest('[data-ext]'); if (ext) { e.stopPropagation(); window.fl.open(ext.dataset.ext); return; }
   const tk = e.target.closest('[data-tk]'); if (tk) { e.stopPropagation(); openMarket(tk.dataset.tk, tk.dataset.lbl || ''); return; }
   const mk = e.target.closest('[data-mkp]'); if (mk) { e.stopPropagation(); if (window.mktView) window.mktView.select(Number(mk.dataset.mkp)); closeDialog(false); setView('market'); return; }
   const t = e.target.closest('[data-pid]'); if (t) { setSelPlayer(Number(t.dataset.pid)); closeDialog(false); setView('players'); return; }

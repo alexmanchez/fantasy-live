@@ -153,3 +153,52 @@ test('ezLayout: a name is centred on its ink, fits the span, and a short one is 
   assert.ok(ezLayout([G.J, G.E], EZ_SPAN, EZ_GAP).w < EZ_SPAN, 'a short name stays short');
   assert.deepStrictEqual(ezLayout([], EZ_SPAN, EZ_GAP), { sx: 1, w: 0, at: [] });
 });
+
+test('GC-05: play text names six teams with other codes than the scoreboard (BLT, CLV, HST, ARZ, LA, WAS, JAC)', async () => {
+  const { yardLine } = await load();
+  assert.strictEqual(yardLine('BLT', 8, 'BAL', 'PIT'), 8, '"punts 32 yards to BLT 8": the BAL 8');
+  assert.strictEqual(yardLine('WAS', 7, 'ATL', 'WSH'), 93, '"kicks 58 yards from ATL 35 to WAS 7"');
+  assert.strictEqual(yardLine('HST', 18, 'JAX', 'HOU'), 82);
+  assert.strictEqual(yardLine('CLV', 30, 'CLE', 'NYG'), 30);
+  assert.strictEqual(yardLine('ARZ', 25, 'SF', 'ARI'), 75);
+  assert.strictEqual(yardLine('LA', 40, 'LAR', 'SEA'), 40);
+  assert.strictEqual(yardLine('JAC', 20, 'JAX', 'HOU'), 20);
+  assert.strictEqual(yardLine('BLT', 8, 'MIA', 'BUF'), null, 'an alias of a team that is not in this game');
+  assert.strictEqual(yardLine('WAS', 7, 'WAS', 'NYG'), 7, 'a scoreboard that already uses the text code');
+});
+
+test('kind: untyped period ends, timeouts, warnings and notes are not plays; untyped kickoffs and wiped-out touchdowns (GC-13)', async () => {
+  const { kind } = await load();
+  const k = (t, ty = '') => kind({ t, ty });
+  assert.strictEqual(k('END QUARTER 1', 'End Period'), 'none');
+  assert.strictEqual(k('End of 3rd quarter.'), 'none');
+  assert.strictEqual(k('END GAME', 'End of Game'), 'none');
+  assert.strictEqual(k('Timeout #1 by BUF at 06:12.', 'Timeout'), 'none');
+  assert.strictEqual(k('Timeout called by BUF.'), 'none');
+  assert.strictEqual(k('Two-Minute Warning', 'Two-minute warning'), 'none');
+  assert.strictEqual(k('Injury update: K.Shakir has returned to the game.'), 'none');
+  assert.strictEqual(k('Charlie Kicker kicks off from NO 35. Touchback.'), 'kick');
+  assert.strictEqual(k('J.Allen pass short right to K.Shakir for 12 yards, TOUCHDOWN NULLIFIED by Penalty. PENALTY on BUF-D.Dawkins, Offensive Holding, 10 yards, enforced at MIA 12 - No Play.'), 'pen');
+  // what must not change: a timeout or an injury note inside a real play's text, a run to the end zone
+  assert.strictEqual(k('J.Allen pass short right to K.Shakir to MIA 30 for 12 yards (J.Holland). MIA challenged the pass completion ruling, and the play was Upheld. The ruling on the field stands. (Timeout #1 at 06:12.)', 'Pass Reception'), 'pass');
+  assert.strictEqual(k('(Shotgun) J.Allen pass deep middle to K.Shakir to MIA 40 for 24 yards (J.Holland). ** Injury Update: MIA-J.Holland has returned to the game.', 'Pass Reception'), 'pass');
+  assert.strictEqual(k('J.Cook left end to MIA 40 for 5 yards.'), 'rush');
+  assert.strictEqual(k('J.Allen pass incomplete to the end zone'), 'inc');
+});
+
+test('GC-07: the live drive gives possession only when its last play ended at the ball and kept the ball', async () => {
+  const { driveHasBall } = await load();
+  const ko = { s: 35, e: 70, y: 29, ty: 'Kickoff', dd: '', t: 'X.Kicker kicks 64 yards from NO 35 to TB 1. Y.Returner to TB 30 for 29 yards.' };
+  const D = (plays, o = {}) => ({ live: true, result: '', away: false, plays, ...o });
+  assert.strictEqual(driveHasBall(D([ko]), 70), true, 'right after the kickoff: the receiving team');
+  assert.strictEqual(driveHasBall(D([ko]), 60), false, 'the ball is somewhere else: this drive is not the one at the ball');
+  assert.strictEqual(driveHasBall(D([ko], { live: false }), 70), false, 'a drive that is over');
+  assert.strictEqual(driveHasBall(D([ko], { result: 'Touchdown' }), 70), false);
+  assert.strictEqual(driveHasBall(D([]), 70), false);
+  assert.strictEqual(driveHasBall(null, 70), false);
+  const punt = { s: 40, e: 8, y: 32, ty: 'Punt', dd: '4th & 9 at BAL 40', t: 'A.Punter punts 32 yards to BLT 8.' };
+  assert.strictEqual(driveHasBall(D([punt]), 8), false, 'a punt hands the ball over');
+  assert.strictEqual(driveHasBall(D([{ s: 44, e: 44, y: 0, ty: 'Pass Incompletion', dd: '4th & 3 at JAX 44', t: 'E.Passer pass incomplete.' }]), 44), false, 'a 4th-down play may have');
+  assert.strictEqual(driveHasBall(D([{ s: 30, e: 45, y: 0, ty: 'Pass Interception Return', dd: '2nd & 10 at BAL 30', t: 'G.Passer pass INTERCEPTED by J.Safety at BAL 45.' }]), 45), false);
+  assert.strictEqual(driveHasBall(D([{ s: 70, e: 66, y: 4, ty: 'Rush', dd: '1st & 10 at TB 30', t: 'N.Back up the middle to TB 34 for 4 yards.' }]), 66), true);
+});
