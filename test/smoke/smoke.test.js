@@ -850,9 +850,11 @@ test('around the NFL: a row opens that game, also when none of my players is in 
       g.drive = { id: 'd9', away: true, start: 25, live: true, desc: '1 play, 5 yards', result: '', plays: [{ s: 25, e: 30, y: 5, t: 'A.Back up the middle to CAR 30 for 5 yards.', ty: 'Rush', dd: '1st & 10', sc: false }] };
       g.drives = [{ id: 'd9', ab: 'CAR', away: true, desc: '1 play, 5 yards', result: '', isScore: false, q: 1, startText: '', endText: '', n: 1 }];` },
     { exists: `#ticker .tk[data-gid="${OTHER}"]` },
+    // the game tabs list every game of the week, this matchup's games first
+    { eval: `(() => { const t = [...document.querySelectorAll('#market .tabs .seg')], i = t.findIndex(b => b.classList.contains('oth')); return i > 0 && t.length - i === document.querySelectorAll('#ticker .tk').length && t.slice(i).every(b => b.classList.contains('oth')) && !t[0].classList.contains('oth'); })()` },
     { click: `#ticker .tk[data-gid="${OTHER}"]` },
     { exists: `#market .gcast[data-gcg="${OTHER}"]` },
-    { text: { sel: '#market .tabs .seg.on', includes: ['CAR', 'TB', 'not in this matchup'] } },
+    { text: { sel: '#market .tabs .seg.on.oth', includes: ['CAR', 'TB'] } },
     { text: { sel: '#market .dlist', includes: ['CAR', '1 play, 5 yards'] } },
     { send: 'd-four-live.json', mut: `const g = s.games.find(x => x.id === '${OTHER}'); g.state = 'in'; g.detail = '8:30 - 1st';` },
     { exists: `#market .gcast[data-gcg="${OTHER}"]` }

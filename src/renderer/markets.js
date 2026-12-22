@@ -2,7 +2,7 @@
 
 import { setH, $, C, esc, f1, money, half, sgn, PR, SEG, RB, pct, chgRound, isDelayed, delayedH, pausedH, clockQ } from './core.js';
 import { venueUrl } from './venuelink.js';
-import { S, selGame, setSelGame, viewingOther } from './state.js';
+import { S, selGame, setSelGame } from './state.js';
 import { gamecast } from './gamecast.js';
 import { mg, renderGames } from './games.js';
 import { openDialog } from './dialog.js';
@@ -114,30 +114,26 @@ function series(gid, src, side) {
   const l = (liveH[gid] || []).filter(x => x.t > lastT && x[key] != null).map(x => [x.t, x[key]]);
   return r.concat(l);
 }
+// Every NFL game of the week, whatever matchup is on screen: the games this matchup's players are in come first (they are the ones
+// picked by default), then the rest, each group live, upcoming, final.
 function myGames() {
   const so = g => ({ in: 0, pre: 1, post: 2 }[g.state] ?? 3) * 1e13 + new Date(g.date).getTime();
-  let gs = (S.games || []).filter(g => g.mine);
-  if (!gs.length) gs = (S.games || []).filter(g => g.state === 'in');
-  if (!gs.length) gs = (S.games || []).filter(g => g.state === 'pre');
-  gs = gs.filter(g => g.kalshi || g.pm).sort((a, b) => so(a) - so(b));
-  // a game opened from "Around the NFL" stays reachable (its GameCast and drives) although none of this matchup's players is in it
-  const sel = selGame != null && (S.games || []).find(g => g.id === selGame);
-  if (sel && !gs.includes(sel)) gs.push(sel);
-  return gs;
+  return (S.games || []).slice().sort((a, b) => (a.mine ? 0 : 1) - (b.mine ? 0 : 1) || so(a) - so(b));
 }
 function clk(g) { return g.state === 'in' ? clockQ(g.detail) : g.state === 'post' ? 'Final' : new Date(g.date).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }); }
 
 export function renderMarket() {
   const el = $('market');
   const gs = myGames();
-  if (!gs.length) { setH(el, `<div class="h"><span>Markets</span></div><div class="mut">No Kalshi or Polymarket markets for ${viewingOther(S) ? `${esc(S.me.name)}'s` : 'your'} games right now.</div>`); return; }
+  if (!gs.length) { setH(el, `<div class="h"><span>Markets</span></div><div class="mut">No games to show yet.</div>`); return; }
   if (!gs.find(g => g.id === selGame)) setSelGame(gs[0].id);
   const g = gs.find(x => x.id === selGame);
   // the sidebar card of the game shown here drops its own small field (the big one is on this page): redraw the cards when the pick changes
   if (shownSel !== selGame) { const first = shownSel === undefined; shownSel = selGame; if (!first) { try { renderGames(); } catch {} } }
   loadHist(g.id);
   const k = g.kalshi || {}, pm = g.pm || {};
-  const tabs = gs.map(x => `<button class="seg ${x.id === selGame ? 'on' : ''}" data-g="${esc(x.id)}"${SEG(x.id === selGame)}>${x.away.logo ? `<img class="nlg" src="${esc(x.away.logo)}" alt="">` : ''}${esc(x.away.ab)} @ ${x.home.logo ? `<img class="nlg" src="${esc(x.home.logo)}" alt="">` : ''}${esc(x.home.ab)} <span class="dim">${esc(x.state === 'in' ? clockQ(mg(x).detail) : x.state === 'post' ? 'F' : new Date(x.date).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))}</span>${x.mine || !gs.some(y => y.mine) ? '' : ' <span class="chip" title="None of the players in this matchup is in this game">not in this matchup</span>'}</button>`).join('');
+  const anyMine = gs.some(y => y.mine), oth = x => anyMine && !x.mine;
+  const tabs = gs.map(x => `<button class="seg ${x.id === selGame ? 'on' : ''}${oth(x) ? ' oth' : ''}" data-g="${esc(x.id)}"${oth(x) ? ' title="None of the players in this matchup is in this game"' : ''}${SEG(x.id === selGame)}>${x.away.logo ? `<img class="nlg" src="${esc(x.away.logo)}" alt="">` : ''}${esc(x.away.ab)} @ ${x.home.logo ? `<img class="nlg" src="${esc(x.home.logo)}" alt="">` : ''}${esc(x.home.ab)} <span class="dim">${esc(x.state === 'in' ? clockQ(mg(x).detail) : x.state === 'post' ? 'F' : new Date(x.date).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))}</span></button>`).join('');
   const pill = g.state === 'in' ? `<span class="pill"><i></i>LIVE</span>` : g.state === 'post' ? `<span class="pill off"><i></i>FINAL</span>` : `<span class="pill off"><i></i>${esc(clk(g))}</span>`;
   const CA = C('chart-a'), CH = C('chart-b');
   const closed = !!pm.closed, pmCh = pm.chg !== undefined ? pm.chg : pm.ch1h;
