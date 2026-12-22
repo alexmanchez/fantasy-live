@@ -516,6 +516,17 @@ function weeklyFilter(ids, season, sp, last = NFL_WEEKS) {
   return { players: { filterIds: { value: ids }, filterStatsForTopScoringPeriodIds: { value: 1, additionalValue: add } } };
 }
 // The answer as { playerId: { week: points } } (league scoring, this week and later, this season only).
+// The week switcher: the fantasy week after the one ESPN is on, as { sp, mp } (its NFL week and the matchup period that holds it), or
+// null when there is none to look at (the league's last week, a season that is over, a week that is not the next one). `v` is the
+// league as fetchFantasyMeta keeps it (already capped by capPeriod). The matchup period comes from scheduleSettings.matchupPeriods
+// (a two-week round keeps its period in its second week), else it is the next period.
+function viewPeriod(v, week) {
+  const st = (v && v.status) || {}, sp = v && v.scoringPeriodId, fin = Number(st.finalScoringPeriod) || 0;
+  if (!Number.isInteger(sp) || !Number.isInteger(week) || week !== sp + 1 || (fin > 0 && week > fin) || week > 18) return null;
+  const cur = st.currentMatchupPeriod || sp, mps = (v.settings && v.settings.scheduleSettings && v.settings.scheduleSettings.matchupPeriods) || {};
+  const k = Object.keys(mps).find(id => Array.isArray(mps[id]) && mps[id].map(Number).includes(week));
+  return { sp: week, mp: k != null ? Number(k) : cur + 1 };
+}
 function weeklyParse(r, season, sp) {
   const v = {};
   for (const p of (r && r.players) || []) {
@@ -526,4 +537,4 @@ function weeklyParse(r, season, sp) {
   return v;
 }
 
-module.exports = { ASSUMPTIONS, simulate, liveStandings, logRows, breakdown, slotPlan, lineupSum, bracketOrder, hasSchedule, weeklyFilter, weeklyParse, roundName, capPeriod, roundOf, phi, BRK, CNT };
+module.exports = { ASSUMPTIONS, simulate, liveStandings, logRows, breakdown, slotPlan, lineupSum, bracketOrder, hasSchedule, weeklyFilter, weeklyParse, roundName, capPeriod, viewPeriod, roundOf, phi, BRK, CNT };

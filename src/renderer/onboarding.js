@@ -124,6 +124,8 @@ export function emptyHero(d) {
     const me = esc((d.myId != null && teamName(d, d.myId)) || 'Your team'), Z = d.season, c = Z && Z.complete && Z.bracket && Z.names ? Z.names[Z.bracket.champ] : null;
     if (d.seasonOver) return `<div class="onb onb-st"><h2>The season is over.</h2><p class="onb-lead">${c ? `Champion: <b>${esc(c)}</b> 🏆. ` : ''}${me} had no game in the last week. The Season tab has the final standings and the bracket.</p></div>`;
     if (Z && Z.phase === 'playoffs' && Z.bracket && (Z.bracket.byes || []).includes(d.myId) && d.matchupPeriod === Z.regN + 1) return `<div class="onb onb-st"><h2>${me} has a first-round bye.</h2><p class="onb-lead">Your playoff run starts next week: the Season tab shows who you are likely to meet. Click a matchup in the strip at the top to watch it live.</p></div>`;
+    // the week switcher: next week's matchup is not set yet (a playoff round is set once the round before it is final)
+    if (d.tbd) return `<div class="onb onb-st"><h2>Week ${esc(d.week)}'s matchup is not set yet.</h2><p class="onb-lead">ESPN sets it once this week's games are final. ${me}'s players, their Week ${esc(d.week)} games and projections are on the Players and Projections tabs, and Free agents shows who to add for Week ${esc(d.week)}.</p></div>`;
     return `<div class="onb onb-st"><h2>${me} has no matchup this week.</h2><p class="onb-lead">Click a matchup in the strip at the top to watch it live.</p></div>`;
   }
   return loading(d);
@@ -141,6 +143,7 @@ export function emptyMsg(kind) {
   if (d.needTeam) return `Pick your team on the Matchup tab to see ${what}.`;
   if (d.predraft) return `Nothing to show here until your league has drafted.`;
   if (kind === 'season') return 'Running the season simulation. This usually takes a few seconds.';
+  if (d.tbd) return `Week ${d.week}'s matchup is not set yet, so there is nothing to show here.`;
   if (d.bye) return `Your team has no matchup this week, so there is nothing to show here. Click a matchup on the Matchup tab to look at another team.`;
   return `Loading ${what}…`;
 }
