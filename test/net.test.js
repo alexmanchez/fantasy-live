@@ -295,3 +295,11 @@ test('TQ-11 N1 / N6: the 429 backoff stops at its cap; the retry pause stays wit
   await net.getJSON('https://site.api.espn.com/p');
   assert.ok(t2 - t1 >= 55 && t2 - t1 < 400, `pause ${t2 - t1} ms`);
 });
+
+test('o.text: the body comes back as text (a CSV file), through the same queue; the JSON request for the same URL is a separate call', async () => {
+  const calls = setup(async (_u, o) => ({ ok: true, status: 200, headers: { get: () => null }, json: async () => ({ a: 1 }), text: async () => `accept=${o.headers.Accept}\nx,y\n1,2\n` }));
+  const [t, j] = await Promise.all([net.getJSON('https://github.com/f.csv', { Accept: 'text/csv' }, 1000, 0, { text: true }), net.getJSON('https://github.com/f.csv', { Accept: 'text/csv' })]);
+  assert.strictEqual(t, 'accept=text/csv\nx,y\n1,2\n');
+  assert.deepStrictEqual(j, { a: 1 });
+  assert.strictEqual(calls.length, 2);
+});

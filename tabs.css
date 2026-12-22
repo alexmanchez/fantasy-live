@@ -183,3 +183,31 @@ body.cmd .mk-side{top:12px}
 .pj-mv td{padding:6px 0;border-top:1px solid var(--line)}
 .pj-mv tr:first-child td{border-top:0}
 .pj-mv td.r{text-align:right;padding-right:14px;white-space:nowrap}
+
+/* ---------- actual vs expected points (xp.js): chips, the Free agents column, the player-page card ---------- */
+.xchip{display:inline-block;padding:1px 6px;margin-left:6px;border-radius:5px;font:600 11px/15px Inter,sans-serif;white-space:nowrap;cursor:help;border:1px solid transparent}
+.xchip.buy{background:var(--good-box);border-color:var(--good-box-line);color:var(--good-box-tx)}
+.xchip.hot{background:var(--warn-bg);color:var(--warn)}
+.fa-xp{min-width:84px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.fa-xp b{color:var(--tx)}
+.xp-d{font-size:var(--fs-1)}
+.fr-xp{text-align:right}
+.ss-xp .xchip{vertical-align:1px}
+.xp-ts{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:var(--sp-3)}
+.xp-t{padding:10px 12px;border-radius:var(--r-m);background:var(--card2)}
+.xp-n{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;margin-top:4px}
+.xp-n .pts{font-size:24px}
+.xp-n .xp-e{color:var(--tx2)}
+.xp-dl{font-weight:700;font-variant-numeric:tabular-nums}
+.xp-say{margin-top:12px;font-size:var(--fs-2);color:var(--tx2)}
+.xp-say b{color:var(--tx)}
+.xp-say .xchip{margin-left:0;margin-right:4px}
+.xp-wk{display:flex;align-items:flex-end;gap:6px;height:112px;margin-top:14px;padding-top:6px}
+.xp-c{flex:1 1 0;max-width:44px;height:100%;display:flex;flex-direction:column;align-items:center;gap:3px}
+.xp-b{position:relative;flex:1 1 auto;width:100%;border-bottom:1px solid var(--line2)}
+.xp-b i{position:absolute;left:18%;right:18%;bottom:0;border-radius:3px 3px 0 0;background:var(--chart-a)}
+.xp-b u{position:absolute;left:0;right:0;height:2px;margin-bottom:-1px;background:var(--tx);text-decoration:none}
+.xp-key{margin-top:6px}
+.xp-key .xp-ka{display:inline-block;width:10px;height:10px;border-radius:2px;background:var(--chart-a);vertical-align:-1px}
+.xp-key .xp-ke{display:inline-block;width:14px;height:2px;background:var(--tx);vertical-align:3px;margin-left:10px}
+.xp-src{margin-top:10px}

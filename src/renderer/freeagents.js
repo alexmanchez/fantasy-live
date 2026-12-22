@@ -3,6 +3,7 @@
 
 import { DIS_TIP, disNum } from './dis.js';
 import { playerWxH } from './wx.js';
+import { xpChip, xpCell, xpExp, xpLine, xpTip } from './xp.js';
 import { colsWithData, ownTxt } from './boards.js';
 import { setH, $, esc, f1, RB, PR, SEG, pct, clockQ } from './core.js';
 import { S, view, faSel, setFaSel, setSelPlayer, setView } from './state.js';
@@ -10,7 +11,7 @@ import { termH } from './pop.js';
 import { chanceH, ageH } from './markets.js';
 
 const POSN = ['QB', 'RB', 'WR', 'TE', 'K', 'D/ST'], CUT = 60;
-const st = { pos: 'ALL', q: '', sort: null, avail: true, all: false, played: false, mh: false, sel: null };   // sel: the row shown in the wide-screen rail   // mh: only players the market has flagged above ESPN
+const st = { pos: 'ALL', q: '', sort: null, avail: true, all: false, played: false, mh: false, bl: false, sel: null };   // sel: the row shown in the wide-screen rail   // mh: only players the market has flagged above ESPN
 
 // source of a row's headline number: [badge, colour class, short name, what it is]. The badge is a short word in a pill (C7: no letter
 // codes, so no legend row and no clash with the injury letters), plain text with a title; the one focusable explanation is "What these mean".
@@ -52,6 +53,7 @@ function tags(x) {
   if (x.inj) t.push(`<span class="mtag thin" title="${esc(String(x.inj).replace(/_/g, ' ').toLowerCase())}">${esc(INJ[x.inj] || x.inj)}</span>`);
   if (x.status === 'W') t.push(`<span class="mtag" title="On waivers${x.waiverAt ? ' until ' + esc(new Date(x.waiverAt).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })) : ''}: a claim is needed to add this player">Waivers</span>`);
   if (x.status === 'T') t.push(`<span class="mtag${x.mine ? ' fa-mine' : ''}" title="Already on a roster in this league">${x.mine ? 'Yours' : esc(x.owner)}</span>`);
+  if (x.ep && x.ep.flag) t.push(xpChip(x.ep, S.ep && S.ep.thru));
   return t.join('');
 }
 // the headline number with a one-letter source badge
@@ -113,7 +115,7 @@ export function dstModelH(p) {
   return `${parts}<div class="two" style="margin-top:14px">${tierC}<div style="display:grid;gap:14px;align-content:start">${lad}${td}</div></div>`;
 }
 
-const SORTS = { best: x => x.best, up: x => (x.up ? x.up.d : null), avg: x => x.avg, own: x => x.own, espn: x => x.espn, dis: x => (x.dis ? x.dis.d : null) };
+const SORTS = { best: x => x.best, up: x => (x.up ? x.up.d : null), avg: x => x.avg, own: x => x.own, espn: x => x.espn, dis: x => (x.dis ? x.dis.d : null), xp: x => xpExp(x.ep) };
 const disCell = x => disNum(x.dis);
 // TB-08: a player whose game has started cannot help this week (ESPN locks him), so he sits with the finished ones, not in "Bench depth"
 const done = x => x.state === 'FINAL' || x.state === 'BYE' || x.state === 'LIVE';
@@ -137,6 +139,11 @@ export function renderFA() {
   const nUp = xs.filter(x => x.dis && x.dis.flag === 'up').length;
   if (st.mh && !nUp) st.mh = false;   // the filter never leaves an empty table behind when the last flag goes
   if (st.mh) xs = xs.filter(x => x.dis && x.dis.flag === 'up');
+  // buy low (xp.js): scoring under a real workload lately. Counted among players who are not on a roster and not out.
+  const buy = x => !!x.ep && x.ep.flag === 'buy' && x.status !== 'T' && !x.out;
+  const nBuy = xs.filter(buy).length;
+  if (st.bl && !nBuy) st.bl = false;
+  if (st.bl) xs = xs.filter(buy);
   const q = st.q.trim().toLowerCase();
   if (q) xs = xs.filter(x => `${x.full} ${x.pos} ${x.ab}`.toLowerCase().includes(q));
   // "vs my starter" only exists when a team is mine
@@ -156,8 +163,8 @@ export function renderFA() {
   const max = Math.max(10, ...vis.map(x => Math.max(x.best || 0, band(x) && band(x).p90 != null ? band(x).p90 : 0))) * 1.05;
   // T8: a column is shown only when some row in view has a value in it; the note under the bar says which are hidden
   const inView = [...vis, ...(st.played ? [] : over)];
-  const has = colsWithData(inView, { rg: x => { const b = band(x); return b && b.p10 != null && b.p90 != null ? 1 : null; }, up: x => (mine && x.up ? 1 : null), espn: x => x.espn, dis: x => (x.dis ? x.dis.d : null), avg: x => x.avg, own: x => x.own });
-  const HIDN = { rg: 'Range', up: 'Vs my starter', espn: 'ESPN', dis: 'Mkt vs ESPN', avg: 'Avg', own: 'Rost' };
+  const has = colsWithData(inView, { rg: x => { const b = band(x); return b && b.p10 != null && b.p90 != null ? 1 : null; }, up: x => (mine && x.up ? 1 : null), espn: x => x.espn, dis: x => (x.dis ? x.dis.d : null), xp: x => xpExp(x.ep), avg: x => x.avg, own: x => x.own });
+  const HIDN = { rg: 'Range', up: 'Vs my starter', espn: 'ESPN', dis: 'Mkt vs ESPN', xp: 'Workload', avg: 'Avg', own: 'Rost' };
   const hidden0 = Object.keys(HIDN).filter(k => !has[k] && (k !== 'up' || mine));
 
   // TB-16: the default (grouped) order marks no column: only a column the user picked shows ▾, and pressing it again returns to the groups
@@ -169,11 +176,12 @@ export function renderFA() {
       ${has.up ? `<td class="r fa-up">${upCell(x)}</td>` : ''}
       ${has.espn ? `<td class="r mut fa-n">${x.espn == null ? '–' : f1(x.espn)}</td>` : ''}
       ${has.dis ? `<td class="r fa-n fa-dis">${disCell(x)}</td>` : ''}
+      ${has.xp ? `<td class="r fa-n fa-xp">${xpCell(x.ep)}</td>` : ''}
       ${has.avg ? `<td class="r mut fa-n">${x.avg == null ? '–' : f1(x.avg)}</td>` : ''}
       ${has.own ? `<td class="r mut fa-n fa-own" title="Share of ESPN leagues where this player is rostered, and the change this week in percentage points">${esc(ownTxt(x.own, x.ownChg))}</td>` : ''}
       <td class="fa-fill"></td>
     </tr>`;
-  const cols = 3 + ['rg', 'up', 'espn', 'dis', 'avg', 'own'].filter(k => has[k]).length;
+  const cols = 3 + ['rg', 'up', 'espn', 'dis', 'xp', 'avg', 'own'].filter(k => has[k]).length;
   // wide screens: the rail shows the row under the pointer or keyboard focus (the first row until then); a click still opens the page
   const railOn = true, all = [...vis, ...over], selRow = all.some(x => x.id === st.sel) ? st.sel : (vis[0] || over[0] || {}).id;
   const grp = (cls, label, n, extra = '') => `<tr class="fa-g ${cls}"><th colspan="${cols}" scope="rowgroup"><span>${label}</span> <span class="mut">${n}</span>${extra}</th></tr>`;
@@ -191,10 +199,10 @@ export function renderFA() {
   const what = termH('What the source words mean', srcKeys.map(k => `${SRC[k][0]} = ${SRC[k][2]}. ${SRC[k][3]}`).join(' ') + ' None is a guarantee: the bar shows the likely range (10th to 90th percentile). Select a player for the full math.' + (hidden0.length ? ` Columns with no value for any player in view are left out (now: ${hidden0.map(k => HIDN[k]).join(', ')}).` : ''));
   const note = `${nMk ? `${nMk} priced by Kalshi` : 'No Kalshi props for available players yet'}${hasDst ? ` · ${nMd ? `${nMd} defense${nMd === 1 ? '' : 's'} modelled` : 'D/ST model waiting for Kalshi prices'}` : ''}${hidden0.length ? ` · <span class="dim">no data in view: ${esc(hidden0.map(k => HIDN[k]).join(', '))}</span>` : ''}${fa.err ? ` · <span class="dn">ESPN list not refreshing: ${esc(fa.err)}</span>` : ''}${Array.isArray(fa.unlisted) && fa.unlisted.length ? ` · <span class="dim">${esc(fa.unlisted.join(', '))} are not listed yet</span>` : ''} · ${what}`;
   const sel = all.find(x => x.id === selRow);
-  const table = vis.length || over.length ? `<div class="card fa-card"><table class="fa-tbl${mine ? '' : ' noteam'}"><thead><tr><th class="l fa-pc">${isDst ? 'Defense' : 'Player'}</th>${th('best', 'Proj', 'Projected points this week in your league\'s scoring. The word says what the number is based on')}${has.rg ? '<th class="l fa-rg" title="Likely range, 10th to 90th percentile, on one scale for every row">Range</th>' : ''}${has.up ? th('up', 'Vs my starter', 'Projected gain over the weakest player of your best lineup this player would push out: your starters and bench players who have not kicked off (an empty lineup slot or a starter on bye counts as 0)') : ''}${has.espn ? th('espn', 'ESPN', 'ESPN\'s projection for this week') : ''}${has.dis ? th('dis', 'Mkt vs ESPN', DIS_TIP) : ''}${has.avg ? th('avg', 'Avg', 'Average points per game this season, your league\'s scoring') : ''}${has.own ? th('own', 'Rost', 'Share of ESPN leagues where this player is on a roster, and the change this week in percentage points') : ''}<th class="l fa-fill" aria-hidden="true"></th></tr></thead><tbody>${body.join('')}</tbody></table></div>`
+  const table = vis.length || over.length ? `<div class="card fa-card"><table class="fa-tbl${mine ? '' : ' noteam'}"><thead><tr><th class="l fa-pc">${isDst ? 'Defense' : 'Player'}</th>${th('best', 'Proj', 'Projected points this week in your league\'s scoring. The word says what the number is based on')}${has.rg ? '<th class="l fa-rg" title="Likely range, 10th to 90th percentile, on one scale for every row">Range</th>' : ''}${has.up ? th('up', 'Vs my starter', 'Projected gain over the weakest player of your best lineup this player would push out: your starters and bench players who have not kicked off (an empty lineup slot or a starter on bye counts as 0)') : ''}${has.espn ? th('espn', 'ESPN', 'ESPN\'s projection for this week') : ''}${has.dis ? th('dis', 'Mkt vs ESPN', DIS_TIP) : ''}${has.xp ? th('xp', 'Workload', 'Expected points a game from his recent targets, carries and pass attempts, and how far his scoring is above or below it. ' + xpTip(S.ep && S.ep.thru)) : ''}${has.avg ? th('avg', 'Avg', 'Average points per game this season, your league\'s scoring') : ''}${has.own ? th('own', 'Rost', 'Share of ESPN leagues where this player is on a roster, and the change this week in percentage points') : ''}<th class="l fa-fill" aria-hidden="true"></th></tr></thead><tbody>${body.join('')}</tbody></table></div>`
     : `<div class="card empty">${q ? 'No available player matches that search.' : 'Nobody available at this position.'}</div>`;
   setH(el, `${H}
-    <div class="pfbar fa-bar0"><span class="segs">${tabs.map(seg).join('')}</span>${isDst ? `<button class="seg fa-av${st.avail ? ' on' : ''}" data-faavail="1"${PR(st.avail)} title="Show only defenses nobody has rostered">Available only</button>` : ''}${nUp || st.mh ? `<button class="seg fa-av${st.mh ? ' on' : ''}" data-famh="1"${PR(st.mh)} title="Show only players whose market-implied projection is flagged above ESPN's. ${esc(DIS_TIP)}">Market higher <span class="mut">${nUp}</span></button>` : ''}<label class="vh" for="faQ">Search free agents</label><input id="faQ" type="search" placeholder="Search by name or team" value="${esc(st.q)}" autocomplete="off"><span class="sm mut fa-note">${note}</span></div>
+    <div class="pfbar fa-bar0"><span class="segs">${tabs.map(seg).join('')}</span>${isDst ? `<button class="seg fa-av${st.avail ? ' on' : ''}" data-faavail="1"${PR(st.avail)} title="Show only defenses nobody has rostered">Available only</button>` : ''}${nUp || st.mh ? `<button class="seg fa-av${st.mh ? ' on' : ''}" data-famh="1"${PR(st.mh)} title="Show only players whose market-implied projection is flagged above ESPN's. ${esc(DIS_TIP)}">Market higher <span class="mut">${nUp}</span></button>` : ''}${nBuy || st.bl ? `<button class="seg fa-av${st.bl ? ' on' : ''}" data-fabl="1"${PR(st.bl)} title="Show only available players who scored well under their workload lately. ${esc(xpTip(S.ep && S.ep.thru))}">Buy low <span class="mut">${nBuy}</span></button>` : ''}<label class="vh" for="faQ">Search free agents</label><input id="faQ" type="search" placeholder="Search by name or team" value="${esc(st.q)}" autocomplete="off"><span class="sm mut fa-note">${note}</span></div>
     <div class="fa-wrap">${table}${sel ? railH(sel, max) : ''}</div>`);
 }
 
@@ -212,6 +220,7 @@ function railH(x, max) {
       ${x.espn != null ? kv('ESPN', `<b>${f1(x.espn)}</b>`) : ''}
       ${x.dis ? kv('Market − ESPN', disNum(x.dis)) : ''}
       ${u ? kv('Vs my starter', `<span title="${esc(u.tip)}">${u.d ? `<b class="${u.cls}">${u.d}</b> ` : ''}<span class="mut">${u.who}</span></span>`) : ''}
+      ${x.ep ? kv('Workload', `<span class="fr-xp">${xpLine(x.ep, S.ep && S.ep.thru)}</span>`) : ''}
       ${x.avg != null ? kv('Season avg', f1(x.avg)) : ''}
       ${x.own != null ? kv('Rostered', esc(ownTxt(x.own, x.ownChg))) : ''}
       ${m && m.opp ? kv('Opponent expected', `${esc(m.opp)} ${f1(m.oppPts)} <span class="dim">(${esc(m.src || 'model')})</span>`) : ''}
@@ -231,6 +240,7 @@ export function initFreeAgents() {
     if (e.target.closest('.term')) return;
     const p = e.target.closest('[data-fapos]'); if (p) { st.pos = p.dataset.fapos; st.sort = null; st.all = false; return safe(); }
     const mh = e.target.closest('[data-famh]'); if (mh) { st.mh = !st.mh; st.all = false; return safe(); }
+    const bl = e.target.closest('[data-fabl]'); if (bl) { st.bl = !st.bl; st.all = false; return safe(); }
     const s = e.target.closest('[data-fasort]'); if (s) { st.sort = st.sort === s.dataset.fasort ? null : s.dataset.fasort; return safe(); }
     if (e.target.closest('[data-faavail]')) { st.avail = !st.avail; return safe(); }
     if (e.target.closest('[data-faall]')) { st.all = true; return safe(); }

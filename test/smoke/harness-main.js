@@ -38,8 +38,10 @@ const canned = {
   refresh: () => null, focus: () => null, login: () => null, logout: () => null, fullscreen: () => null, open: () => null,
   drive: () => null, gstats: () => GSTATS, faview: () => null, faopen: id => { fa.open = id == null ? null : Number(id); if (fa.win) fa.win.webContents.executeJavaScript('window.__faopen = ' + JSON.stringify(fa.open)).catch(() => {}); if (fa.win && fa.last) fa.win.webContents.send('data', withFa(fa.last)); return null; },
   gamelog: () => ({ pos: 'WR', total: 12.3, avg: 6.1, owned: 90, rows: [
-    { wk: 1, opp: 'DAL', played: true, fpts: 12.3, proj: 10.1, rec: 4, recYds: 50, recTd: 0, tgt: 6, car: 0, rushYds: 0, rushTd: 0 },
-    { wk: 2, opp: 'NYG', played: false, fpts: null, proj: 11.2 } ] }),
+    { wk: 1, opp: 'DAL', played: true, fpts: 12.3, proj: 10.1, rec: 4, recYds: 50, recTd: 0, tgt: 6, car: 0, rushYds: 0, rushTd: 0, xp: 9.4, xa: 12.1 },
+    { wk: 2, opp: 'NYG', played: false, fpts: null, proj: 11.2 } ],
+    // actual vs expected (ep.js): one game in the data, too few for a flag
+    ep: { g: 1, act: 12.1, exp: 9.4, d: 2.7, tdA: 0, tdE: 0.4, thru: 1, l: { g: 1, act: 12.1, exp: 9.4, d: 2.7, tdA: 0, tdE: 0.4, from: 1, to: 1 } } }),
   mhist: () => Array.from({ length: 30 }, (_, i) => [now - (30 - i) * 60000, 0.4 + i / 200, 0.38 + i / 200, 0.42 + i / 200, 100 + i]),
   player: id => ({ id, name: 'Smoke Player', jersey: '#11', pos: 'Wide Receiver', posAb: 'WR', team: 'Mock Team', teamAb: 'MCK', color: '#0b2265', height: `6' 1"`, weight: '200 lbs', age: 27, status: 'Active', stats: [], statsTitle: '2026 Regular Season Stats' }),
   // a player's projection through the game (projhist.js): rebuilt points before the app opened, then recorded ones with their attribution

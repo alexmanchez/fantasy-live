@@ -40,7 +40,7 @@ function causeCode(c) {
   for (let x = c, i = 0; x && i < 4; x = x.cause, i++) if (typeof x.code === 'string' && x.code) return x.code;
   return (c && c.name && c.name !== 'Error' && c.name !== 'TypeError' ? c.name : '') || 'UNKNOWN';
 }
-async function request(host, url, headers, ms) {
+async function request(host, url, headers, ms, text) {
   const ac = new AbortController(), t0 = Date.now();
   let timer;
   const timeout = new Promise((_, rej) => { timer = setTimeout(() => { ac.abort(); const e = new Error(`${host} timed out`); e.timeout = true; e.code = 'ETIMEDOUT'; rej(e); }, ms); });
@@ -49,7 +49,7 @@ async function request(host, url, headers, ms) {
     try { r = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 FantasyLive/1.0', Accept: 'application/json', ...headers }, signal: ac.signal }); }
     catch (c) { const e = new Error(`${host} could not be reached`); e.net = true; e.code = causeCode(c); e.cause = c; throw e; }
     if (!r.ok) { const e = new Error(`${host} returned ${r.status}`); e.status = r.status; e.retryAfterMs = retryAfterMs(r); throw e; }
-    try { return await r.json(); }
+    try { return text ? await r.text() : await r.json(); }
     catch (c) {   // an HTML error page, or a body cut off half way: the service answered, but not with data
       const cut = causeCode(c), e = new Error(`${host} returned unreadable data`);
       e.unreadable = true; e.code = cut === 'SyntaxError' || cut === 'UNKNOWN' ? 'EBADJSON' : cut; e.cause = c; throw e;
@@ -65,7 +65,7 @@ async function exec(host, s, j) {
   try {
     let v;
     for (let tries = 1; ; tries++) {
-      try { v = await request(host, j.url, j.headers, j.ms); break; }
+      try { v = await request(host, j.url, j.headers, j.ms, j.text); break; }
       catch (e) {
         e.tries = tries;
         if (!(e.net || e.timeout) || tries > (j.retry ? opts.retries : 0) || s.fails >= opts.retryWhileFails || cooling(s, j.prio)) throw e;
@@ -105,24 +105,25 @@ function pump(host, s) {
     exec(host, s, j).then(j.resolve, j.reject).finally(() => { s.active--; if (low) s.active0--; pump(host, s); });
   }
 }
-function schedule(url, headers, ms, prio, retry) {
+function schedule(url, headers, ms, prio, retry, text) {
   const host = new URL(url).host, s = hostOf(host);
   return new Promise((resolve, reject) => {
     if (cooling(s, prio)) return reject(coolErr(host, s, prio));
     let i = s.queue.length;
     while (i > 0 && s.queue[i - 1].prio < prio) i--;
-    s.queue.splice(i, 0, { url, headers, ms, prio, retry, resolve, reject });
+    s.queue.splice(i, 0, { url, headers, ms, prio, retry, text, resolve, reject });
     pump(host, s);
   });
 }
 
 // prio (optional): higher runs first when a host's queue is backed up (a fraction such as 0.5 runs ahead of 0 but stays in the low lane).
 // ms is the timeout of one attempt, so with the one retry a call can take up to 2 x ms + opts.retryMaxMs. o.retry === false: no retry.
+// o.text === true: the body is returned as text instead of parsed JSON (a CSV file; send a fitting Accept header), same queue and rules.
 function getJSON(url, headers = {}, ms = opts.timeoutMs, prio = 0, o = null) {
-  const key = url + '\n' + JSON.stringify(headers);
+  const text = !!(o && o.text), key = url + '\n' + JSON.stringify(headers) + (text ? '\ntext' : '');
   const f = inflight.get(key);
   if (f) return f;
-  const p = schedule(url, headers, ms, prio, !(o && o.retry === false)).finally(() => { inflight.delete(key); });
+  const p = schedule(url, headers, ms, prio, !(o && o.retry === false), text).finally(() => { inflight.delete(key); });
   inflight.set(key, p);
   return p;
 }

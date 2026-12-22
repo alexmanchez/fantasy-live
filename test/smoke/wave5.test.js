@@ -110,3 +110,31 @@ test('round 3 projections: a near tie prints two decimals and its true margin, w
   ]);
   expectClean(res);
 });
+
+test('expected points: Free agents flags a buy-low player and filters to him, the player page and Compare show scored against expected, with the source named', () => {
+  const res = run([
+    { send: 'snapshot-full.json' },
+    { click: '#nFA' },
+    // the one free agent with a real workload and little to show for it carries the chip; the column and the filter are there
+    { eval: "[...document.querySelectorAll('#vFA tr.fa-r')].filter(r => r.querySelector('.xchip.buy')).map(r => r.querySelector('b.ell').textContent).join()", want: 'Marlo Redfern' },
+    { text: { sel: '#vFA thead', includes: ['Workload'] } },
+    { eval: "document.querySelector('#vFA .xchip.buy').title.includes('ffopportunity') && document.querySelector('#vFA .xchip.buy').title.includes('through Week 13')", want: true },
+    { click: '[data-fabl]' },
+    { eval: "document.querySelectorAll('#vFA tr.fa-r').length", want: 1 },
+    { text: { sel: '#vFA tr.fa-r .fa-xp', includes: ['16.4', '−10.4'], notRe: 'NaN|undefined' } },
+    { click: '[data-fabl]' },
+    // a roster player's page: the card from the game-log answer, the Exp column in the log, the credit line
+    { click: '#nPlayers' }, { click: '#vPlayers [data-pid]' }, { wait: 600 },
+    { text: { sel: '#xpc', includes: ['Actual vs expected', 'through Week 1', '12.1', '9.4', 'Touchdowns', 'too few to read anything into', 'Model output', 'ffopportunity (ffverse), CC BY-SA 4.0'], notRe: 'NaN|undefined' } },
+    { text: { sel: '#glog thead', includes: ['Exp'] } },
+    // Compare: one workload line per player who has the data
+    { click: '#nMatch' }, { click: '#tCmp' },
+    { text: { sel: '#ssBody .ss-xp', includes: ['WORKLOAD', 'last 4 (Wk 10–13)', 'scored', 'workload worth'], notRe: 'NaN|undefined' } },
+    { click: '#ssClose' },
+    // no expected-points data (before the file is read, or an older snapshot): no column, no filter, no chip, no card
+    { send: 'snapshot-full.json', mut: "delete s.ep; for (const t of [s.me, s.op]) for (const x of [...t.S, ...t.bn]) delete x.ep; for (const x of [...s.fa.rows, ...s.fa.dst]) delete x.ep;" },
+    { click: '#nFA' },
+    { eval: "document.querySelectorAll('#vFA .xchip, #vFA [data-fabl], #vFA .fa-xp').length", want: 0 }
+  ]);
+  expectClean(res);
+});

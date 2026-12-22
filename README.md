@@ -53,3 +53,9 @@ your sign-in and settings.
    To rehearse without publishing, run the Release workflow by hand (Actions > Release > Run workflow): it stops after uploading the installer as a workflow artifact. Check with `gh release view vX.Y.Z` (or `gh run watch`).
 
 To build locally: `npm run dist` writes `dist/Fantasy-Live-Setup-<version>.exe`; `npm run dist:mac` (on a Mac only) writes `dist/Fantasy-Live-<version>-mac.dmg`; `npm run pack` makes an unpacked app in `dist/win-unpacked`.
+
+## Data credits
+- Expected fantasy points ("Actual vs expected", the "Buy low" flag): [ffopportunity](https://github.com/ffverse/ffopportunity) by the ffverse
+  team, data licensed [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Fantasy Live reads the published weekly file and
+  rescores it with your league's settings; none of ffopportunity's code is used.
+- Game weather: [Open-Meteo](https://open-meteo.com/) (CC BY 4.0).

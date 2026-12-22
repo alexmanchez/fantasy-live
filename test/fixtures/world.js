@@ -221,7 +221,26 @@ function world(now) {
     const one = lat => { const c = WXBY[lat] || { temperature_2m: 55, wind_speed_10m: 6, rain: 0, showers: 0, snowfall: 0 }; return { latitude: Number(lat), hourly: { time, ...Object.fromEntries(Object.keys(c).map(k => [k, time.map(() => c[k])])) } }; };
     return lats.length === 1 ? one(lats[0]) : lats.map(one);
   };
-  return { games, teams, status, score, proTeams, season, faPlayers, scoreboard, summary, summary4, kalshi, pm, weather, bump, last, my, fas, SWID };
+  // ---------- expected points (ffopportunity's weekly file): every skill player, weeks 1 to SP - 1. The first free agent (a WR) has a
+  // real workload and little to show for it over the last four weeks (buy low); my first WR scores well above his (above workload). ----------
+  const epCsv = () => {
+    const EPC = require(path.join(ROOT, 'ep.js')), POSN = { 1: 'QB', 2: 'RB', 3: 'WR', 4: 'TE' };
+    const cols = ['season', 'posteam', 'week', 'game_id', 'player_id', 'full_name', 'position', ...EPC.STATS.flatMap(x => [x[0], x[1]]), ...EPC.VOL.map(v => v[0])];
+    const lines = [cols.join(',')];
+    everyone.filter(p => POSN[p.defaultPositionId]).forEach((p, i) => {
+      const pos = POSN[p.defaultPositionId], luck = p === fas[0] ? 0.45 : p === wr ? 1.6 : 0.9 + ((i * 7) % 5) * 0.05;
+      for (let wk = 1; wk < SP; wk++) {
+        const k = 0.85 + ((i + wk * 3) % 7) * 0.05, f = wk > SP - 5 ? luck : 1, v = {};
+        const set = (name, x, td) => { v[name + '_exp'] = Math.round(x * k * 100) / 100; v[name] = td ? Math.round(x * k * f) : Math.round(x * k * f * 10) / 10; };
+        if (pos === 'QB') { v.pass_attempt = 34; set('pass_completions', 22); set('pass_yards_gained', 240); set('pass_touchdown', 1.6, true); set('pass_interception', 0.7, true); v.rush_attempt = 3; set('rush_yards_gained', 14); }
+        else if (pos === 'RB') { v.rush_attempt = 15; set('rush_yards_gained', 64); set('rush_touchdown', 0.5, true); v.rec_attempt = 4; set('receptions', 2.8); set('rec_yards_gained', 21); }
+        else { v.rec_attempt = pos === 'TE' ? 6 : 9; v.rec_air_yards = 80; set('receptions', pos === 'TE' ? 4 : 5.6); set('rec_yards_gained', pos === 'TE' ? 44 : 70); set('rec_touchdown', 0.5, true); }
+        lines.push([2026, AB_OF[p.proTeamId], wk, `2026_${wk}`, `00-${p.id}`, p.fullName, pos, ...cols.slice(7).map(c => v[c] || 0)].join(','));
+      }
+    });
+    return lines.join('\n') + '\n';
+  };
+  return { games, teams, status, score, proTeams, season, faPlayers, scoreboard, summary, summary4, kalshi, pm, weather, epCsv, bump, last, my, fas, SWID };
 }
 
 // Loads main.js like test/main-snapshot.test.js (electron mocked, fetch stubbed), runs every loop and queue until the world has reached
@@ -240,13 +259,14 @@ async function buildFull(tweak) {
     session: { fromPartition: () => ({ cookies: { get: async () => cookies, on: noop }, clearStorageData: async () => {} }) },
     Notification: { isSupported: () => false }, shell: {}, Menu: { setApplicationMenu: noop }, net: { isOnline: () => true }
   };
-  const ok = body => ({ ok: true, status: 200, headers: { get: () => null }, json: async () => body });
+  const ok = body => ({ ok: true, status: 200, headers: { get: () => null }, json: async () => body, text: async () => String(body) });
   const nf = { ok: false, status: 404, headers: { get: () => null }, json: async () => ({}) };
   const origFetch = globalThis.fetch;
   globalThis.fetch = async url => {
     url = String(url);
     if (/api\.github\.com/.test(url)) return ok({ tag_name: 'v1.2.0', html_url: 'https://github.com/alexmanchez/fantasy-live/releases/tag/v1.2.0' });
     if (/api\.open-meteo\.com/.test(url)) return ok(W.weather(url));
+    if (/ffverse\/ffopportunity\/releases\/download/.test(url)) return ok(W.epCsv());
     if (/\/summary\?event=401990001/.test(url)) return ok(W.summary);
     if (/\/summary\?event=401990004/.test(url)) return ok(W.summary4);
     if (/espn\.com\/apis\/site\/v2\/sports\/football\/nfl\/scoreboard/.test(url)) return ok(W.scoreboard());
@@ -265,9 +285,9 @@ async function buildFull(tweak) {
   Module.prototype.require = function (n) { return n === 'electron' ? electron : orig.apply(this, arguments); };
   const file = path.join(ROOT, 'main.js');
   const src = fs.readFileSync(file, 'utf8') + `
-module.exports = { buildSnapshot, kickAll, checkUpdate, loadWeather, LOOPS, focus: v => { focusTid = v; }, faPace: v => { faPace = v; }, faWarm: () => { faSeen = Date.now(); },
+module.exports = { buildSnapshot, kickAll, checkUpdate, loadWeather, loadEp, LOOPS, focus: v => { focusTid = v; }, faPace: v => { faPace = v; }, faWarm: () => { faSeen = Date.now(); },
   idle: () => Promise.all([lineQ, propQ]), seasonBusy: () => seasonBusy, feedPrimed: () => { feedPrimed = true; }, feedAge: ms => { for (const x of feedPend) x.it.t -= ms; }, feedGap: ms => { if (feedReadAt != null) feedReadAt -= ms; },
-  stop: () => { loopsOn = false; clearTimeout(timer); clearTimeout(updTimer); clearTimeout(wxTimer); tick = async () => {}; for (const k in LOOPS) clearTimeout(LOOPS[k].timer); } };`;
+  stop: () => { loopsOn = false; clearTimeout(timer); clearTimeout(updTimer); clearTimeout(wxTimer); clearTimeout(epTimer); tick = async () => {}; for (const k in LOOPS) clearTimeout(LOOPS[k].timer); } };`;
   const m = new Module(file); m.filename = file; m.paths = Module._nodeModulePaths(path.dirname(file)); m._compile(src, file);
   Module.prototype.require = orig;
   const M = m.exports;
@@ -276,7 +296,7 @@ module.exports = { buildSnapshot, kickAll, checkUpdate, loadWeather, LOOPS, focu
   try {
     readyCb(); M.stop(); M.faPace(0); M.faWarm();
     dbg('ready'); await M.checkUpdate(); dbg('upd');
-    await M.kickAll(); dbg('kick'); await M.loadWeather(); dbg('weather'); await M.LOOPS.fa.go(); dbg('fa');
+    await M.kickAll(); dbg('kick'); await M.loadWeather(); dbg('weather'); await M.loadEp(); dbg('ep'); await M.LOOPS.fa.go(); dbg('fa');
     let s = null;
     const settle = async (n = 12) => { for (let i = 0; i < n; i++) { s = await M.buildSnapshot(); dbg('built'); await M.idle(); dbg('idle'); await sleep(60); } };
     await settle(4);
