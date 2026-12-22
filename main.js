@@ -4,6 +4,7 @@ const { app, BrowserWindow, ipcMain, session, Notification, shell, Menu, powerMo
 const path = require('path');
 const MP = require('./mktproj');
 const MPR = require('./mktprice');
+const PH = require('./projhist');
 const net = require('./net');
 const SIM = require('./seasonsim');
 const FA = require('./freeagents');
@@ -479,14 +480,15 @@ function kickBaseCached(suffix, kickMs, tickers) {
   return c.map;
 }
 
-// ---------- Polymarket player props (anytime TD only) ----------
-// Props sit in a separate event: <game slug>-player-props. Books are thin, so we only keep
-// anytime-TD markets with a real, tight two-sided quote (bid > 0, spread <= 10c).
+// ---------- Polymarket player props ----------
+// Props sit in a separate event: <game slug>-player-props. Books are thin, so we only keep markets with a real, tight two-sided
+// quote (bid > 0, spread <= 10c): anytime TD (v), and the yards / catches / passing-TD / 2+ TD lines (lines), which join the Kalshi
+// ladder of the same stat as extra rungs (mktproj.js weighs a rung by how tight its quote is).
 const pmPropCache = {}, pmPropBusy = {};
 async function pmPropsFor(slug) {
   const d = await getJSON(`https://gamma-api.polymarket.com/events?slug=${encodeURIComponent(slug + '-player-props')}`, {}, 8000);
-  const out = MPR.pmTdFrom(Array.isArray(d) ? d[0] : null);
-  pmPropCache[slug] = { t: Date.now(), tried: Date.now(), retryAt: 0, v: out };
+  const ev = Array.isArray(d) ? d[0] : null, out = MPR.pmTdFrom(ev);
+  pmPropCache[slug] = { t: Date.now(), tried: Date.now(), retryAt: 0, v: out, lines: MPR.pmLinesFrom(ev) };   // lines: yards, catches, passing TDs, 2+ TDs
   return out;
 }
 // A failed refresh keeps the previous quotes and their own time (t); `tried` and retryAt only pace the next attempt.
@@ -494,7 +496,7 @@ function pmPropsCached(slug, live) {
   const c = pmPropCache[slug], now = Date.now();
   if ((!c || now - (c.tried || c.t) > (live ? 20000 : 90000)) && now >= (c ? c.retryAt || 0 : 0) && !pmPropBusy[slug]) {
     pmPropBusy[slug] = 1;
-    pmPropsFor(slug).catch(e => { const k = pmPropCache[slug]; pmPropCache[slug] = { t: k ? k.t : 0, tried: Date.now(), retryAt: Date.now() + ((e && e.retryInMs) || 0), v: k ? k.v : null }; }).finally(() => { delete pmPropBusy[slug]; });
+    pmPropsFor(slug).catch(e => { const k = pmPropCache[slug]; pmPropCache[slug] = { t: k ? k.t : 0, tried: Date.now(), retryAt: Date.now() + ((e && e.retryInMs) || 0), v: k ? k.v : null, lines: k ? k.lines : null }; }).finally(() => { delete pmPropBusy[slug]; });
   }
   return c ? c.v : null;
 }
@@ -1305,6 +1307,83 @@ function histForSnap(h) {
   return [...thin(h.slice(0, h.length - HIST_DENSE), HIST_SEND - HIST_DENSE), ...h.slice(h.length - HIST_DENSE)];
 }
 
+// ---------- projection history ("through the game", projhist.js) ----------
+// Recorded: every roster player's market projection and what it is made of, one point per change (at most one every 20 s), kept in
+// memory per fantasy week (projMem[key][playerId]) and appended to history\proj-<key>.jsonl off the tick. Rebuilt: for the time the app
+// was not open, the player's Kalshi ladders re-priced from Kalshi's batch candlesticks (at most 100 markets and 10,000 candles a
+// request: hourly since the markets opened, minute by minute from an hour before kickoff), only when his chart is asked for (IPC
+// `projhist`), cached per player (projRb).
+const projMem = {}, projRb = {};
+const projPath = key => ud('history', 'proj-' + key + '.jsonl');
+function projSeries(key) {
+  if (projMem[key]) return projMem[key];
+  for (const k in projMem) delete projMem[k];   // one week at a time
+  const by = projMem[key] = {};
+  try {
+    for (const l of fs.readFileSync(projPath(key), 'utf8').split('\n')) {
+      if (!l) continue;
+      try { const pt = JSON.parse(l), id = pt && pt.id; if (id == null || !Number.isFinite(pt.t) || !Number.isFinite(pt.mean)) continue; delete pt.id; PH.push(by[id] || (by[id] = []), pt); } catch {}
+    }
+  } catch {}
+  return by;
+}
+function projRecord(key, roster, t) {
+  const by = projSeries(key), lines = [];
+  for (const p of roster) {
+    const pt = PH.point(p, t);
+    if (pt && PH.push(by[p.id] || (by[p.id] = []), pt)) lines.push(JSON.stringify({ id: p.id, ...pt }));
+  }
+  if (lines.length) histQueue('proj:' + key, async () => { await fsp.mkdir(ud('history'), { recursive: true }); await fsp.appendFile(projPath(key), lines.join('\n') + '\n'); });
+}
+const KAL_V2 = 'https://api.elections.kalshi.com/trade-api/v2';
+// Candles of many markets: { [ticker]: MPR.candle rows }. `per` minutes; the requests are sized to Kalshi's limits.
+async function batchCandles(tks, start, end, per) {
+  const out = {}, periods = Math.max(1, Math.ceil((end - start) / (per * 60))), n = Math.max(1, Math.min(100, Math.floor(9500 / periods)));
+  for (let i = 0; i < tks.length; i += n) {
+    const d = await getJSON(`${KAL_V2}/markets/candlesticks?market_tickers=${tks.slice(i, i + n).join(',')}&start_ts=${start}&end_ts=${end}&period_interval=${per}`, {}, 15000);
+    for (const mk of (d && d.markets) || []) out[mk.market_ticker] = (mk.candlesticks || []).map(MPR.candle).filter(Boolean);
+  }
+  return out;
+}
+async function projHistory(id) {
+  const snap = prevSnap, roster = snap && snap.me ? [...snap.me.S, ...snap.op.S, ...snap.me.bn, ...snap.op.bn, ...(snap.faPlayer ? [snap.faPlayer] : [])] : [];
+  const p = roster.find(x => x.id === id);
+  if (!p || !p.g) return null;
+  const key = `${cfg.season}-${cfg.leagueId}-w${snap.week}`, rec = (projMem[key] && projMem[key][id]) || [];
+  const kick = p.g.kickTs, base = { kick: Number.isFinite(kick) ? kick : null, state: p.g.state };
+  const items = (snap.propsById && snap.propsById[id]) || [], tks = PH.tickers(items).filter(G.okTicker).slice(0, 150);
+  if (!tks.length || !Number.isFinite(kick) || p.pos === 'K' || p.pos === 'D/ST') return { ...base, pts: rec };
+  const c = projRb[id] || (projRb[id] = { t: 0, v: null, long: null, lt: 0 });
+  const now = Date.now(), live = p.g.state === 'LIVE', done = p.g.state === 'FINAL';
+  c.seen = now;
+  if (c.busy) return c.v ? { ...base, pts: PH.merge(rec, c.v), rebuilt: true } : c.busy;
+  if (!c.v || (!c.final && now - c.t > (live ? 120000 : 900000))) {
+    c.busy = (async () => {
+      const ep = epoch, to = Math.min(now, kick + 4.5 * 3600000), fine0 = kick - 3600000, sec = x => Math.floor(x / 1000);
+      try {
+        if (!c.long || (now < fine0 && now - c.lt > 1800000)) { c.long = await batchCandles(tks, sec(kick - 6 * 86400000), sec(Math.min(now, fine0)), 60); c.lt = now; }
+        const fine = now > fine0 ? await batchCandles(tks, sec(fine0), sec(to), 1) : {};
+        if (ep !== epoch) return null;
+        const candles = {};
+        for (const tk of tks) candles[tk] = MPR.joinHist(c.long[tk], fine[tk]);
+        const first = Math.min(...Object.values(candles).map(a => (a.length ? a[0][0] : Infinity)));
+        const times = Number.isFinite(first) ? PH.grid(first, kick, to) : [], sx = sxById[id];
+        const opt = { w: scoreW, slot: p.slot, pos: p.pos, proj: p.proj, pr: sx && sx.pr };
+        const v = [];
+        for (let i = 0; i < times.length; i += 25) {   // in slices, so a long rebuild never holds the tick
+          v.push(...PH.rebuild({ items, candles, times: times.slice(i, i + 25), kick, end: null, playedNow: live ? 1 - (p.g.frac == null ? 1 : p.g.frac) : null, nowT: now, opt }));
+          await new Promise(r => setImmediate(r));
+        }
+        c.v = v; c.t = Date.now(); c.final = done;
+      } catch (e) { if (!c.v) c.v = []; c.t = Date.now() - (live ? 60000 : 600000); if (Date.now() - (failLogged.projhist || 0) >= 600000) { failLogged.projhist = Date.now(); LOG('projection history err', e && e.message); } }
+      finally { delete c.busy; }
+      return { ...base, pts: PH.merge((projMem[key] && projMem[key][id]) || [], c.v || []), rebuilt: true };
+    })();
+    if (!c.v) return c.busy;
+  }
+  return { ...base, pts: PH.merge(rec, c.v), rebuilt: true };
+}
+
 // ---------- source health ----------
 // A source is "failing" (sources[n].ok === false: red dot, banner, and for ESPN snap.stale) only after a sustained period without a
 // success: FAIL[n].n runs in a row failed AND FAIL[n].ms passed since the first of them. One failed request, or a few, is silent: the
@@ -1537,10 +1616,12 @@ const watchOnline = () => { const on = online(); if (on && !wasOnline) wake('bac
 //       -> dropped once the game is no longer on the scoreboard (at most one week of games, about 16);
 //   per Kalshi event / Polymarket slug: lineCache, propCache, kickC (kickoff prices of the rostered players' rungs), dstMkt, pmPropCache, msCache
 //       -> dropped when not asked for in CACHE_IDLE_MS (anything still shown is asked for at least every 5 minutes);
-//   per player or ticker the user opened: bioCache, logCache, mhCache
+//   per player or ticker the user opened: bioCache, logCache, mhCache, projRb (a player's rebuilt projection history: 10 minutes after
+//       his chart was last asked for)
 //       -> dropped when older than CACHE_IDLE_MS / 10 minutes, and never more than CACHE_MAX_N entries.
 // wxC (one weather reading per outdoor game, weather.js) drops a reading two days after it was taken.
 // weeklyC (each rostered player's weekly projections for the season simulation) is one entry, replaced every 10 minutes and cleared with the league.
+// projMem (recorded projection history) holds one fantasy week: at most PH.MAX_PTS points for each player of the matchups looked at.
 // histMem (win-probability series) drops series with no point in CACHE_IDLE_MS (re-read from disk if wanted again); sxById (per-player
 // stat lines), actById (per-player raw stat line this week) and eligById (per-player ESPN eligibleSlots) are rebuilt when the fantasy week changes. Bounded elsewhere: feed (FEED_MAX), lastAct (cleared each week), net.js hosts
 // (a fixed handful), the *Busy / *Queued maps (deleted when their request ends), the log files (logfile.js).
@@ -1557,6 +1638,7 @@ function sweepCaches() {
   for (const o of [lineCache, propCache, kickC, dstMkt, pmPropCache, msCache]) idle(o, CACHE_IDLE_MS);
   idle(wxC, 2 * 86400000);
   idle(bioCache, CACHE_IDLE_MS); idle(logCache, 600000); idle(mhCache, 600000);
+  for (const k in projRb) if (!projRb[k].busy && now - (projRb[k].seen || 0) > 600000) delete projRb[k];
   for (const o of [bioCache, logCache, mhCache]) cap(o, CACHE_MAX_N);
   for (const k in histMem) { const h = histMem[k], last = h[h.length - 1]; if (!histRw[k] && (!last || now - last.t > CACHE_IDLE_MS)) delete histMem[k]; }
   const sp = scoreC ? scoreC.sp : null;
@@ -1569,7 +1651,7 @@ function resetLeagueData(why) {
   stCache = null; proMap = null; proSp = null; seasonCache = null; weeklyC = null; scoreC = null; lastH = null; fantasyErr = null; faC = null; faView = null; faErr = null; faCtx = null; faOpenId = null;
   for (const k in espnBad) delete espnBad[k];
   feed.length = 0; feedPend.length = 0; feedWeek = null; feedPrimed = false; focusTid = null; prevSnap = null;
-  for (const o of [lastAct, histMem, logCache, sxById, eligById, actById]) for (const k in o) delete o[k];
+  for (const o of [lastAct, histMem, logCache, sxById, eligById, actById, projMem, projRb]) for (const k in o) delete o[k];
   for (const k in histRw) { clearTimeout(histRw[k]); delete histRw[k]; }
   Object.assign(SRC.espn, { ok: true, lastOk: null, err: null, fails: 0, failAt: 0 });
   LOG('league data reset:', why);
@@ -1904,6 +1986,18 @@ async function buildSnapshot() {
       snap.pmTdN++;
       pmUsed.add(p.id);
     }
+    // Polymarket's other lines (yards, catches, passing TDs, 2+ TDs), each a rung of the same stat's ladder, in strike order
+    for (const p of roster) {
+      const g = gOf(p), c = g && g.pm && g.pm.slug && pmPropCache[g.pm.slug], ls = c && c.lines && c.lines[norm(p.full)];
+      if (!ls || !ls.length || p.pos === 'K' || p.pos === 'D/ST') continue;
+      const items = snap.propsById[p.id] || (snap.propsById[p.id] = []);
+      for (const q of ls) {
+        let it = items.find(i => i.ser === q.ser);
+        if (!it) { const lab = MPR.PROP_SERIES.find(x => x[0] === q.ser); it = { ser: q.ser, label: lab ? lab[1] : q.ser, main: null, hit: null, ladder: [], pmOnly: true }; items.push(it); }
+        it.ladder = it.ladder.concat([MPR.pmTdRung(q, g.pm.slug)]).sort((a, b) => (a.strike || 0) - (b.strike || 0));
+      }
+      pmUsed.add(p.id);
+    }
     // market-implied projections (Kalshi ladders -> distribution -> league scoring); see mktproj.js
     const doneNext = {};
     for (const p of roster) {
@@ -1924,6 +2018,8 @@ async function buildSnapshot() {
       } catch (e) { LOG('mkt err', e && e.stack); }
     }
     mktDone = doneNext;
+    // projection history: one point per player whose numbers changed (projhist.js); a finished game closes its series
+    try { projRecord(`${cfg.season}-${cfg.leagueId}-w${F.sp}`, roster, snap.t); } catch (e) { LOG('proj hist err', e && e.stack); }
     // market vs ESPN (disagree.js): the gap per player and, for my lineup, what the market adds to the lineup advice
     for (const p of roster) { const dis = DIS.gap({ mkt: p.mkt, espn: p.proj, state: p.g.state, out: p.out }); if (dis) p.dis = dis; }
     if (Array.isArray(snap.alerts)) {
@@ -2237,6 +2333,7 @@ else {
     // the Free agents tab or a free agent's page is on screen (sent when it comes up and once a minute while it stays up): keeps the view warm
     H('faview', () => { const was = faWarm(Date.now()); faSeen = Date.now(); if (!was && !busy) tick(); });
     H('mhist', async (_e, t) => { try { return G.okTicker(t) ? await marketCandles(t) : []; } catch { return []; } });
+    H('projhist', async (_e, id) => { try { const n = G.intId(id); return n ? await projHistory(n) : null; } catch { return null; } });
     H('player', async (_e, id) => { try { const n = G.posInt(id); if (!n) return { error: 'bad id' }; return await athleteBio(n); } catch (e) { return { error: e.message }; } });
     H('history', async (_e, gid) => { const k = G.okKey(gid), g = k && prevSnap && (prevSnap.games || []).find(x => String(x.id) === k); return g ? marketHistory(g) : null; });
     H('login', () => openLogin());

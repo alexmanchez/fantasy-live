@@ -19,7 +19,7 @@
 //   sleep(ms)
 //   errors                 array of renderer console errors/warnings seen so far ({level, message, src, line})
 //   calls                  array of every window.fl.* IPC call the page made ({ch, args, t})
-//   mock                   object you may override: mock.gamelog(id), mock.mhist(t), mock.player(id), mock.history(gid),
+//   mock                   object you may override: mock.gamelog(id), mock.mhist(t), mock.player(id), mock.history(gid), mock.projhist(id),
 //                          mock.drive(gid, id), mock.cfg (object), mock.delay (ms added to every invoke)
 //   reload()               reload the page (keeps localStorage)
 //   log(...a)              print to stdout
@@ -57,14 +57,18 @@ app.whenReady().then(async () => {
     mhist: () => Array.from({ length: 120 }, (_, i) => [now - (120 - i) * 60000, 0.35 + 0.2 * Math.sin(i / 9) + i / 600, 0.33 + 0.2 * Math.sin(i / 9) + i / 600, 0.37 + 0.2 * Math.sin(i / 9) + i / 600, 100 + i]),
     player: id => ({ id, name: 'Mock Player', jersey: '#11', pos: 'Wide Receiver', posAb: 'WR', team: 'Mock Team', teamAb: 'MCK', color: '#0b2265', height: `6' 1"`, weight: '200 lbs', age: 27, dob: '1/1/1999', exp: '5th Season', college: 'State', draft: '2021: Rd 1, Pk 5', birth: 'Somewhere, TX', status: 'Active', stats: [{ name: 'Receptions', abbr: 'REC', v: '70', rank: '12th' }, { name: 'Receiving Yards', abbr: 'YDS', v: '900', rank: '9th' }], statsTitle: '2026 Regular Season Stats' }),
     history: () => ({ kalshi: { away: Array.from({ length: 90 }, (_, i) => [now - (90 - i) * 120000, 0.45 + 0.15 * Math.sin(i / 7)]), home: Array.from({ length: 90 }, (_, i) => [now - (90 - i) * 120000, 0.55 - 0.15 * Math.sin(i / 7)]) }, pm: { away: Array.from({ length: 45 }, (_, i) => [now - (45 - i) * 240000, 0.46 + 0.14 * Math.sin(i / 3.5)]), home: Array.from({ length: 45 }, (_, i) => [now - (45 - i) * 240000, 0.54 - 0.14 * Math.sin(i / 3.5)]) } }),
-    drive: () => null
+    drive: () => null,
+    // projhist(id): a player's projection through the game; override in a scenario for a story that fits the snapshot's numbers
+    projhist: () => ({ kick: now - 100 * 60000, state: 'LIVE', rebuilt: true, pts: [
+      ...Array.from({ length: 40 }, (_, i) => ({ t: now - (100 * 60000) - (40 - i) * 3600000, s: 0, f: 0, mean: 11 + Math.sin(i / 5), r: 1 })),
+      ...Array.from({ length: 50 }, (_, i) => ({ t: now - 100 * 60000 + i * 120000, s: 1, f: i / 100, mean: 11.5 + i / 12, lo: 7.5 + i / 12, hi: 16.5 + i / 12, a: Math.floor(i / 8) * 1.6, m: 10 + i / 12 - Math.floor(i / 8) * 1.6, e: 1.5, x: 11 + i / 20 })) ] })
   };
   // like the app, opening a free agent (IPC faopen) adds him to the following snapshots as faPlayer, with his props (test/fixtures/fa-players.json)
   const fa = { open: null, last: null }, FAP = JSON.parse(fs.readFileSync(path.join(ROOT, 'test', 'fixtures', 'fa-players.json'), 'utf8'));
   const withFa = s => { const x = fa.open != null && FAP[fa.open]; return x ? { ...s, faPlayer: x.p, propsById: { ...s.propsById, [x.p.id]: x.items } } : s; };
   const H = (ch, fn) => ipcMain.handle(ch, async (_e, ...args) => { calls.push({ ch, args, t: Date.now() }); if (mock.delay) await sleep(mock.delay); return fn(...args); });
   H('refresh', () => null); H('focus', () => null); H('login', () => null); H('logout', () => null); H('fullscreen', () => null); H('open', () => null);
-  H('drive', (g, id) => mock.drive(g, id)); H('gstats', () => { const F = require('../../test/fixtures/summary.js'); return require('../../gamestats').parse(F.summary(), F.GAME); }); H('faview', () => null); H('faopen', id => { fa.open = id == null ? null : Number(id); if (fa.last) win.webContents.send('data', withFa(fa.last)); return null; }); H('gamelog', id => mock.gamelog(id)); H('mhist', t => mock.mhist(t)); H('player', id => mock.player(id)); H('history', gid => mock.history(gid));
+  H('drive', (g, id) => mock.drive(g, id)); H('gstats', () => { const F = require('../../test/fixtures/summary.js'); return require('../../gamestats').parse(F.summary(), F.GAME); }); H('faview', () => null); H('faopen', id => { fa.open = id == null ? null : Number(id); if (fa.last) win.webContents.send('data', withFa(fa.last)); return null; }); H('gamelog', id => mock.gamelog(id)); H('mhist', t => mock.mhist(t)); H('player', id => mock.player(id)); H('history', gid => mock.history(gid)); H('projhist', id => mock.projhist(id));
   H('cfg:get', () => ({ ...mock.cfg })); H('cfg:set', c => { Object.assign(mock.cfg, c); return { ...mock.cfg }; });
 
   const win = new BrowserWindow({ width: W0, height: H0, show: flag('show'), backgroundColor: '#0a0b0d',

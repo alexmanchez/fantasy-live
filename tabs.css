@@ -169,3 +169,17 @@ body.cmd .mk-side{top:12px}
 .np-n{font-weight:600;line-height:1.6}
 .np-n .term{font-weight:600}
 .pb-bye{margin:0 0 12px;padding:10px 14px}
+
+/* "Through the game" (projchart.js): the market projection over time and what it is made of */
+.pj .pj-made{margin:2px 0 12px}
+.pj .pj-bar{display:flex;height:10px;border-radius:5px;overflow:hidden;background:var(--line);gap:2px}
+.pj .pj-bar i{display:block;height:100%;transition:width .6s ease}
+.pj .pj-parts{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:8px;align-items:baseline}
+.pj .pj-parts .pj-eq{margin-left:auto}
+.pj-dot{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.pj .pj-svg{display:block;max-height:340px}
+.pj .pj-leg{display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:6px}
+.pj-mv{width:100%;border-collapse:collapse}
+.pj-mv td{padding:6px 0;border-top:1px solid var(--line)}
+.pj-mv tr:first-child td{border-top:0}
+.pj-mv td.r{text-align:right;padding-right:14px;white-space:nowrap}

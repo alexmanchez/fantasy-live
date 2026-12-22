@@ -6,7 +6,7 @@
 // player has a ladder on, we turn the rungs into a full distribution, draw correlated
 // samples (Gaussian copula), score them with the league's own settings and report the
 // mean and 10th/90th percentile ("floor"/"ceiling", also exposed as p10/p90). Stats Kalshi doesn't price
-// (INTs, fumbles, 2-pt, bonuses, rushing for a WR without a rush ladder...) fall back to ESPN:
+// (fumbles, 2-pt, bonuses, interceptions without a ladder, rushing for a WR without a rush ladder...) fall back to ESPN:
 // actual points so far plus ESPN's projection scaled by the share of the game left.
 //
 // Every rung is priced by the shared rule in mktprice.js (mid of a two-sided book, else the last trade clamped into the
@@ -26,11 +26,13 @@ const STATS = {
   recYds: { ser: 'KXNFLRECYDS', ids: [42], kind: 'cont', label: 'Rec yds' },
   rec: { ser: 'KXNFLREC', ids: [53], kind: 'count', label: 'Catches' },
   td: { ser: 'KXNFLTD', ids: [25, 43], kind: 'count', label: 'TD' },
+  // interceptions thrown score below zero: before this ladder was read they sat in ESPN's remainder ("Other, incl. turnovers")
+  passInt: { ser: 'KXNFLPASSINT', ids: [20], kind: 'count', label: 'INT' },
 };
 const KEYS = Object.keys(STATS);
 const BY_SER = Object.fromEntries(KEYS.map(k => [STATS[k].ser, k]));
 // Points per unit when the league settings don't say (ESPN PPR defaults).
-const DEF_W = { 3: 0.04, 4: 4, 24: 0.1, 25: 6, 42: 0.1, 43: 6, 53: 1 };
+const DEF_W = { 3: 0.04, 4: 4, 20: -2, 24: 0.1, 25: 6, 42: 0.1, 43: 6, 53: 1 };
 // Rank correlations between stats in one game. Judgment calls, kept modest:
 // catches drive receiving yards; TDs come with yardage; passing yards with passing TDs.
 const RHO = { 'rec|recYds': 0.7, 'recYds|td': 0.35, 'rec|td': 0.3, 'rushYds|td': 0.35, 'passTd|passYds': 0.6 };   // rec|td: a receiver who catches more scores more (AN-13)
@@ -45,11 +47,14 @@ const BOUNDS = {
   recYds: { max: 350, maxMean: 200 },
   rec: { max: 25, maxMean: 14 },
   td: { max: 6, maxMean: 2.5 },
+  passInt: { max: 6, maxMean: 3 },
 };
 const MIN_RUNGS = 2;                     // informative rungs needed before a ladder may set a stat's mean
 const INFO_LO = 0.01, INFO_HI = 0.99;    // a rung priced at or outside these says nothing about the shape (a 99c rung is as good as settled)
 const SINGLE_MAX = 0.85;                 // one "1+" rung above this would imply a Poisson mean of 1.9+ TDs from a single price: not trusted
 const WIDE_WEIGHT = 0.4;                 // a quote wider than 10c counts this much against a tight quote at the same strike
+const TIGHT = 0.04;                      // a two-sided quote up to this wide has full weight; between it and 10c the weight falls as TIGHT / spread (8c: 0.5),
+                                         // so a 6c Polymarket book does not count like a 1c Kalshi book at the same strike
 const GOOD_RUNGS = { cont: 3, count: 2 }; // informative rungs per fitted stat for quality 'good'
 const LEFT_TAIL = 0.15;                  // mass below the lowest rung beyond which the lower tail is a normal fit, not a line to zero
 const ONE_SIDED = 0.15;                  // a ladder entirely in one tail (lowest rung under 15% likely, or highest over 85%) does not bracket the bulk
@@ -99,17 +104,17 @@ function rung(m, kind, ser) {
   else if (m.strike != null && isFinite(m.strike)) t = Math.floor(Number(m.strike)) + 1;
   else if (ser === 'KXNFLTD') t = 1; // "anytime TD" with no number
   if (t == null || !isFinite(t)) return null;
-  let p = null, src = '';
+  let p = null, src = '', sp = null;
   if (m.status === 'finalized' || m.status === 'settled' || m.status === 'determined') { p = m.result === 'yes' ? 1 : m.result === 'no' ? 0 : null; src = 'settled'; }
   if (p == null && m.hit) { p = 1; src = 'hit'; }
   if (p == null) {
     // Shared rule: mid of a two-sided book even when wide (the last trade can be badly stale in-game),
     // else the last trade clamped into the quote; a bare ask or an empty book gives no price at all.
     const f = fair(m);
-    if (f.p != null) { p = f.p; src = f.src === 'mid' ? (f.wide ? 'mid (wide)' : 'mid') : 'last'; }   // 'ask'/'bid' (clamped quote) count as last
+    if (f.p != null) { p = f.p; src = f.src === 'mid' ? (f.wide ? 'mid (wide)' : 'mid') : 'last'; if (f.src === 'mid') sp = Math.abs(Number(m.ask) - Number(m.bid)); }   // 'ask'/'bid' (clamped quote) count as last
   }
   if (p == null || !isFinite(p)) return null;
-  return { t, p: clamp(p, 0, 1), src };
+  return { t, p: clamp(p, 0, 1), src, ...(sp > TIGHT + 1e-9 ? { sp } : {}) };   // sp: the quote's width, only when it costs weight
 }
 
 // Pool-adjacent-violators (weighted): make survival probs non-increasing in t.
@@ -146,14 +151,14 @@ function scan(ladder, kind, ser, cur0) {
   const cur = Math.max(cur0 || 0, hitT);
   const by = new Map();
   for (const r of raw) {
-    const wide = r.src === 'mid (wide)', wt = wide ? WIDE_WEIGHT : 1, live = r.src !== 'settled' && r.src !== 'hit';
+    const wide = r.src === 'mid (wide)', wt = wide ? WIDE_WEIGHT : r.sp ? clamp(TIGHT / r.sp, WIDE_WEIGHT, 1) : 1, live = r.src !== 'settled' && r.src !== 'hit';
     const e = by.get(r.t) || { t: r.t, s: 0, w: 0, live: 0, wide: 0, tight: 0 };
     e.s += r.p * wt; e.w += wt; if (live) { e.live++; if (wide) e.wide++; if (r.src === 'mid') e.tight++; }
     by.set(r.t, e);
   }
   const inf = [...by.values()].filter(e => e.t > cur && e.live > 0 && e.s / e.w > INFO_LO && e.s / e.w < INFO_HI);
   const nInf = inf.length, nWide = inf.filter(e => e.wide === e.live).length;
-  const single = kind === 'count' && nInf === 1 && inf[0].t === 1 && inf[0].tight > 0 && inf[0].s / inf[0].w <= SINGLE_MAX;
+  const single = kind === 'count' && ser !== 'KXNFLPASSINT' && nInf === 1 && inf[0].t === 1 && inf[0].tight > 0 && inf[0].s / inf[0].w <= SINGLE_MAX;
   let rs = [...by.values()].map(e => ({ t: e.t, p: e.s / e.w, w: e.w })).sort((x, y) => x.t - y.t);
   rs = rs.map(r => (r.t <= cur ? { t: r.t, p: 1, w: r.w } : r));
   rs = monotone(rs).filter(r => r.t > cur);   // rungs already reached carry no information beyond cur
@@ -278,12 +283,15 @@ function ptsOf(o, ids, w) {
  *               a / pr = ESPN actual / projected stat + appliedStat maps (by stat id), each optionally with neg: the sum of
  *               that entry's negative appliedStats (pickStats builds all three)
  * @returns { mean, floor, ceil, p10, p90, cov: [labels of market-fitted stats], coverage: [{ key, label, src: 'market'|'espn', n, nWide, reason? }],
+ *            parts: { a, m, e } (scored so far, still to come priced by the markets, still to come from ESPN; they add up to mean),
  *            quality: 'good'|'thin', tdOnly (only touchdown ladders were fitted), mktShare (share of the points still to come that the
  *            market prices, 0..1), det } or null when no stat could be fitted from the market. mean is exact (not simulated); the range
  *            includes the spread of the ESPN-sourced remainder (det.rest.sd).
  *            floor/ceil are the 10th/90th percentiles (same numbers as p10/p90), not bounds.
  */
 function project(items, opt) { return build(items, opt).r; }
+// The mean and its attribution only (no simulation, no memo): for re-pricing a ladder at many past times (projhist.js).
+function projectLite(items, opt) { return build(items, { ...opt, lite: true }).r; }
 // Plain-English reason a stat's ladder was not used, for mktSkip.
 const SKIP_WORDS = r => (/fewer than/.test(r) ? 'only one price point' : /implausible/.test(r) ? 'implausible' : /no fit/.test(r) ? 'implausible' : /low end/.test(r) ? 'prices only cover the low end' : r);
 function build(items, opt) {
@@ -347,6 +355,12 @@ function build(items, opt) {
   const lag = espn.reduce((a, e) => a + Math.max(0, e.cur - e.espnCur) * unitOf(e.key), 0);
   const restAct = Math.max(floorOf(opt.a), (opt.act || 0) - ptsOf(opt.a, ids, w));
   const rest = restAct + restProj * frac + lag;
+  // Attribution: what the number is made of. a = points already scored (ESPN's total), e = the part still to come that ESPN prices
+  // (its projection of the unpriced stats x the game left; negative when that is mostly turnovers), m = the part still to come that the
+  // markets price (the rest: a + m + e is the mean, to the rounding).
+  const r1 = x => Math.round(x * 10) / 10;
+  const partsOf = mean => { const a = r1(opt.act || 0), e = r1(restProj * frac); return { a, e, m: r1(r1(mean) - a - e) }; };
+  if (opt.lite) { const mean = rest + keys.reduce((s, k, i) => s + unit[i] * dists[i].mean, 0); return { r: { mean: r1(mean), parts: partsOf(mean) }, skip }; }   // no simulation: the mean is exact without it
 
   const n = keys.length;
   const C = keys.map((a, i) => keys.map((b, j) => (i === j ? 1 : RHO[[a, b].sort().join('|')] || 0)));
@@ -382,7 +396,6 @@ function build(items, opt) {
   const mktPts = keys.map((k, i) => unit[i] * dists[i].mean);
   const mean = rest + mktPts.reduce((a, b) => a + b, 0);
   out.sort();
-  const r1 = x => Math.round(x * 10) / 10;
   const q = (arr, f) => arr[Math.min(arr.length - 1, Math.floor(f * arr.length))];
   // ---- breakdown for the Market tab ----
   const stats = keys.map((k, i) => {
@@ -414,18 +427,21 @@ function build(items, opt) {
   const nInf = fitted.reduce((a, e) => a + e.n, 0), nWide = fitted.reduce((a, e) => a + e.nWide, 0);
   // How much of what is still to come the market prices. Touchdown ladders alone say nothing about yards and catches, so a projection
   // resting only on them (or mostly on ESPN's remainder) is 'thin' however many rungs they have, and says so in tdOnly / mktShare.
-  const tdOnly = keys.every(k => k === 'td' || k === 'passTd');
-  const mktToCome = keys.reduce((a, k, i) => a + Math.max(0, unit[i] * (dists[i].mean - raws[i].cur)), 0), allToCome = mktToCome + Math.abs(toCome);
+  const tdOnly = keys.every(k => k === 'td' || k === 'passTd' || k === 'passInt');
+  const mktToCome = keys.reduce((a, k, i) => a + Math.abs(unit[i]) * Math.max(0, dists[i].mean - raws[i].cur), 0), allToCome = mktToCome + Math.abs(toCome);
   const mktShare = allToCome > 0.05 ? mktToCome / allToCome : 1;
   // In a game under way a weak ladder (too few rungs, or open) makes the projection thin only when it carries at least OPEN_STAKE of the
   // market-priced points still to come: a running back's receiving yards, or a lone "1+ TD" rung worth one point of fifteen, do not
   // (AM-04). Before kickoff any weak ladder does. Mostly wide quotes, touchdowns only and a low market share stay thin in both.
-  const stake = i => Math.max(0, unit[i] * (dists[i].mean - raws[i].cur));
+  const stake = i => Math.abs(unit[i]) * Math.max(0, dists[i].mean - raws[i].cur);
   const weak = (e, i) => (e.n < GOOD_RUNGS[STATS[e.key].kind] || e.open) && (!inGame || stake(i) >= OPEN_STAKE * mktToCome);
   const thin = fitted.some(weak) || nWide * 2 > nInf || tdOnly || mktShare < MKT_SHARE;
   det.rest.sd = noisy ? r1(restSd) : 0;
+  // live price points behind the fitted stats, by venue (a strike both venues quote counts for both)
+  det.venues = { k: 0, p: 0 };
+  for (const x of raws) for (const g of x.rungs) if (g.t > x.cur && g.src !== 'settled' && g.src !== 'hit') det.venues[g.venue === 'Polymarket' ? 'p' : 'k']++;
   const floor = r1(Math.min(q(out, 0.1), mean)), ceil = r1(Math.max(q(out, 0.9), mean));
-  return { r: { mean: r1(mean), floor, ceil, p10: floor, p90: ceil, cov: keys.map(k => STATS[k].label), coverage, quality: thin ? 'thin' : 'good', tdOnly, mktShare: Math.round(mktShare * 100) / 100, det }, skip };
+  return { r: { mean: r1(mean), floor, ceil, p10: floor, p90: ceil, cov: keys.map(k => STATS[k].label), coverage, quality: thin ? 'thin' : 'good', parts: partsOf(mean), tdOnly, mktShare: Math.round(mktShare * 100) / 100, det }, skip };
 }
 
 // Memoized wrapper: identical inputs (same prices, stats, game fraction) reuse the last result.
@@ -482,4 +498,4 @@ function pickStats(o) {
   for (const id of STAT_IDS) { if (o.stats && o.stats[id] != null) st[id] = o.stats[id]; if (o.appliedStats && o.appliedStats[id] != null) ap[id] = o.appliedStats[id]; }
   return { st, ap, neg: negPts(o.appliedStats) };
 }
-module.exports = { project, projectCached, projectFull, marketDone, weightsFrom, weightsFor, negPts, pickStats, STAT_IDS, STATS, BOUNDS, _t: { ladderFor, scan, contDist, countDist, monotone, rung, RHO } };
+module.exports = { project, projectLite, projectCached, projectFull, marketDone, weightsFrom, weightsFor, negPts, pickStats, STAT_IDS, STATS, BOUNDS, _t: { ladderFor, scan, contDist, countDist, monotone, rung, RHO } };

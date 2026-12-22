@@ -11,26 +11,12 @@ import { fairOf, chanceTxt, isSleeper, itemLabel, SLEEPER_LBL, SLEEPER_TIP, skip
 import { termH, tableH } from './pop.js';
 import { disChip, disLine, disOrder, accH, DIS_TIP } from './dis.js';
 import { groupSkips } from './boards.js';
+import { projCard, lastMove, movesCard } from './projchart.js';
 
 const PVH = `<div class="pv-h"><h1>Projections</h1><span class="mut">Betting-market point forecasts for the players in this matchup.</span></div>`;
 const BAND = 'likely range', BAND_TIP = 'P10–P90: the 10th to 90th percentile. 80% of simulated outcomes fall in this range';
 
 let selMkt = null, mktMath = false, mktHow = false;
-
-const mktH = {}; // pid -> [{t, mean, floor, ceil, espn}] recorded while the app is open
-
-function recordMkt(d) {
-  if (!d || !d.me) return;
-  for (const s of [d.me, d.op]) for (const p of [...(s.S || []), ...(s.bn || [])]) {
-    if (!p.mkt) continue;
-    const a = mktH[p.id] || (mktH[p.id] = []);
-    const last = a[a.length - 1];
-    const pt = { t: d.t, mean: p.mkt.mean, floor: p.mkt.floor, ceil: p.mkt.ceil, espn: espnOwn(p) };
-    if (last && last.mean === pt.mean && last.floor === pt.floor && last.ceil === pt.ceil) { last.t2 = d.t; continue; }
-    a.push(pt);
-    if (a.length > 2000) a.shift();
-  }
-}
 
 const pctS = pct;
 const LIVE_TIP = 'Fantasy Live\'s projection, not ESPN\'s number: points so far plus ESPN\'s projection for the share of the game left (weather included). ESPN publishes no live projection per player.';
@@ -51,23 +37,6 @@ function mktHist(det, mean, espn, avg, elab = 'ESPN') {
   const legend = leg.map(([v, col, lab, dash]) => { const t = `<line x1="${lx}" x2="${lx + 16}" y1="9" y2="9" stroke="${col}" stroke-width="2" stroke-dasharray="${dash}"/><text x="${lx + 21}" y="13" fill="${col}" font-size="11">${lab} ${f1(v)}</text>`; lx += 34 + (lab.length + 5) * 6.2; return t; }).join('');
   const ticks = [0, 0.25, 0.5, 0.75, 1].map(f => { const v = lo + f * step * bins.length; return `<text x="${X(v)}" y="${H - 6}" fill="var(--dim)" font-size="12" text-anchor="middle">${f1(v)}</text>`; }).join('');
   return `<svg class="mvc" viewBox="0 0 ${W} ${H}" width="100%" style="display:block">${bars}${legend}${mark(avg, 'var(--tx2)', '2 3')}${mark(espn, 'var(--mut)', '4 3')}${mark(mean, 'var(--mkt)', '')}${ticks}</svg>`;
-}
-
-function mktLineChart(h, avg) {
-  const W = 560, H = 150, P = 26;
-  if (!h || h.length < 2) return `<div class="dim sm nodata">Starts when prices move.</div>`;
-  const t0 = h[0].t, t1 = Math.max(S.t || 0, h[h.length - 1].t2 || h[h.length - 1].t, t0 + 1);
-  const vals = h.flatMap(p => [p.floor, p.ceil, p.espn]).concat(avg != null ? [avg] : []).filter(v => v != null);
-  const lo = Math.floor(Math.min(...vals) - 1), hi = Math.ceil(Math.max(...vals) + 1);
-  const X = t => P + (t - t0) / (t1 - t0) * (W - 2 * P), Y = v => 10 + (hi - v) / (hi - lo) * (H - 34);
-  const step = k => h.map((p, i) => `${i ? 'L' : 'M'}${X(p.t).toFixed(1)},${Y(p[k]).toFixed(1)}` + (h[i + 1] ? `L${X(h[i + 1].t).toFixed(1)},${Y(p[k]).toFixed(1)}` : `L${X(t1).toFixed(1)},${Y(p[k]).toFixed(1)}`)).join('');
-  const band = h.map((p, i) => `${i ? 'L' : 'M'}${X(p.t).toFixed(1)},${Y(p.ceil).toFixed(1)}L${X(h[i + 1] ? h[i + 1].t : t1).toFixed(1)},${Y(p.ceil).toFixed(1)}`).join('') +
-    h.slice().reverse().map((p, i, r) => `L${X(i ? r[i - 1].t : t1).toFixed(1)},${Y(p.floor).toFixed(1)}L${X(p.t).toFixed(1)},${Y(p.floor).toFixed(1)}`).join('') + 'Z';
-  const tm = t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  const yt = [lo, (lo + hi) / 2, hi].map(v => `<text x="${W - 2}" y="${Y(v) + 3}" fill="var(--dim)" font-size="12" text-anchor="end">${f1(v)}</text>`).join('');
-  return `<svg class="mvc" viewBox="0 0 ${W} ${H}" width="100%" style="display:block"><path d="${band}" fill="var(--mkt-bg)"/><path d="${step('espn')}" fill="none" stroke="var(--mut)" stroke-width="1.5" stroke-dasharray="4 3"/><path d="${step('mean')}" fill="none" stroke="var(--mkt)" stroke-width="2"/>${avg != null ? `<line x1="${P}" x2="${W - P}" y1="${Y(avg).toFixed(1)}" y2="${Y(avg).toFixed(1)}" stroke="var(--tx2)" stroke-width="1.5" stroke-dasharray="2 3"/>` : ''}${yt}
-    <text x="${P}" y="${H - 6}" fill="var(--dim)" font-size="12">${tm(t0)}</text><text x="${W - P}" y="${H - 6}" fill="var(--dim)" font-size="12" text-anchor="end">${tm(t1)}</text></svg>
-    <div class="sm mut" style="display:flex;gap:14px;margin-top:4px"><span class="cmk">━ market</span><span title="ESPN's projection before kickoff; once the game is on, Fantasy Live's projection (points so far plus ESPN's for the time left)">┅ ESPN, then proj once live</span>${avg != null ? `<span class="tx2">┄ season avg ${f1(avg)}</span>` : ''}<span><span style="display:inline-block;width:10px;height:10px;background:var(--mkt-bg);vertical-align:-1px"></span> likely range</span></div>`;
 }
 
 function mktLadder(s) {
@@ -110,13 +79,14 @@ function mktEquation(p, m, d, espn, avg) {
   const terms = [];
   if (p.act > 0) terms.push({ k: 'act', lab: 'Scored', sub: live ? 'so far' : '', v: p.act, col: 'var(--up-mark)' });
   d.stats.forEach((s, i) => {
-    const done = (s.cur || 0) * s.unit, v = Math.max(0, s.pts - done), rem = Math.max(0, s.exp - (s.cur || 0));
+    const done = (s.cur || 0) * s.unit, v = s.unit < 0 ? Math.min(0, s.pts - done) : Math.max(0, s.pts - done), rem   // interceptions score below zero
+      = Math.max(0, s.exp - (s.cur || 0));
     terms.push({ k: s.key, lab: s.label, sub: `${s.kind === 'cont' ? Math.round(rem) : rem.toFixed(s.key === 'td' ? 2 : 1)} ${live ? 'more ' : ''}× ${s.unit}`, v, col: EQC[i % EQC.length] });
   });
   const other = d.rest.proj * d.rest.frac;
   // can be negative: interceptions and lost fumbles are in here
   if (Math.abs(other) > 0.05) terms.push({ k: 'other', lab: 'Other', sub: other < 0 ? 'ESPN, incl. turnovers' : 'ESPN', v: other, col: 'var(--mut)' });
-  const h = mktH[p.id] || [], prev = h.length > 1 ? h[h.length - 2].mean : null, dl = prev != null ? m.mean - prev : 0;
+  const dl = lastMove(p);
   const scale = Math.max(m.ceil, espn || 0, avg || 0, m.mean) * 1.08 || 1, pc = v => (v / scale * 100).toFixed(2) + '%';
   const tr = 'transition:width .6s ease,left .6s ease';
   let x = 0;
@@ -346,10 +316,11 @@ function renderMkt() {
         ${mktCoverage(m, d)}${skipLine(p)}
       </div>
 
+      ${projCard(p, () => { if (view === 'market') safeRender(); }, S.t)}
       ${mktFfCheck(p)}
       <div class="two" style="display:grid;grid-template-columns:1fr 1fr;gap:14px">
         <div class="card"><div class="h"><span>Points distribution</span><span class="sm hsub">${d.sims.toLocaleString()} simulated games · faded = outside ${BAND}</span></div>${mktHist({ ...d, floor: m.floor, ceil: m.ceil }, m.mean, espn, av && av.v, p.g.state === 'LIVE' ? 'proj' : 'ESPN')}</div>
-        <div class="card"><div class="h"><span>Over time</span><span class="sm hsub">market projection</span></div>${mktLineChart(mktH[p.id], av && av.v)}</div>
+        ${movesCard(p)}
       </div>
 
       ${mktPlayerInfo(p, m, av)}
@@ -365,7 +336,7 @@ function renderMkt() {
       </div>
 
       <div><div class="side-h" style="margin:0 2px 8px">Kalshi ladders → fitted model</div>
-        <div class="sm mut" style="margin:0 2px 10px"><b>Market</b> is the chance for each line: Kalshi's bid/ask midpoint (last trade only when nobody quotes both sides), averaged with Polymarket's anytime-TD price when its quote is tight. <b>Cleaned</b> fixes lines that contradict each other (a higher line can't be likelier than a lower one) and marks lines already reached as 100%. <b>Model</b> is how often the fitted distribution clears the line in the simulation; close to Cleaned means a good fit.</div>
+        <div class="sm mut" style="margin:0 2px 10px"><b>Market</b> is the chance for each line: Kalshi's bid/ask midpoint (last trade only when nobody quotes both sides), averaged with Polymarket's price for the same line when its quote is tight (a tighter quote counts for more). <b>Cleaned</b> fixes lines that contradict each other (a higher line can't be likelier than a lower one) and marks lines already reached as 100%. <b>Model</b> is how often the fitted distribution clears the line in the simulation; close to Cleaned means a good fit.</div>
         <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px">${d.stats.map(mktLadder).join('')}</div>
       </div>
 ` : ''}
@@ -386,8 +357,8 @@ function safeRender() {
 
 export function initMktView() {
   document.addEventListener('click', e => { if (e.target.closest('[data-mmath]')) { mktMath = !mktMath; safeRender(); } else if (e.target.closest('[data-mhow]')) { mktHow = !mktHow; safeRender(); } });
-  // Own data listener (preload allows several): record history, then redraw if the tab is open.
-  window.fl.onData(d => { try { recordMkt(d); } catch (e) { logOnce('market rec', e); } if (typeof view !== 'undefined' && view === 'market') safeRender(); });
+  // Own data listener (preload allows several): redraw if the tab is open (the history is recorded in the main process, projhist.js).
+  window.fl.onData(() => { if (typeof view !== 'undefined' && view === 'market') safeRender(); });
   window.mktView = { render: safeRender, select: id => { selMkt = id; } };
   window.addEventListener('resize', fitText);
 }
