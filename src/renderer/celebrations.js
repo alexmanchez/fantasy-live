@@ -5,6 +5,7 @@ import { S } from './state.js';
 import { gameOfAb } from './matchup.js';
 import { bios } from './players.js';
 import { reduced } from './motion.js';
+import { jersey } from './jerseys.js';
 
 /* ---------- celebrations ---------- */
 /* mode (localStorage fl.celeb): 'all' = my players and the opponent's, 'mine' = only my players, 'off' = none */
@@ -104,31 +105,47 @@ function toast(x, max) {
   announce(x);
   stage(el, Math.min(4000, max), false);
 }
+/* The full-screen card plays the painted neon-sunset art (src/renderer/img/td, prepared by build/td-art.py): the player as a dark shape
+   against the sun, then lit with his arms up and the team's logo on his chest, then "TOUCHDOWN!" painted across. One painting serves
+   every team: the team's colour is laid over the jersey and the helmet shell through a mask. Colours are fixed in both themes. */
+const ART = 'src/renderer/img/td/';
+const HEXC = /^#[0-9a-f]{6}$/i;
+// how light a colour is, 0 to 1
+const light = h => { const c = [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255); return 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2]; };
+// one frame of the art with the team's colour on it. The painting keeps its own light and shade (blend mode "color"); a light jersey
+// is lifted and a near-black one darkened, so orange stays orange and black stays black.
+function frameH(n, j, cls) {
+  const l = light(j.body), mask = `-webkit-mask-image:url(${ART}td-${n}m.png);mask-image:url(${ART}td-${n}m.png)`;
+  const tone = l > 0.3 ? `<i class="ctone" style="background:#fff;mix-blend-mode:soft-light;opacity:${Math.min(0.9, (l - 0.3) * 2.2).toFixed(2)};${mask}"></i>`
+    : l < 0.14 ? `<i class="ctone" style="background:#000;mix-blend-mode:multiply;opacity:${(0.55 - l * 2).toFixed(2)};${mask}"></i>` : '';
+  return `<div class="cfr ${cls}"><img src="${ART}td-${n}.webp" alt=""><i class="ctone" style="background:${j.body};mix-blend-mode:color;${mask}"></i>${tone}</div>`;
+}
 export async function celebrate(x, max = Infinity) {
   cur = { close() {}, hurry() {} };
   if (reduced() || x.kind === 'TD PASS') return toast(x, max);
   const g = S && gameOfAb ? gameOfAb(x.ab) : null;
   const team = g ? (g.home.ab === x.ab ? g.home : g.away) : null;
-  x.col = (team && team.color) || '#c8102e'; x.alt = (team && team.alt) || '#ffffff';
-  if (x.jersey == null && x.id > 0) { try { const b = bios[x.id] && !bios[x.id].loading ? bios[x.id] : await Promise.race([window.fl.player(x.id), new Promise(r => setTimeout(() => r(null), 900))]); if (b && b.jersey) { bios[x.id] = bios[x.id] && !bios[x.id].loading ? bios[x.id] : b; x.jersey = String(b.jersey).replace('#', ''); } } catch {} }
-  const good = !x.opp;
+  const j = jersey(x.ab, team && team.color, team && team.alt);
+  const good = !x.opp, td = x.kind === 'TOUCHDOWN!';
+  const logo = (team && team.logo) || (/^[A-Za-z]{2,3}$/.test(x.ab || '') ? `https://a.espncdn.com/i/teamlogos/nfl/500/${x.ab.toLowerCase()}.png` : '');
   const el = document.createElement('div');
-  el.className = 'celeb ' + (good ? 'good' : 'bad'); el.dataset.kind = x.kind; el.setAttribute('aria-hidden', 'true');
-  const words = x.kind.split(' ');
-  const conf = good ? Array.from({ length: 70 }, (_, i) => `<i style="left:${Math.random() * 100}%;background:${['#00c27a', '#f5c542', '#4c8dff', '#ffffff', '#ff4d79'][i % 5]};animation-delay:${(Math.random() * 0.8).toFixed(2)}s;animation-duration:${(2.2 + Math.random() * 1.8).toFixed(2)}s;transform:rotate(${Math.round(Math.random() * 360)}deg)"></i>`).join('') : '';
+  el.className = 'celeb ' + (good ? 'good' : 'bad') + (td ? ' td' : ''); el.dataset.kind = x.kind; el.setAttribute('aria-hidden', 'true');
+  const words = td ? ['TOUCH', 'DOWN!'] : x.kind.split(' ');
+  const cc = [HEXC.test(j.trim) && light(j.trim) > 0.25 ? j.trim : '#ffffff', '#ffb021', '#00f0ff', '#ffffff', '#ff1a8b'];
+  const conf = good ? Array.from({ length: 70 }, (_, i) => `<i style="left:${Math.random() * 100}%;background:${cc[i % 5]};animation-delay:${(1.5 + Math.random() * 0.8).toFixed(2)}s;animation-duration:${(2.2 + Math.random() * 1.8).toFixed(2)}s;transform:rotate(${Math.round(Math.random() * 360)}deg)"></i>`).join('') : '';
+  // the word is painted into the last frame of a touchdown; the other kinds keep the arms-up frame and get their word written over it
   setH(el, `<div class="cbg"></div><div class="conf">${conf}</div>
     <div class="ccard">
-      <div class="cpts"><div><b>${x.d >= 0 ? '+' : ''}${f1(x.d)}</b><span>POINTS</span></div><p>${esc(x.play || x.n)}</p></div>
       <div class="cstage">
-        <svg class="splash" viewBox="0 0 400 320"><path d="M200 22c38 0 52 30 84 26s62 10 66 46-20 44-6 76 18 74-24 88-56 30-104 24-70 22-104-4-30-56-56-86-26-62 6-92 48-24 70-52 34-26 64-26z" fill="${esc(x.col)}"/>${Array.from({ length: 9 }, (_, i) => `<circle cx="${40 + ((i * 97) % 320)}" cy="${30 + ((i * 61) % 260)}" r="${6 + (i % 4) * 4}" fill="${esc(x.col)}" opacity=".9"/>`).join('')}</svg>
-        <div class="cword">${(x.kind === 'TOUCHDOWN!' ? ['TOUCH', 'DOWN!'] : words).map((w, i) => `<span style="animation-delay:${0.15 + i * 0.2}s">${esc(w)}</span>`).join('')}</div>
-        <div class="cplayer">
-          ${x.head ? `<img class="chead" src="${esc(x.head)}" alt="">` : ''}
-          <svg class="cbody" viewBox="0 0 220 150"><path d="M38 40 Q70 18 110 22 Q150 18 182 40 L210 92 L176 104 L168 84 L166 150 L54 150 L52 84 L44 104 L10 92 Z" fill="${esc(x.col)}" stroke="#111" stroke-width="4" stroke-linejoin="round"/><path d="M14 84 L42 96 M206 84 L178 96" stroke="${esc(x.alt)}" stroke-width="7"/><path d="M84 24 Q110 44 136 24" fill="none" stroke="${esc(x.alt)}" stroke-width="6"/><text x="110" y="118" text-anchor="middle" font-family="Barlow Condensed,Impact,sans-serif" font-weight="800" font-size="64" fill="${esc(x.alt)}" stroke="#111" stroke-width="2">${esc(x.jersey || '')}</text></svg>
-        </div>
+        <div class="cfr f0"><img src="${ART}td-0.webp" alt=""></div>
+        ${frameH(2, j, 'f2')}${td ? frameH(5, j, 'f5') : ''}
+        ${logo ? `<img class="clogo" src="${esc(logo)}" alt="">` : ''}
+        <div class="cword${td ? ' sr' : ''}${words.join('').length > 9 ? ' long' : ''}">${words.map((w, i) => `<span style="animation-delay:${1.5 + i * 0.22}s">${esc(w)}</span>`).join(td ? '' : ' ')}</div>
       </div>
-      <div class="cfoot"><b>${esc(x.n)}</b> <span>${esc(x.pos)} · ${esc(x.ab)}</span>${alsoH(x)}<div>${esc(x.team)} <b>${f1(x.tot ?? 0)}</b> – <b>${f1(x.oppTot ?? 0)}</b> ${esc(x.oppName || '')}</div></div>
+      <div class="cpts"><div><b>${x.d >= 0 ? '+' : ''}${f1(x.d)}</b><span>POINTS</span></div><p>${esc(x.play || x.n)}</p></div>
+      <div class="cfoot">${x.head ? `<img class="chead" src="${esc(x.head)}" alt="">` : ''}<b>${esc(x.n)}</b> <span>${esc(x.pos)} · ${esc(x.ab)}</span>${alsoH(x)}<div>${esc(x.team)} <b>${f1(x.tot ?? 0)}</b> – <b>${f1(x.oppTot ?? 0)}</b> ${esc(x.oppName || '')}</div></div>
     </div>`);
+  for (const img of el.querySelectorAll('.clogo, .chead')) img.addEventListener('error', () => img.remove());   // a logo or headshot that does not load is left out
   document.body.appendChild(el);
   announce(x);
   stage(el, Math.min(good ? 6500 : 4500, max), true);
