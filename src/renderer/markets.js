@@ -1,6 +1,7 @@
 /* Matchup market panel: Kalshi/Polymarket price history, the market chart, hover crosshair and the any-market modal. */
 
-import { setH, $, C, esc, f1, money, half, sgn, PR, SEG, pct, chgRound, isDelayed, delayedH, pausedH, clockQ } from './core.js';
+import { setH, $, C, esc, f1, money, half, sgn, PR, SEG, RB, pct, chgRound, isDelayed, delayedH, pausedH, clockQ } from './core.js';
+import { venueUrl } from './venuelink.js';
 import { S, selGame, setSelGame, viewingOther } from './state.js';
 import { gamecast } from './gamecast.js';
 import { mg, renderGames } from './games.js';
@@ -247,11 +248,16 @@ function ladderOf(tk) {
   for (const arr of Object.values((S && S.propsById) || {})) for (const it of arr) if ((it.ladder || []).some(r => r.ticker === tk)) return it;
   return null;
 }
+// The venue of a rung, as a link to that line's page on the venue's site (system browser) when there is one.
+function venueH(m) {
+  const v = m.venue || 'Kalshi', u = venueUrl(m);
+  return u ? `<span class="lnk vlnk" ${RB} data-ext="${esc(u)}" title="${esc(`Open this market on ${v} in your browser`)}">${esc(v)} <span aria-hidden="true">↗</span></span>` : esc(v);
+}
 function ladderTable(it, tk) {
   const sl = isSleeper(it);
   return `<div class="mlad"><div class="sm mut" style="margin:10px 0 4px"><b${sl ? ` title="${SLEEPER_TIP}"` : ''}>${esc(itemLabel(it))}</b> ladder · ${sl ? esc(SLEEPER_TIP) : 'chance and the price to buy Yes or No now'} ${ageH(it.asOf, S && S.t)}</div>
     <table class="sm ladt"><thead><tr><th>Line</th><th class="r">Chance</th><th class="r">${termH('Change', chgCol(it)[1])} <span class="dim">${chgCol(it)[0]}</span></th><th class="r">Yes ask</th><th class="r">No ask</th><th class="r">Venue</th></tr></thead><tbody>
-    ${it.ladder.map(m => { const off = settledRung(m); return `<tr class="${m.ticker === tk ? 'cur' : ''}"><td><b>${esc(m.line)}</b></td><td class="r">${chanceH(m)}</td><td class="r">${chgH(m, { off })}</td><td class="r">${yesH(m, off)}</td><td class="r">${noH(m, off)}</td><td class="r mut">${esc(m.venue || 'Kalshi')}</td></tr>`; }).join('')}
+    ${it.ladder.map(m => { const off = settledRung(m); return `<tr class="${m.ticker === tk ? 'cur' : ''}"><td><b>${esc(m.line)}</b></td><td class="r">${chanceH(m)}</td><td class="r">${chgH(m, { off })}</td><td class="r">${yesH(m, off)}</td><td class="r">${noH(m, off)}</td><td class="r mut">${venueH(m)}</td></tr>`; }).join('')}
     </tbody></table></div>`;
 }
 // The headline is the snapshot's fair price for this rung (the number the ladder table shows), redrawn as snapshots arrive; the chart sits below it.
