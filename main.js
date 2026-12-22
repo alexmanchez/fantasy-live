@@ -2260,10 +2260,10 @@ function openLogin() {
   loginWin.on('closed', () => { loginWin = null; ckDirty(); tick(true); });
 }
 
-// The only way a link leaves the app: this app's GitHub releases page or a page under it (guards.js releasePage), opened as the URL
-// parser reads it. Anything else is dropped and logged.
+// The only way a link leaves the app: this app's GitHub releases page or a page under it, or a prop line's page on Kalshi or
+// Polymarket (guards.js externalPage), opened as the URL parser reads it. Anything else is dropped and logged.
 function openExternal(u) {
-  const ok = G.releasePage(u);
+  const ok = G.externalPage(u);
   if (!ok) { LOGK('open refused', 'refused to open a link outside the allowed sites'); return false; }
   shell.openExternal(ok); return true;
 }

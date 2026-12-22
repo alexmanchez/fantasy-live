@@ -67,8 +67,8 @@ Main process (repo root):
   cause code on every error. A 4xx answer other than 429 (a 404 for a prop series not listed yet) proves the host is up: it is counted apart
   (`h4xx`), never as a host failure, and keeps the quick retry armed. Pure Node, tested by `test/net.test.js`.
 - `guards.js` — input guards of the main process: the sign-in window's host list (exact host or sub-domain), the one page the main window may
-  show (this app's own `index.html`), the one link the system browser may open (`open` IPC and `window.open`: this repo's GitHub releases page
-  or a page under it, compared on the parsed path, `releasePage`), the shape of ids from the renderer (Kalshi ticker, ESPN ids), team logos
+  show (this app's own `index.html`), the links the system browser may open (`open` IPC and `window.open`, `externalPage`: this repo's GitHub releases page
+  or a page under it, compared on the parsed path, `releasePage`; a prop line's page on Kalshi or Polymarket in exactly the shape `venuelink.js` writes, `marketPage`), the shape of ids from the renderer (Kalshi ticker, ESPN ids), team logos
   (`teamLogo`: https on `*.espncdn.com` or an uploaded logo whose path is one image id, else `''` and the page shows initials), NFL team colours
   (`hexColor`: six hex digits), the ESPN cookie domain (dot boundary) and the IPC sender (`okIpcSender`: inside Electron every handler answers
   only the main window's top frame showing index.html). Pure, `test/guards.test.js`.

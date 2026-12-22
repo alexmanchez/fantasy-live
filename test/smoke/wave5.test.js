@@ -115,13 +115,20 @@ test('expected points: Free agents flags a buy-low player and filters to him, th
   const res = run([
     { send: 'snapshot-full.json' },
     { click: '#nFA' },
-    // the one free agent with a real workload and little to show for it carries the chip; the column and the filter are there
+    // the one free agent with a real workload and little to show for it carries the chip; the column and the filter are there.
+    // His game is on, so he is in the folded "Game started" group: the Buy low filter lists him without opening it
+    { eval: "document.querySelectorAll('#vFA tr.fa-r .xchip.buy').length", want: 0 },
+    { click: '[data-faplayed]' },
     { eval: "[...document.querySelectorAll('#vFA tr.fa-r')].filter(r => r.querySelector('.xchip.buy')).map(r => r.querySelector('b.ell').textContent).join()", want: 'Marlo Redfern' },
     { text: { sel: '#vFA thead', includes: ['Workload'] } },
     { eval: "document.querySelector('#vFA .xchip.buy').title.includes('ffopportunity') && document.querySelector('#vFA .xchip.buy').title.includes('through Week 13')", want: true },
     { click: '[data-fabl]' },
     { eval: "document.querySelectorAll('#vFA tr.fa-r').length", want: 1 },
-    { text: { sel: '#vFA tr.fa-r .fa-xp', includes: ['16.4', '−10.4'], notRe: 'NaN|undefined' } },
+    { text: { sel: '#vFA tr.fa-r .fa-xp', includes: ['15.4', '−9.8'], notRe: 'NaN|undefined' } },
+    { click: '[data-fabl]' }, { click: '[data-faplayed]' },
+    { eval: "document.querySelectorAll('#vFA tr.fa-r .xchip.buy').length", want: 0 },
+    { click: '[data-fabl]' },
+    { eval: "document.querySelectorAll('#vFA tr.fa-r').length", want: 1 },
     { click: '[data-fabl]' },
     // a roster player's page: the card from the game-log answer, the Exp column in the log, the credit line
     { click: '#nPlayers' }, { click: '#vPlayers [data-pid]' }, { wait: 600 },

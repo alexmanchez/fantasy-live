@@ -228,7 +228,7 @@ function world(now) {
     const cols = ['season', 'posteam', 'week', 'game_id', 'player_id', 'full_name', 'position', ...EPC.STATS.flatMap(x => [x[0], x[1]]), ...EPC.VOL.map(v => v[0])];
     const lines = [cols.join(',')];
     everyone.filter(p => POSN[p.defaultPositionId]).forEach((p, i) => {
-      const pos = POSN[p.defaultPositionId], luck = p === fas[0] ? 0.45 : p === wr ? 1.6 : 0.9 + ((i * 7) % 5) * 0.05;
+      const pos = POSN[p.defaultPositionId], luck = p === fas[0] ? 0.45 : p === wr ? 1.6 : 0.95 + ((i * 7) % 5) * 0.03;
       for (let wk = 1; wk < SP; wk++) {
         const k = 0.85 + ((i + wk * 3) % 7) * 0.05, f = wk > SP - 5 ? luck : 1, v = {};
         const set = (name, x, td) => { v[name + '_exp'] = Math.round(x * k * 100) / 100; v[name] = td ? Math.round(x * k * f) : Math.round(x * k * f * 10) / 10; };

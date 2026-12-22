@@ -24,7 +24,18 @@ test('main window: only this app\'s own index.html is the app page (BR-03)', () 
   assert.ok(g2(pathToFileURL(path.join(odd, 'index.html')).href)); assert.ok(!g2(own));
 });
 
-test('external links: only this app\'s GitHub releases page and the pages under it (BR-09, SR-10)', () => {
+test('external links: a prop line\'s page on Kalshi or Polymarket passes only in the shape venuelink.js writes', () => {
+  for (const u of ['https://kalshi.com/markets/kxnfltd/kxnfltd-26dec21kcne', 'https://kalshi.com/markets/kxnflrecyds/kxnflrecyds-26dec21kcne', 'https://polymarket.com/event/nfl-kc-ne-2026-12-21'])
+    assert.strictEqual(G.okExternalUrl(u), true, u);
+  for (const u of ['https://kalshi.com/', 'https://kalshi.com/markets/kxnfltd', 'https://kalshi.com/markets/kxnfltd/other-26dec21kcne', 'https://kalshi.com/markets/kxnfltd/kxnfltd-26dec21kcne/x',
+    'https://kalshi.com/markets/kxnfltd/kxnfltd-26dec21kcne?ref=x', 'https://kalshi.com/account/kxnfltd/kxnfltd-26dec21kcne', 'https://www.kalshi.com/markets/kxnfltd/kxnfltd-26dec21kcne',
+    'https://kalshi.com.evil.example/markets/kxnfltd/kxnfltd-26dec21kcne', 'http://kalshi.com/markets/kxnfltd/kxnfltd-26dec21kcne', 'https://kalshi.com/markets/kxnfltd/kxnfltd-26dec21kcne%2f..%2fx',
+    'https://polymarket.com/', 'https://polymarket.com/event/x', 'https://polymarket.com/event/nfl', 'https://polymarket.com/event/nfl-kc-ne-2026-12-21/x', 'https://polymarket.com/event/nfl-kc-ne-2026-12-21#x',
+    'https://polymarket.com/profile/nfl-kc-ne', 'https://user@polymarket.com/event/nfl-kc-ne-2026-12-21', 'https://polymarket.com/event/NFL-kc-ne'])
+    assert.strictEqual(G.okExternalUrl(u), false, u);
+});
+
+test('external links: on GitHub only this app\'s releases page and the pages under it (BR-09, SR-10)', () => {
   for (const u of ['https://github.com/alexmanchez/fantasy-live/releases', 'https://github.com/alexmanchez/fantasy-live/releases/tag/v1.3.0', 'https://github.com/alexmanchez/fantasy-live/releases/latest'])
     assert.strictEqual(G.okExternalUrl(u), true, u);
   for (const u of ['https://user:pass@github.com/alexmanchez/fantasy-live/releases', 'https://user@github.com/alexmanchez/fantasy-live/releases', 'https://example.com/', 'https://www.espn.com/nfl/game/_/gameId/1', 'https://kalshi.com/markets/kxnflgame',

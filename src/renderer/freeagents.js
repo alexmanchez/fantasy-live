@@ -159,10 +159,12 @@ export function renderFA() {
   let left = st.all || q ? Infinity : CUT;
   const take = arr => { const out = arr.slice(0, Math.max(0, left)); left -= out.length; return out; };
   const startV = take(start), restV = take(rest), hidden = total - startV.length - restV.length;
-  const vis = [...startV, ...restV, ...(st.played ? over : [])];
+  // players whose game has started are folded away unless asked for; the Buy low filter lists them too (it is about the last weeks, not this game)
+  const showOver = st.played || st.bl;
+  const vis = [...startV, ...restV, ...(showOver ? over : [])];
   const max = Math.max(10, ...vis.map(x => Math.max(x.best || 0, band(x) && band(x).p90 != null ? band(x).p90 : 0))) * 1.05;
   // T8: a column is shown only when some row in view has a value in it; the note under the bar says which are hidden
-  const inView = [...vis, ...(st.played ? [] : over)];
+  const inView = [...vis, ...(showOver ? [] : over)];
   const has = colsWithData(inView, { rg: x => { const b = band(x); return b && b.p10 != null && b.p90 != null ? 1 : null; }, up: x => (mine && x.up ? 1 : null), espn: x => x.espn, dis: x => (x.dis ? x.dis.d : null), xp: x => xpExp(x.ep), avg: x => x.avg, own: x => x.own });
   const HIDN = { rg: 'Range', up: 'Vs my starter', espn: 'ESPN', dis: 'Mkt vs ESPN', xp: 'Workload', avg: 'Avg', own: 'Rost' };
   const hidden0 = Object.keys(HIDN).filter(k => !has[k] && (k !== 'up' || mine));
@@ -191,7 +193,7 @@ export function renderFA() {
     if (rest.length && restV.length) body.push(grp('', start.length ? 'Bench depth' : 'Bench depth: nobody available beats your starters', rest.length), ...restV.map(row));
   } else body.push(...restV.map(row));
   if (hidden > 0) body.push(`<tr class="fa-more"><td colspan="${cols}">Showing ${startV.length + restV.length} of ${total}. <button data-faall="1">Show all ${total}</button></td></tr>`);
-  if (over.length) body.push(grp('', 'Game started, played or on bye', over.length, ` <button class="fa-tg" data-faplayed="1"${PR(st.played)}>${st.played ? 'Hide' : 'Show'}</button>`), ...(st.played ? over.map(row) : []));
+  if (over.length) body.push(grp('', 'Game started, played or on bye', over.length, ` <button class="fa-tg" data-faplayed="1"${PR(showOver)}>${showOver ? 'Hide' : 'Show'}</button>`), ...(showOver ? over.map(row) : []));
 
   const seg = p => `<button class="seg${st.pos === p ? ' on' : ''}" data-fapos="${p}"${SEG(st.pos === p)}>${p === 'ALL' ? 'Best adds' : p}</button>`;
   const nMk = rows.filter(x => x.src === 'market').length, nMd = dsts.filter(x => x.src === 'model').length;
@@ -244,7 +246,7 @@ export function initFreeAgents() {
     const s = e.target.closest('[data-fasort]'); if (s) { st.sort = st.sort === s.dataset.fasort ? null : s.dataset.fasort; return safe(); }
     if (e.target.closest('[data-faavail]')) { st.avail = !st.avail; return safe(); }
     if (e.target.closest('[data-faall]')) { st.all = true; return safe(); }
-    if (e.target.closest('[data-faplayed]')) { st.played = !st.played; return safe(); }
+    if (e.target.closest('[data-faplayed]')) { if (st.bl) { st.bl = false; st.played = false; } else st.played = !st.played; return safe(); }
     const r = e.target.closest('[data-fa]'); if (r) { const id = Number(r.dataset.fa); setFaSel(id); window.fl.faopen(id); setSelPlayer(id); setView('players'); }
   });
   el.addEventListener('input', e => { if (e.target.id === 'faQ') { st.q = e.target.value; safe(); } });

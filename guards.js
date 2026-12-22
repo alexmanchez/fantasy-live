@@ -16,8 +16,8 @@ const httpsUrl = u => {
 const LOGIN_DOMAINS = ['espn.com', 'go.com', 'disney.com', 'disneyplus.com'];
 const okLoginUrl = u => { const x = httpsUrl(u); return !!x && hostIn(x.hostname, LOGIN_DOMAINS); };
 
-// Links handed to the system browser (IPC `open`, window.open): the only link the app opens is its own GitHub releases page (the
-// "New version" notice), so only that page and the pages under it pass (SR-10). The path is compared after the URL parser has
+// Links handed to the system browser (IPC `open`, window.open): the app opens its own GitHub releases page (the
+// "New version" notice) and the pages under it (SR-10), and a prop line's page on Kalshi or Polymarket (marketPage below). The path is compared after the URL parser has
 // resolved dot segments ("releases/../../x" is "/x"), and an encoded slash or backslash, which a server may decode later, is refused.
 const RELEASES_PATH = `/${REPO}/releases`;
 const releasePage = u => {
@@ -25,7 +25,18 @@ const releasePage = u => {
   if (!x || x.hostname !== 'github.com' || /%2f|%5c|\\/i.test(String(u))) return null;
   return x.pathname === RELEASES_PATH || x.pathname.startsWith(RELEASES_PATH + '/') ? x.href : null;
 };
-const okExternalUrl = u => !!releasePage(u);
+// The other links: a prop line's own page on its venue (src/renderer/venuelink.js writes them), in exactly the two shapes that module
+// produces and nothing else on those sites: kalshi.com/markets/<series>/<series>-<event> and polymarket.com/event/nfl-<game slug>.
+const KALSHI_PAGE = /^\/markets\/(kx[a-z0-9]+)\/\1-[a-z0-9]+(\.[a-z0-9]+)*$/, PM_PAGE = /^\/event\/nfl(-[a-z0-9]+)+$/;
+const marketPage = u => {
+  const x = httpsUrl(u);
+  if (!x || x.search || x.hash || x.href.length > 200) return null;
+  if (x.hostname === 'kalshi.com') return KALSHI_PAGE.test(x.pathname) ? x.href : null;
+  if (x.hostname === 'polymarket.com') return PM_PAGE.test(x.pathname) ? x.href : null;
+  return null;
+};
+const externalPage = u => releasePage(u) || marketPage(u);
+const okExternalUrl = u => !!externalPage(u);
 
 // A fantasy team's uploaded logo. ESPN serves it only to a signed-in member (401 otherwise) and the page's image request carries no
 // cookies (a cross-site request from the app's file: page), so main.js adds the sign-in cookies to exactly these requests.
@@ -72,4 +83,4 @@ const posInt = v => { const n = typeof v === 'string' && /^\d{1,12}$/.test(v) ? 
 const intId = v => { const n = typeof v === 'string' && /^-?\d{1,12}$/.test(v) ? Number(v) : v; return typeof n === 'number' && Number.isSafeInteger(n) && n !== 0 && Math.abs(n) < 1e12 ? n : null; };
 const okKey = v => (typeof v === 'string' || typeof v === 'number') && /^[A-Za-z0-9_-]{1,40}$/.test(String(v)) ? String(v) : null;
 
-module.exports = { okLoginUrl, okExternalUrl, releasePage, okTeamLogoUrl, teamLogo, hexColor, espnCookieDomain, okIpcSender, LOGO_FILTER, appPageGuard, okTicker, posInt, intId, okKey, LOGIN_DOMAINS, RELEASES_PATH };
+module.exports = { okLoginUrl, okExternalUrl, releasePage, marketPage, externalPage, okTeamLogoUrl, teamLogo, hexColor, espnCookieDomain, okIpcSender, LOGO_FILTER, appPageGuard, okTicker, posInt, intId, okKey, LOGIN_DOMAINS, RELEASES_PATH };
