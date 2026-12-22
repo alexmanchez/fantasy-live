@@ -297,11 +297,13 @@ function marks(c, los, fd) {
   if (S.persp) c.restore();
 }
 // Drive trail: one bar per play, styled by play type (see the key under the field).
-//   run = solid · pass = dashed · penalty = yellow dots · kick/punt = thin white dots · loss/sack = red · score = gold · incomplete = ring
+//   run = solid white · pass = dashed sky blue · penalty = yellow dots · kick/punt = thin white dots · loss/sack = red · score = gold · incomplete = ring
+//   The colours are fixed (never the team's jersey: a black or dark green one vanished on the turf) and match the key (`.gckey` in styles.css).
+const TRAIL = { run: '#ffffff', pass: '#6fd8ff' };
 function trail(c, st, D, n, K) {
   st.hits = [];
   if (!D || !D.plays) return;
-  const col = K[D.away ? 0 : 1].j, lanes = S.persp ? [.895, .94, .985] : [.89, .935, .98];
+  const lanes = S.persp ? [.895, .94, .985] : [.89, .935, .98];
   const first = D.plays.find(pl => kind(pl) !== 'kick'), start = first ? first.s : D.plays.length ? D.plays[D.plays.length - 1].e : D.start;
   if (start != null && (first || n >= D.plays.length)) { if (S.low) { const d = P(start, 0), e = P(start, 1); c.fillStyle = 'rgba(255,255,255,.7)'; for (let y = q(d.y); y < e.y; y += 2 * U) c.fillRect(q(d.x), y, U, U); } else { c.setLineDash([7, 7]); vline(c, start, 2, 'rgba(255,255,255,.75)'); c.setLineDash([]); } }
   for (let i = 0; i < n && i < D.plays.length; i++) {
@@ -309,7 +311,7 @@ function trail(c, st, D, n, K) {
     if (k === 'kick' || k === 'none') continue;
     const a = P(Math.min(pl.s, e), v), b = P(Math.max(pl.s, e), v), zero = Math.abs(e - pl.s) < .5;
     const loss = (D.away ? e - pl.s : pl.s - e) < -.5 && k !== 'punt' && k !== 'fg';
-    const fill = pl.sc ? '#f5c542' : k === 'pen' ? '#ffd400' : k === 'int' || loss ? '#ff4d4d' : k === 'punt' || k === 'fg' ? '#ffffff' : col;
+    const fill = pl.sc ? '#f5c542' : k === 'pen' ? '#ffd400' : k === 'int' || loss ? '#ff4d4d' : k === 'punt' || k === 'fg' ? '#ffffff' : k === 'pass' ? TRAIL.pass : TRAIL.run;
     const dash = k === 'pass' || k === 'int' ? [11, 7] : k === 'pen' ? [1, 9] : k === 'punt' || k === 'fg' ? [1, 7] : null, thin = k === 'punt' || k === 'fg';
     if (S.low) {
       const x0 = q(a.x), w = Math.max(U, q(b.x) - x0), y = q(a.y);
@@ -318,8 +320,8 @@ function trail(c, st, D, n, K) {
       else { const on = k === 'pass' || k === 'int' ? 2 : 1, per = k === 'pass' || k === 'int' ? 3 : 2; for (let i2 = 0; i2 * U < w - .01; i2++) if (i2 % per < on) c.fillRect(x0 + i2 * U, y, U, U); }
     } else if (zero) { c.beginPath(); c.arc(a.x, a.y, 4.2, 0, 7); c.fillStyle = 'rgba(0,0,0,.6)'; c.fill(); c.strokeStyle = k === 'pen' ? '#ffd400' : 'rgba(255,255,255,.9)'; c.lineWidth = 2.2; c.stroke(); }
     else {
-      c.lineCap = 'round'; c.beginPath(); c.moveTo(a.x, a.y); c.lineTo(b.x, b.y); c.strokeStyle = 'rgba(0,0,0,.62)'; c.lineWidth = 12; c.stroke();
-      c.lineCap = dash && dash[0] > 1 ? 'butt' : 'round'; if (dash) c.setLineDash(dash); c.strokeStyle = fill; c.lineWidth = thin ? 4 : 6.5; c.stroke(); c.setLineDash([]); c.lineCap = 'butt';
+      c.lineCap = 'round'; c.beginPath(); c.moveTo(a.x, a.y); c.lineTo(b.x, b.y); c.strokeStyle = 'rgba(0,0,0,.7)'; c.lineWidth = 13; c.stroke();
+      c.lineCap = dash && dash[0] > 1 ? 'butt' : 'round'; if (dash) c.setLineDash(dash); c.strokeStyle = fill; c.lineWidth = thin ? 4 : 7; c.stroke(); c.setLineDash([]); c.lineCap = 'butt';
       if (k === 'int') { const x = dirEnd(D, pl, a, b); c.strokeStyle = '#ff4d4d'; c.lineWidth = 2.6; c.beginPath(); c.moveTo(x - 5, a.y - 5); c.lineTo(x + 5, a.y + 5); c.moveTo(x + 5, a.y - 5); c.lineTo(x - 5, a.y + 5); c.stroke(); }
     }
     st.hits.push({ x0: a.x - 7, x1: b.x + 7, y: a.y, i, tip: (pl.dd ? pl.dd + ' — ' : '') + pl.t });
