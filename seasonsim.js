@@ -525,5 +525,17 @@ function weeklyParse(r, season, sp) {
   }
   return v;
 }
+// The weeks after this one, up to `last`, for which the answer holds no projection of any player: main.js asks for those one by one
+// (`scoringPeriodId=<week>`), because a private league answered the request above with this week only, whatever stat ids it named.
+function weeklyMissing(v, sp, last = NFL_WEEKS) {
+  const have = new Set(); for (const m of Object.values(v || {})) for (const w of Object.keys(m)) have.add(Number(w));
+  const out = []; for (let w = (Number(sp) || 0) + 1; w <= Math.min(NFL_WEEKS, Number(last) || NFL_WEEKS); w++) if (!have.has(w)) out.push(w);
+  return out;
+}
+// One week's answer folded into the rest: only that week's entry of each player, never over a number already there.
+function weeklyMerge(v, more, week) {
+  for (const [id, m] of Object.entries(more || {})) if (typeof m[week] === 'number') { v[id] = v[id] || {}; if (v[id][week] == null) v[id][week] = m[week]; }
+  return v;
+}
 
-module.exports = { ASSUMPTIONS, simulate, liveStandings, logRows, breakdown, slotPlan, lineupSum, bracketOrder, hasSchedule, weeklyFilter, weeklyParse, roundName, capPeriod, roundOf, phi, BRK, CNT };
+module.exports = { ASSUMPTIONS, simulate, liveStandings, logRows, breakdown, slotPlan, lineupSum, bracketOrder, hasSchedule, weeklyFilter, weeklyParse, weeklyMissing, weeklyMerge, roundName, capPeriod, roundOf, phi, BRK, CNT };

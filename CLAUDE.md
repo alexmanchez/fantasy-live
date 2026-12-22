@@ -155,7 +155,7 @@ Main process (repo root):
 - `seasonsim.js` — season Monte Carlo (any playoff size or none, ties, divisions: winners seeded first, multi-week matchups and rounds from
   `scheduleSettings.matchupPeriods`, real playoff results and scores once played, a complete season after the final), week-in-progress standings,
   game-log rows, K and D/ST breakdowns. Each week still to come is scored from ESPN's projection for that week (`weekly`, fetched by
-  `weeklyProj` in main.js: kona_player_info with `filterIds` of the rostered players, every 10 min), else the rest-of-season figure per game.
+  `weeklyProj` in main.js: kona_player_info with `filterIds` of the rostered players, every 10 min; the weeks that answer leaves out are asked for one by one with `scoringPeriodId=<week>`, at most 3 a run, and the log line says how many players each brought), else the rest-of-season figure per game.
   A standings row carries the average record (`projW`, shown to one decimal, never rounded to a whole record) and `now` (chance to win this
   week's matchup, playoff odds with a win / with a loss) and `sure` (which of po / bye / fin / champ are settled: the Season tab prints an
   unsettled 0 or 1 as <1% / >99%, `boards.js` `simPct`). Past `status.finalScoringPeriod` ESPN's period is capped (`capPeriod`; `snap.seasonOver`,
