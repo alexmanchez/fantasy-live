@@ -547,3 +547,19 @@ test('AC-04: a row lists the odds that are settled (sure); everything else may o
   for (const id of [2, 4, 7]) { assert.strictEqual(by(id).champ, 0); assert.ok(by(id).sure.includes('champ') && by(id).sure.includes('fin')); }
   assert.ok(Z.standings.every(r => r.sure.includes('po') && r.sure.includes('bye')), 'postseason seeds are real');
 });
+
+test('weekly projections: the weeks an answer leaves out are found and folded in one by one', () => {
+  const v = { 7: { 15: 10 }, 9: { 15: 4, 16: 6 } };
+  assert.deepStrictEqual(SIM.weeklyMissing(v, 15, 17), [17], 'week 16 is there for one player, 17 for none');
+  assert.deepStrictEqual(SIM.weeklyMissing({ 7: { 15: 10 } }, 15, 17), [16, 17]);
+  assert.deepStrictEqual(SIM.weeklyMissing({ 7: { 15: 10 } }, 15), [16, 17, 18], 'to the end of the NFL season without a last week');
+  assert.deepStrictEqual(SIM.weeklyMissing({ 7: { 17: 1 } }, 17, 17), [], 'nothing after the last week');
+  assert.deepStrictEqual(SIM.weeklyMissing(null, 17, 30), [18], 'never past week 18');
+  // the one-week request names one stat id, and its answer adds only that week, never over a number already there, new players included
+  assert.deepStrictEqual(SIM.weeklyFilter([7], 2026, 16, 16).players.filterStatsForTopScoringPeriodIds.additionalValue, ['11202616']);
+  const more = SIM.weeklyParse({ players: [{ id: 7, player: { id: 7, stats: [{ seasonId: 2026, statSourceId: 1, statSplitTypeId: 1, scoringPeriodId: 16, appliedTotal: 12 }, { seasonId: 2026, statSourceId: 1, statSplitTypeId: 1, scoringPeriodId: 17, appliedTotal: 99 }] } },
+    { id: 9, player: { id: 9, stats: [{ seasonId: 2026, statSourceId: 1, statSplitTypeId: 1, scoringPeriodId: 16, appliedTotal: 1 }] } },
+    { id: 11, player: { id: 11, stats: [{ seasonId: 2026, statSourceId: 1, statSplitTypeId: 1, scoringPeriodId: 16, appliedTotal: 3 }] } }] }, 2026, 16);
+  assert.deepStrictEqual(SIM.weeklyMerge(v, more, 16), { 7: { 15: 10, 16: 12 }, 9: { 15: 4, 16: 6 }, 11: { 16: 3 } });
+  assert.deepStrictEqual(SIM.weeklyMerge({}, null, 16), {});
+});

@@ -646,7 +646,18 @@ async function weeklyProj(B, d) {
     // one rest-of-season figure per game and the bracket showed the same score in every round.
     const r = await getJSON(`${B}?scoringPeriodId=${sp}&view=kona_player_info`, { ...lastH, 'x-fantasy-filter': JSON.stringify(SIM.weeklyFilter(ids, cfg.season, sp)) }, 20000);
     const v = SIM.weeklyParse(r, cfg.season, sp);
-    LOG(`weekly projections: ${Object.keys(v).length} of ${ids.length} players, ${Object.values(v).filter(m => Object.keys(m).some(w => Number(w) > sp)).length} with a week after ${sp}`);
+    // A private league still answered with this week only (the owner's log, 2026-12-21: "0 with a week after 15"). The weeks it left out
+    // are asked for one by one, each as its own scoring period (at most 3 a run, in order, so a refresh costs a handful of requests every
+    // 10 minutes); a week that fails or comes back empty is simply left to the rest-of-season figure.
+    const last = Math.min(18, Number(d.status && d.status.finalScoringPeriod) || 18), miss = SIM.weeklyMissing(v, sp, last), got = [];
+    for (const w of miss.slice(0, 3)) {
+      try {
+        const rw = await getJSON(`${B}?scoringPeriodId=${w}&view=kona_player_info`, { ...lastH, 'x-fantasy-filter': JSON.stringify(SIM.weeklyFilter(ids, cfg.season, w, w)) }, 20000);
+        const mw = SIM.weeklyParse(rw, cfg.season, w), n = Object.values(mw).filter(m => typeof m[w] === 'number').length;
+        SIM.weeklyMerge(v, mw, w); got.push(`${w}:${n}`);
+      } catch (e) { got.push(`${w}:err`); }
+    }
+    LOG(`weekly projections: ${Object.keys(v).length} of ${ids.length} players, ${Object.values(v).filter(m => Object.keys(m).some(w => Number(w) > sp)).length} with a week after ${sp}${miss.length ? `; asked week by week (week:players) ${got.join(' ')}` : ''}`);
     weeklyC = { key, t: Date.now(), v };
     return v;
   } catch (e) {
