@@ -245,7 +245,7 @@ function world(now) {
 
 // Loads main.js like test/main-snapshot.test.js (electron mocked, fetch stubbed), runs every loop and queue until the world has reached
 // the snapshot, and returns it. The test-only exports are appended to the source as in the other main-process tests.
-async function buildFull(tweak) {
+async function buildFull(tweak, after) {
   const now = Date.now(), W = world(now);
   if (tweak) tweak(W);   // a test's edit of the raw answers (test/main-guards.test.js)
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'fl-world-'));
@@ -269,13 +269,13 @@ async function buildFull(tweak) {
     if (/ffverse\/ffopportunity\/releases\/download/.test(url)) return ok(W.epCsv());
     if (/\/summary\?event=401990001/.test(url)) return ok(W.summary);
     if (/\/summary\?event=401990004/.test(url)) return ok(W.summary4);
-    if (/espn\.com\/apis\/site\/v2\/sports\/football\/nfl\/scoreboard/.test(url)) return ok(W.scoreboard());
+    if (/espn\.com\/apis\/site\/v2\/sports\/football\/nfl\/scoreboard/.test(url)) return ok(W.scoreboard(url));
     if (/kalshi\.com/.test(url)) { const v = W.kalshi(url); return v ? ok(v) : nf; }
     if (/gamma-api\.polymarket\.com/.test(url)) return ok(W.pm(url));
     if (/lm-api-reads/.test(url)) {
       if (/proTeamSchedules/.test(url)) return ok({ settings: { proTeams: W.proTeams } });
       if (/view=kona_player_info/.test(url)) return ok({ players: W.faPlayers });
-      if (/scoringPeriodId=\d+&view=mScoreboard/.test(url)) return ok(W.score());
+      if (/scoringPeriodId=\d+&view=mScoreboard/.test(url)) return ok(W.score(url));
       if (/view=mMatchup&/.test(url)) return ok(W.season);
       if (/view=mStatus&view=mSettings&view=mTeam/.test(url)) return ok(W.status);
     }
@@ -321,6 +321,8 @@ module.exports = { buildSnapshot, kickAll, checkUpdate, loadWeather, loadEp, LOO
       !s.fa.dst.some(d => d.model && d.model.src === 'spread/total') || !s.fa.rows.some(r => r.src === 'partial') || !s.games.some(g => g.pm === null) ||
       !s.me.bn.some(p => p.liveModel && p.liveModel.oppSrc === 'market')); i++) await settle(1);
     await settle(3);
+    // a test's own steps on the running app (test/week-view.test.js): it returns the snapshot it wants
+    if (after) s = await after({ M, handlers, W, settle: async n => { await settle(n); return s; } });
     return JSON.parse(JSON.stringify(s));   // what the renderer receives (the app sends one JSON string): undefined fields drop out
   } finally { M.stop(); globalThis.fetch = origFetch; fs.rmSync(userData, { recursive: true, force: true }); }
 }
@@ -332,4 +334,4 @@ function keyPaths(v, pre = '', out = new Set()) {
   return out;
 }
 
-module.exports = { world, buildFull, keyPaths, LETTERS };
+module.exports = { world, buildFull, keyPaths, LETTERS, SP };

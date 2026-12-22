@@ -62,6 +62,13 @@ Main process (repo root):
   is added to a game's ring once (`ringSeen`), so an old touchdown never comes back as new. A change (gain or loss) whose play text has not
   arrived yet waits 90 s for it (`feedSettle`) before it is called a stat correction; a row that becomes a touchdown then carries `st` and
   is celebrated once. Teams on a playoff bye have no feed rows; tested by `test/feed.test.js`, `test/smoke/feed-r3.test.js`.
+  The week switcher (IPC `week`, `viewWeek`, `weekView`, `seasonsim.js` `viewPeriod`): the button beside the header's week looks at the
+  fantasy week after ESPN's current one and back (`snap.weekNav = { cur, next }`, `snap.ahead`, never saved, cleared once ESPN is on that
+  week). `stCache.v` is then that week, as `capPeriod` does for a finished season, so the scores (asked for with `view=mRoster`: the
+  schedule carries no lineups for a week that has not begun), the free agents and the NFL scoreboard (`scoreboard?seasontype=2&week=N`)
+  follow; `stCache.real` stays ESPN's own. A week ahead nothing is scored (`act` 0), a missing projection comes from `weeklyC`, the feed,
+  feed.json and the season simulation's live matchups stay the current week's, and a team without a matchup yet (a playoff round not
+  set) travels alone like a bye (`snap.tbd`). `test/week-view.test.js`, `test/smoke/week.test.js`.
 - `net.js` — request scheduler behind `getJSON`: per-host concurrency caps, exponential backoff on 429/503 (honours Retry-After),
   in-flight de-duplication, timeout (per attempt), one quick retry of a connection failure or timeout (never of an HTTP answer), and the
   cause code on every error. A 4xx answer other than 429 (a 404 for a prop series not listed yet) proves the host is up: it is counted apart
@@ -163,7 +170,7 @@ Main process (repo root):
   live scores from the live matchups in either team order, with or without ESPN's winners-bracket tier, and logs one count-only line
   ("season: playoff period …") when a bracket game finds none. During the playoffs the Season tab shows "Your path" (`boards.js` `playoffPath`)
   and the bracket above the standings; the trophy only once the final is played. Pure, tested by `test/season.test.js`, `test/main-season.test.js`.
-- `preload.js` — exposes `window.fl` (onData, refresh, focus, login, logout, getCfg, setCfg, player, gamelog, faopen, faview, mhist, history, projhist, drive, gstats, fullscreen, open).
+- `preload.js` — exposes `window.fl` (onData, refresh, week, focus, login, logout, getCfg, setCfg, player, gamelog, faopen, faview, mhist, history, projhist, drive, gstats, fullscreen, open).
   `faopen(id | null)` opens / closes a free agent's page (`snap.faPlayer`); `faview()` says the Free agents tab or such a page is on screen
   (sent when it comes up and once a minute while it stays up).
   `getCfg` never returns cookies; `setCfg` takes a partial patch and validates it. Every id or URL argument is validated in the main process (`guards.js`).

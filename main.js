@@ -37,6 +37,9 @@ const LEGACY_LEAGUE = 1330096;
 let cfg = { ...DEF };
 let win = null, loginWin = null, timer = null, busy = false, again = false, prevSnap = null, seq = 0, epoch = 0;
 let proMap = null, proSp = null, stCache = null, lastH = null;
+// The week switcher (IPC `week`): the fantasy week the user asked to look at, when it is the one after ESPN's current week; null = ESPN's
+// own week. Never saved: a restart is back on the current week, and it clears itself once ESPN has moved on to that week (weekView).
+let viewWeek = null;
 let scoreC = null, nflC = null, kalC = null, fantasyErr = null, curSwid = null, lastCk = { s2: '', swid: '' }, seasonTried = 0;
 const lastAct = {}; const feed = []; let focusTid = null; let scoreW = null; const sxById = {}, eligById = {}, actById = {};
 // player id -> ESPN game id of the live game in which the market prices nothing more for him (mktproj.marketDone); rebuilt every tick from
@@ -311,7 +314,8 @@ async function nflJSON(path, ms, prio) {
   }
 }
 async function loadNFL() {
-  const d = await nflJSON('scoreboard', T_NFL, 1);
+  // the week switcher: the scoreboard of the week looked at (fantasy weeks 1 to 18 are the NFL's regular-season weeks)
+  const d = await nflJSON(stCache && stCache.ahead ? `scoreboard?seasontype=2&week=${stCache.v.scoringPeriodId}` : 'scoreboard', T_NFL, 1);
   return (d.events || []).map(e => {
     const c = e.competitions[0], st = e.status || c.status, s = c.situation || {};
     const h = c.competitors.find(x => x.homeAway === 'home'), a = c.competitors.find(x => x.homeAway === 'away');
@@ -777,6 +781,17 @@ async function marketHistory(g) {
 const espnHeaders = ck => ({ Cookie: `espn_s2=${ck.s2}; SWID=${ck.swid}`, 'x-fantasy-source': 'kona', 'x-fantasy-platform': 'kona-PROD' });
 const espnBase = () => `https://lm-api-reads.fantasy.espn.com/apis/v3/games/ffl/seasons/${cfg.season}`;
 const incomplete = () => Object.assign(new Error('ESPN returned incomplete data'), { incomplete: true });
+// The league as every reader sees it (stCache.v): ESPN's own week (`real`), or with the week switcher on the week after it, the same
+// way capPeriod moves a finished season back to its last week. `next` is the week the switcher can offer (null: none), `ahead` says the
+// league is being looked at a week ahead: the scores, the free agents and the NFL scoreboard are then asked for that week.
+function weekView(c) {
+  const nx = c.over ? null : SIM.viewPeriod(c.real, c.real.scoringPeriodId + 1);
+  const p = viewWeek != null && nx && nx.sp === viewWeek ? nx : null;
+  if (!p) viewWeek = null;
+  c.next = nx ? nx.sp : null; c.ahead = !!p;
+  c.v = p ? { ...c.real, scoringPeriodId: p.sp, status: { ...c.real.status, currentMatchupPeriod: p.mp } } : c.real;
+  return c;
+}
 async function fetchFantasyMeta(ck) {
   const ep = epoch, H = espnHeaders(ck), G = espnBase(), B = `${G}/segments/0/leagues/${cfg.leagueId}`;
   const v = await getJSON(`${B}?view=mStatus&view=mSettings&view=mTeam`, H, T_META, 1);
@@ -785,8 +800,8 @@ async function fetchFantasyMeta(ck) {
   // AL-01: past the league's last week (week 18, the off-season, a past season) every reader of the league uses its final week and the
   // matchup period that holds it, so the last game shows its real final score; `over` says the season is over (snap.seasonOver).
   const P = SIM.capPeriod(v), vv = P.over ? { ...v, scoringPeriodId: P.sp, status: { ...v.status, currentMatchupPeriod: P.mp } } : v;
-  lastH = H; stCache = { t: Date.now(), v: vv, over: P.over }; noteLeagueOk();
-  const sp = vv.scoringPeriodId;
+  lastH = H; stCache = weekView({ t: Date.now(), real: vv, over: P.over }); noteLeagueOk();
+  const sp = stCache.v.scoringPeriodId;
   if (!proMap || proSp !== sp) {
     try {
       const ps = await getJSON(`${G}?view=proTeamSchedules_wl`, H, T_META, 1);
@@ -801,12 +816,15 @@ async function fetchFantasyScore(ck) {
   const ep = epoch;
   if (!stCache) await fetchFantasyMeta(ck);
   if (ep !== epoch || !stCache) return;
-  const sp = stCache.v.scoringPeriodId;
-  const d = await getJSON(`${espnBase()}/segments/0/leagues/${cfg.leagueId}?scoringPeriodId=${sp}&view=mScoreboard&view=mMatchupScore`, espnHeaders(ck), T_SCORE, 1);
-  if (ep !== epoch) return;
-  const mp = (stCache.v.status && stCache.v.status.currentMatchupPeriod) || sp, inPeriod = x => (x && Array.isArray(x.schedule) ? x.schedule : []).some(m => m.matchupPeriodId === mp);
-  if (!d || !Array.isArray(d.schedule) || (!inPeriod(d) && scoreC && inPeriod(scoreC.d))) throw incomplete();
-  scoreC = { t: Date.now(), sp, st: stCache.v, d, over: !!stCache.over };
+  // A week ahead (the week switcher) ESPN's schedule carries no lineups yet (they come with the current scoring period only), so the
+  // teams' rosters are asked for with it (mRoster: the lineup as it is set now, with that week's projections).
+  const st = stCache.v, sp = st.scoringPeriodId, ahead = !!stCache.ahead;
+  const d = await getJSON(`${espnBase()}/segments/0/leagues/${cfg.leagueId}?scoringPeriodId=${sp}&view=mScoreboard&view=mMatchupScore${ahead ? '&view=mRoster' : ''}`, espnHeaders(ck), T_SCORE, 1);
+  if (ep !== epoch || !stCache) return;
+  if (stCache.v.scoringPeriodId !== sp) { LOOPS.score.rerun = true; return; }   // the week was switched while this was on its way: ask again for the week now wanted
+  const mp = (st.status && st.status.currentMatchupPeriod) || sp, inPeriod = x => (x && Array.isArray(x.schedule) ? x.schedule : []).some(m => m.matchupPeriodId === mp);
+  if (!d || !Array.isArray(d.schedule) || (!ahead && !inPeriod(d) && scoreC && inPeriod(scoreC.d))) throw incomplete();
+  scoreC = { t: Date.now(), sp, st, d, over: !!stCache.over, ahead };
 }
 // ---------- free agents ----------
 // faC: { t, sp, rows } the available skill players and kickers (best projected first, per position) plus every D/ST, parsed by freeagents.js.
@@ -1007,6 +1025,11 @@ function assembleFantasy(raw, ck, nflByAb) {
   const dd = st.draftDetail, dAt = st.settings && st.settings.draftSettings && Number(st.settings.draftSettings.date);
   const predraft = dd && dd.drafted === false ? { at: dAt > 0 ? dAt : null } : null;
   const now = Date.now();
+  // The week switcher (raw.ahead): the week after ESPN's current one. Nothing has been scored in it (a player's points are 0, never the
+  // current week's `appliedStatTotal`), the lineups are the teams' rosters as they are set now (d.teams, mRoster) when the schedule
+  // carries none, and a projection the roster lacks comes from the weekly projections the season simulation already reads.
+  const ahead = !!raw.ahead, rosterOf = {}, wkProj = ahead && weeklyC ? weeklyC.v : null;
+  if (ahead) for (const t of Array.isArray(d.teams) ? d.teams : []) if (t && t.roster && Array.isArray(t.roster.entries)) rosterOf[t.id] = t.roster.entries;
 
   const gameOf = proId => proGame(proId, nflByAb, sp, now);
   const pick = MP.pickStats;
@@ -1019,8 +1042,9 @@ function assembleFantasy(raw, ck, nflByAb) {
     const pe = e.playerPoolEntry || {}, p = pe.player || {}, s = p.stats || [];
     const a = s.find(x => x.scoringPeriodId === sp && x.statSourceId === 0);
     const pr = s.find(x => x.scoringPeriodId === sp && x.statSourceId === 1);
-    const act = a ? a.appliedTotal : (pe.appliedStatTotal || 0);
-    const proj = pr ? pr.appliedTotal : 0;
+    const act = a ? a.appliedTotal : ahead ? 0 : (pe.appliedStatTotal || 0);
+    const wp = !pr && wkProj && wkProj[p.id] ? wkProj[p.id][sp] : null;
+    const proj = pr ? pr.appliedTotal : typeof wp === 'number' ? wp : 0;
     const g = gameOf(p.proTeamId);
     const out = ['OUT', 'INJURY_RESERVE', 'SUSPENSION'].includes(p.injuryStatus);
     // the one projection rule (liveproj.js); a D/ST in progress uses the live D/ST model
@@ -1037,13 +1061,14 @@ function assembleFantasy(raw, ck, nflByAb) {
   };
   const side = s => {
     if (!s) return null;
-    const ents = (s.rosterForCurrentScoringPeriod || s.rosterForMatchupPeriod || {}).entries || [];
+    const own = (s.rosterForCurrentScoringPeriod || s.rosterForMatchupPeriod || {}).entries || [];
+    const ents = own.length || !ahead ? own : rosterOf[s.teamId] || [];
     const P = ents.map(pl), S = P.filter(x => x.slot !== 20 && x.slot !== 21);
     const sum = k => S.reduce((a, x) => a + x[k], 0);
     // starting slots the league has and this lineup leaves empty (ESPN sends no entry for an empty slot; MC-04)
     const empty = [];
     for (const k of startSlots) { const n = Number(lc[k]) - S.filter(x => x.slot === k).length; for (let i = 0; i < n; i++) empty.push({ slot: k, slotName: FA.slotName(k) }); }
-    return { id: s.teamId, P, S, bn: P.filter(x => x.slot === 20), empty, act: s.totalPointsLive != null ? s.totalPointsLive : sum('act'), sumAct: sum('act'), live: 0, espnProj: s.totalProjectedPointsLive, winProb: s.winProbability,
+    return { id: s.teamId, P, S, bn: P.filter(x => x.slot === 20), empty, act: s.totalPointsLive != null && !ahead ? s.totalPointsLive : sum('act'), sumAct: sum('act'), live: 0, espnProj: s.totalProjectedPointsLive, winProb: s.winProbability,
       varr: S.reduce((a, x) => a + LP.playerSd(x) ** 2, 0),   // liveproj.playerSd: shrinks with the clock (AS-02), a live D/ST from its model (AS-05)
       leftN: S.filter(x => x.g.state === 'PRE').length, liveN: S.filter(x => x.g.state === 'LIVE').length, doneN: S.filter(x => x.g.state === 'FINAL' || x.g.state === 'BYE').length };
   };
@@ -1064,8 +1089,14 @@ function assembleFantasy(raw, ck, nflByAb) {
     if (h && a) { sd = Math.sqrt(h.varr + a.varr); const diff = h.live - a.live; wp = sd < 1e-3 ? (diff > 0 ? 1 : diff < 0 ? 0 : 0.5) : phi(diff / sd); }
     return { h, a, wp, sd, tier: m.playoffTierType };
   });
+  // A week ahead my team may have no matchup yet (ESPN sets a playoff round once the round before it is final): my roster still
+  // travels, alone, like a team on a bye, and `tbd` says the opponent is not known yet.
+  let tbd = false;
+  if (ahead && myId != null && !ms.some(m => (m.h && m.h.id === myId) || (m.a && m.a.id === myId)) && rosterOf[myId]) {
+    const h = side({ teamId: myId }); h.live = LP.teamLive(h.S, h.act); ms.push({ h, a: null, wp: 0.5, sd: 0 }); tbd = true;
+  }
   // playoffTeamCount 0 is a league without playoffs (only a missing count defaults to 6)
-  return { sp, mp, mpWeeks, restN, teams, myId, owned: !pk && owned.length > 1 ? owned : null, ltype, predraft, ms: ltype || predraft ? [] : ms, over: !!raw.over, regN: ss.matchupPeriodCount, playoff: typeof ss.playoffTeamCount === 'number' ? ss.playoffTeamCount : 6, leagueName: (st.settings && st.settings.name) || '' };
+  return { sp, mp, mpWeeks, restN, teams, myId, owned: !pk && owned.length > 1 ? owned : null, ltype, predraft, ms: ltype || predraft ? [] : ms, over: !!raw.over, ahead, tbd, regN: ss.matchupPeriodCount, playoff: typeof ss.playoffTeamCount === 'number' ? ss.playoffTeamCount : 6, leagueName: (st.settings && st.settings.name) || '' };
 }
 
 // ---------- point-change feed: the play behind a change ----------
@@ -1704,7 +1735,7 @@ function sweepCaches() {
 function resetLeagueData(why) {
   epoch++;
   if (loopsOn) epLoop(5000);   // another season has its own expected-points file (the same season makes no request)
-  stCache = null; proMap = null; proSp = null; seasonCache = null; weeklyC = null; scoreC = null; lastH = null; fantasyErr = null; faC = null; faView = null; faErr = null; faCtx = null; faOpenId = null;
+  stCache = null; viewWeek = null; proMap = null; proSp = null; seasonCache = null; weeklyC = null; scoreC = null; lastH = null; fantasyErr = null; faC = null; faView = null; faErr = null; faCtx = null; faOpenId = null;
   for (const k in espnBad) delete espnBad[k];
   feed.length = 0; feedPend.length = 0; feedWeek = null; feedPrimed = false; focusTid = null; prevSnap = null;
   for (const o of [lastAct, histMem, logCache, sxById, eligById, actById, projMem, projRb]) for (const k in o) delete o[k];
@@ -1916,6 +1947,11 @@ async function buildSnapshot() {
     // AL-01: ESPN is past the league's last week (the matchup shown is the last real one, with its final score). TB-03 / DC-07: the
     // playoff round of the focused matchup ('Quarterfinal' … 'Championship', 'Consolation'; null in the regular season).
     snap.seasonOver = F.over;
+    // The week switcher: weekNav = { cur: ESPN's current week, next: the week after it that can be looked at } (absent when there is
+    // none: the league's last week, a finished season). ahead: this snapshot shows that next week (snap.week is it); nothing has been
+    // played in it, so it has no point feed and no "if this week plays out". tbd: my matchup of that week is not set yet (byeTeam is my roster).
+    if (stCache && stCache.next != null) snap.weekNav = { cur: stCache.real.scoringPeriodId, next: stCache.next };
+    if (F.ahead) { snap.ahead = true; if (F.tbd) snap.tbd = true; }
     snap.round = my && my.h && my.a ? SIM.roundOf({ mp: F.mp, regN: F.regN, nPO: F.playoff, tier: my.tier && my.tier !== 'NONE' ? my.tier : F.ms.some(m => m.tier === 'WINNERS_BRACKET') ? 'CONSOLATION' : my.tier, pair: [my.h.id, my.a.id], bracket: seasonCache && seasonCache.bracket }) : null;
     if (my && my.h && my.a) {
       const meHome = my.h.id === fid, me = meHome ? my.h : my.a, op = meHome ? my.a : my.h;
@@ -1961,7 +1997,7 @@ async function buildSnapshot() {
     // point-change feed across the whole league
     const realM = F.ms.find(m => m.h && m.a && (m.h.id === F.myId || m.a.id === F.myId));
     const opId = realM ? (realM.h.id === F.myId ? realM.a.id : realM.h.id) : null;
-    if (feedWeek !== F.sp) feedRestore(F.sp);   // per NFL week: a two-week matchup starts each week's player points from zero
+    if (!F.ahead && feedWeek !== F.sp) feedRestore(F.sp);   // per NFL week: a two-week matchup starts each week's player points from zero
     const mOf = {}; for (const m of F.ms) if (m.h && m.a) { mOf[m.h.id] = [m.h, m.a]; mOf[m.a.id] = [m.a, m.h]; }
     // A change seen after a gap in the readings (sleep, outage: more than FEED_GAP_MS between two reads of the scores) or in the first
     // comparison after a restore covers plays nobody watched: it is a catch-up item, with no play guessed and nothing announced.
@@ -1970,7 +2006,8 @@ async function buildSnapshot() {
     feedCatchup = false;
     // A side with no opponent this period (a playoff bye) has no matchup row: its points matter to nobody (MC-09). An item is stamped with
     // the tick's time t0, the time of the win-chance reading (snap.hist) that already holds this change (gameday.js wpMove, AS-03).
-    for (const m of F.ms) for (const sd of [m.h, m.a]) if (sd) for (const p of sd.S) {
+    // (a week looked at ahead has no points yet: the feed, its saved file and the last readings stay those of the current week)
+    if (!F.ahead) for (const m of F.ms) for (const sd of [m.h, m.a]) if (sd) for (const p of sd.S) {
       const prev = lastAct[p.id];
       if (prev != null && feedPrimed && m.h && m.a && Math.abs(p.act - prev) >= 0.05) {
         feedChange(p, p.act - prev, nflByAb[p.g.ab], { tid: sd.id, team: T[sd.id].name, tot: sd.act, oppName: T[mOf[sd.id][1].id].name, oppTot: mOf[sd.id][1].act, mine: sd.id === F.myId, opp: sd.id === opId }, t0, catchup);
@@ -1978,17 +2015,17 @@ async function buildSnapshot() {
       }
       lastAct[p.id] = p.act;
     }
-    feedPrimed = true; feedFirst = false; feedReadAt = readAt;
+    if (!F.ahead) { feedPrimed = true; feedFirst = false; feedReadAt = readAt; }
     if (feed.length > FEED_MAX) feed.length = FEED_MAX;
-    snap.feed = feed;
-    if (Date.now() - feedSaved > 10000) { feedSaved = Date.now(); feedSave(); }
-    const ls = SIM.liveStandings(T, F.ms, seasonCache || { regN: F.regN, cur: F.mp }, seasonCache && Object.fromEntries(seasonCache.standings.map(r => [r.id, r.t || 0])));
+    snap.feed = F.ahead ? [] : feed;
+    if (!F.ahead && Date.now() - feedSaved > 10000) { feedSaved = Date.now(); feedSave(); }
+    const ls = SIM.liveStandings(T, F.ahead ? [] : F.ms, seasonCache || { regN: F.regN, cur: F.mp }, seasonCache && Object.fromEntries(seasonCache.standings.map(r => [r.id, r.t || 0])));
     snap.standings = ls.rows; snap.standingsOff = ls.off;
     snap.playoff = F.playoff;
     if (!F.ltype && !F.predraft && (!seasonCache || Date.now() - seasonCache.t > 120000) && !seasonBusy && Date.now() - seasonTried > 20000) {
       seasonBusy = true; seasonTried = Date.now();
       const ep = epoch;
-      seasonSim(simMarket(F.ms, nfl, kal)).then(v => { if (v && ep === epoch) seasonCache = v; }).catch(e => { if (Date.now() - (failLogged.season || 0) >= 60000) { failLogged.season = Date.now(); LOG('season err', e && e.message); } }).finally(() => { seasonBusy = false; });
+      seasonSim(F.ahead ? null : simMarket(F.ms, nfl, kal)).then(v => { if (v && ep === epoch) seasonCache = v; }).catch(e => { if (Date.now() - (failLogged.season || 0) >= 60000) { failLogged.season = Date.now(); LOG('season err', e && e.message); } }).finally(() => { seasonBusy = false; });
     }
     snap.season = F.ltype || F.predraft ? null : seasonCache;
     snap.bye = !!(F.myId != null && !realM && !F.ltype && !F.predraft);
@@ -2168,6 +2205,7 @@ const NOTE_GAP_MS = 20000, LEAD_GAP_MS = 300000; let noteAt = 0, leadAt = 0;
 function notifyChanges(prev, cur, now = Date.now()) {
   if (!cfg.notify || cur.myId == null || !prev || !cur.me || !prev.me || !Notification.isSupported()) return;
   if (cur.focusId !== cur.myId || prev.focusId !== cur.myId) return;
+  if (cur.ahead || prev.ahead || cur.week !== prev.week) return;   // the week switcher: another week's points are not a change
   if (cur.t - prev.t > 60000) return;   // the app was asleep or stuck: no burst of notifications for everything that happened meanwhile
   if (feedCatchup) return;
   if (win && !win.isDestroyed() && typeof win.isFocused === 'function' && win.isFocused()) return;
@@ -2395,6 +2433,17 @@ else {
       if (g.state === 'pre') return { pre: true };
       try { await boxFor(g); } catch {}
       return Object.hasOwn(statsCache, k) ? statsCache[k] : null;
+    });
+    // The week switcher: `w` is ESPN's current week (back to it) or the one after it; anything else changes nothing. The league is
+    // re-read for that week at once (scores with rosters, the NFL scoreboard, free agents); the page keeps the week it shows until then.
+    H('week', (_e, w) => {
+      if (!stCache || !Number.isInteger(w)) return false;
+      const want = w === stCache.real.scoringPeriodId ? null : w === stCache.next ? w : undefined;
+      if (want === undefined) return false;
+      if (want === viewWeek) return true;
+      viewWeek = want; weekView(stCache); LOG('week view:', stCache.ahead ? `next week (${stCache.v.scoringPeriodId})` : 'current week');
+      LOOPS.score.go(); LOOPS.nfl.go(); LOOPS.fa.go();
+      return true;
     });
     H('focus', (_e, tid) => { focusTid = Number(tid) || null; tick(true); });
     H('gamelog', async (_e, id) => { try { const n = G.intId(id); if (!n) return { error: 'bad id', rows: [] }; return await gameLog(n); } catch (e) { return { error: e.message, rows: [] }; } });

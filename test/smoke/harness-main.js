@@ -35,7 +35,7 @@ const withFa = s => {
 };
 const GSTATS = (() => { const F = require(path.join(FIX, 'summary.js')); return require('../../gamestats').parse(F.summary(), F.GAME); })();
 const canned = {
-  refresh: () => null, focus: () => null, login: () => null, logout: () => null, fullscreen: () => null, open: () => null,
+  refresh: () => null, week: () => true, focus: () => null, login: () => null, logout: () => null, fullscreen: () => null, open: () => null,
   drive: () => null, gstats: () => GSTATS, faview: () => null, faopen: id => { fa.open = id == null ? null : Number(id); if (fa.win) fa.win.webContents.executeJavaScript('window.__faopen = ' + JSON.stringify(fa.open)).catch(() => {}); if (fa.win && fa.last) fa.win.webContents.send('data', withFa(fa.last)); return null; },
   gamelog: () => ({ pos: 'WR', total: 12.3, avg: 6.1, owned: 90, rows: [
     { wk: 1, opp: 'DAL', played: true, fpts: 12.3, proj: 10.1, rec: 4, recYds: 50, recTd: 0, tgt: 6, car: 0, rushYds: 0, rushTd: 0, xp: 9.4, xa: 12.1 },

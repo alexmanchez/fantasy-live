@@ -265,7 +265,7 @@ function renderMkt() {
   if (!el) return;
   const mine = S && (S.me || S.byeTeam);   // TB-10: on a bye, my roster alone
   if (!mine) { setH(el, `${PVH}<div class="card empty">${emptyMsg('market')}</div>`); return; }
-  const byeNote = !S.me ? '<div class="card sm mut pb-bye">Your team has no matchup this week (a bye): these are your players\' NFL games, and their points count in no matchup of yours.</div>' : '';
+  const byeNote = !S.me && S.tbd ? `<div class="card sm mut pb-bye">Week ${esc(S.week)}'s matchup is not set yet: these are your players' Week ${esc(S.week)} games, with the lineup as it is set now.</div>` : !S.me ? '<div class="card sm mut pb-bye">Your team has no matchup this week (a bye): these are your players\' NFL games, and their points count in no matchup of yours.</div>' : '';
   const P = allPlayers().filter(x => x.who !== 'lg' && x.mkt);
   if (!P.length) {
     const mine = allPlayers().filter(x => x.who !== 'lg');

@@ -33,6 +33,8 @@ contextBridge.exposeInMainWorld('fl', {
   // gstats(gid): leaders, team stats, box score and scoring plays of one game (ESPN's summary); { pre: true } before kickoff, null when unread.
   gstats: g => ipcRenderer.invoke('gstats', g),
   focus: tid => ipcRenderer.invoke('focus', tid),
+  // week(n): look at fantasy week n, ESPN's current week or the one after it (snap.weekNav); the snapshots follow once that week is read.
+  week: n => ipcRenderer.invoke('week', n),
   gamelog: id => ipcRenderer.invoke('gamelog', id),
   mhist: t => ipcRenderer.invoke('mhist', t),
   // faopen(id): a free agent's (or any D/ST's) page is open, the main process adds him to each snapshot as faPlayer; faopen(null) closes it.

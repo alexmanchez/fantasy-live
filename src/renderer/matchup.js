@@ -32,7 +32,7 @@ export function render() {
   const steps = [
     ['chrome', () => renderChrome(d)],
     // the header names the week only (it never truncates); the league's name is the window title and the crumb's tooltip
-    ['crumb', () => { const c = $('crumb'); c.textContent = d.week ? `${d.seasonAuto === false || d.seasonOver ? d.seasonYear + ' · ' : ''}${wkLabel(d)}` : 'NFL live'; c.title = [d.leagueName, d.seasonYear && d.seasonYear + ' season'].filter(Boolean).join(' · '); document.title = d.leagueName ? `Fantasy Live · ${d.leagueName}` : 'Fantasy Live'; }],
+    ['crumb', () => { const c = $('crumb'); c.textContent = d.week ? `${d.seasonAuto === false || d.seasonOver ? d.seasonYear + ' · ' : ''}${wkLabel(d)}${d.ahead ? ' · next week' : ''}` : 'NFL live'; renderWeekNav(d); c.title = [d.leagueName, d.seasonYear && d.seasonYear + ' season'].filter(Boolean).join(' · '); document.title = d.leagueName ? `Fantasy Live · ${d.leagueName}` : 'Fantasy Live'; }],
     ['viewing', renderViewing], ['strip', renderStrip], ['redzone', renderRedzone], ['hero', renderHero], ['feed', renderFeed], ['ticker', renderTicker], ['lineups', renderH2H],
     ['market', renderMarket], ['modal', refreshModal], ['props', renderProps], ['insights', renderInsights], ['league', renderLeague], ['games', renderGames], ['secnav', renderSecNav],
     ['players', () => { if (view === 'players') renderPlayers(); }],
@@ -86,9 +86,27 @@ function wkLabel(d) {
   const w = d.mpWeeks;
   return Array.isArray(w) && w.length > 1 ? `Weeks ${w[0]}-${w[w.length - 1]} · week ${Math.max(1, w.indexOf(d.week) + 1)} of ${w.length}` : `Week ${d.week}`;
 }
+// The week switcher beside the header's week (snap.weekNav = { cur, next }): one button that goes to next week, and from there back to
+// the current one. The main process answers with snapshots of that week (snap.ahead) once it has read it; until then the button rests.
+let wkBusy = 0;
+export function weekNavOf(d) {
+  const n = d && d.weekNav;
+  if (!n || !Number.isInteger(n.cur) || !Number.isInteger(n.next) || !d.week) return null;
+  return d.ahead ? { to: n.cur, text: `‹ Week ${n.cur}`, tip: `Back to this week (Week ${n.cur})` } : { to: n.next, text: `Week ${n.next} ›`, tip: `Look ahead to next week (Week ${n.next}): lineups, projections and free agents` };
+}
+function renderWeekNav(d) {
+  const b = $('wkNav'), v = weekNavOf(d);
+  if (!b) return;
+  b.hidden = !v;
+  if (!v) return;
+  if (b.dataset.wk !== String(v.to)) wkBusy = 0;   // the week on screen changed: the switch has landed
+  b.textContent = v.text; b.title = v.tip; b.setAttribute('aria-label', v.tip); b.dataset.wk = String(v.to);
+  b.disabled = Date.now() - wkBusy < 8000;
+  b.onclick = () => { wkBusy = Date.now(); b.disabled = true; setTimeout(() => { if (Date.now() - wkBusy >= 8000) b.disabled = false; }, 8100); window.fl.week(v.to); };
+}
 // The scorebug's title: the playoff round of the matchup (snap.round: 'Quarterfinal' … 'Championship', 'Consolation') beside the week,
 // and "Season over" once ESPN has moved past the league's last week (snap.seasonOver: the game shown is the last one, with its final).
-const titleOf = d => `${d.seasonOver ? 'Season over · ' : ''}${d.round ? `${d.round} · ` : ''}${wkLabel(d)}`;
+const titleOf = d => `${d.seasonOver ? 'Season over · ' : ''}${d.ahead ? 'Next week · ' : ''}${d.round ? `${d.round} · ` : ''}${wkLabel(d)}`;
 const champH = d => { const Z = d.season, c = d.seasonOver && Z && Z.complete && Z.bracket && Z.names ? Z.names[Z.bracket.champ] : null; return c ? `<span class="sb-wk">Champion: <b>${esc(c)}</b> 🏆</span>` : ''; };
 /* The scorebug: about 160 px. Row 1 state and week; row 2 the two scores and the live margin between them;
    row 3 what each side has left and one projected number per side (liveproj's rule, ESPN's and the market's own numbers in its popover);

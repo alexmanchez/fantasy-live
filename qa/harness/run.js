@@ -67,7 +67,7 @@ app.whenReady().then(async () => {
   const fa = { open: null, last: null }, FAP = JSON.parse(fs.readFileSync(path.join(ROOT, 'test', 'fixtures', 'fa-players.json'), 'utf8'));
   const withFa = s => { const x = fa.open != null && FAP[fa.open]; return x ? { ...s, faPlayer: x.p, propsById: { ...s.propsById, [x.p.id]: x.items } } : s; };
   const H = (ch, fn) => ipcMain.handle(ch, async (_e, ...args) => { calls.push({ ch, args, t: Date.now() }); if (mock.delay) await sleep(mock.delay); return fn(...args); });
-  H('refresh', () => null); H('focus', () => null); H('login', () => null); H('logout', () => null); H('fullscreen', () => null); H('open', () => null);
+  H('refresh', () => null); H('week', () => true); H('focus', () => null); H('login', () => null); H('logout', () => null); H('fullscreen', () => null); H('open', () => null);
   H('drive', (g, id) => mock.drive(g, id)); H('gstats', () => { const F = require('../../test/fixtures/summary.js'); return require('../../gamestats').parse(F.summary(), F.GAME); }); H('faview', () => null); H('faopen', id => { fa.open = id == null ? null : Number(id); if (fa.last) win.webContents.send('data', withFa(fa.last)); return null; }); H('gamelog', id => mock.gamelog(id)); H('mhist', t => mock.mhist(t)); H('player', id => mock.player(id)); H('history', gid => mock.history(gid)); H('projhist', id => mock.projhist(id));
   H('cfg:get', () => ({ ...mock.cfg })); H('cfg:set', c => { Object.assign(mock.cfg, c); return { ...mock.cfg }; });
 
