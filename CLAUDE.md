@@ -122,7 +122,8 @@ Renderer (`index.html` loads `theme.js`, `morphdom.js` and one ES-module entry, 
   it animates only the newest play or a clicked one and its frame loop rests when nothing moves) + `gcplay.js` (pure play reading:
   `kind()`, yard-line and direction helpers, `test/gcplay.test.js`),
   `gstats.js` (the GameCast's tabs: GameCast / Leaders / Team stats / Box score / Scoring; team bars use `--chart-a` away and `--chart-b` home),
-  `markets.js` (game market chart/table, chart modal), `props.js`, `players.js`, `mktview.js` (Projections tab), `freeagents.js` (Free agents tab), `season.js`,
+  `markets.js` (game market chart/table, chart modal; the ladder's Venue column links each line to its page on Kalshi or Polymarket,
+  `venuelink.js`, pure, `test/venuelink.test.js`, opened through the `open` IPC), `props.js`, `players.js`, `mktview.js` (Projections tab), `freeagents.js` (Free agents tab), `season.js`,
   `gameday.js` (pure game-day maths, `test/gameday.test.js`: `swingRows` for "Who swings it" on the model behind `snap.wp`, `wpMove` for the
   ESPN win-chance move under a feed item, `consensus` for the MARKETS row of a game card, `redZone`), `redzone.js` (the red-zone strip under the
   matchup strip and its optional sound, `localStorage` `fl.rzSound`, off by default),

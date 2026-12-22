@@ -1709,7 +1709,7 @@ async function buildSnapshot() {
       const items = snap.propsById[p.id] || (snap.propsById[p.id] = []);
       let td = items.find(i => i.ser === 'KXNFLTD');
       if (!td) { td = { ser: 'KXNFLTD', label: 'TD', main: null, hit: null, ladder: [], pmOnly: true }; items.push(td); }
-      td.ladder = td.ladder.concat([MPR.pmTdRung(q)]);
+      td.ladder = td.ladder.concat([MPR.pmTdRung(q, g.pm.slug)]);
       snap.pmTdN++;
       pmUsed.add(p.id);
     }

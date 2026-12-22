@@ -411,6 +411,24 @@ test('SH-11: a player page says how much each prop line has traded, and tags a l
   expectClean(res);
 });
 
+test('the Venue column of the ladder in the market dialog links each line to its page on Kalshi or Polymarket', () => {
+  const tk = 'KXNFLTD-26DEC21BUFMIA-BUFASHGROVE1-1';
+  const ext = i => `document.querySelectorAll('#mlad .ladt tbody tr')[${i}].querySelector('.vlnk').dataset.ext`;
+  const res = run([
+    { send: 'snapshot-full.json' },
+    { click: '#nPlayers' },
+    { click: '#vPlayers tr.pb-r[data-pid="5001"]' },
+    { click: `#vPlayers tr[data-tk="${tk}"]` },
+    { count: { sel: '#mlad .ladt tbody tr .vlnk[role="button"]', min: 3 } },
+    { eval: `${ext(0)} === 'https://kalshi.com/markets/kxnfltd/kxnfltd-26dec21bufmia' && ${ext(2)} === 'https://polymarket.com/event/nfl-buf-mia-2026-12-21'` },
+    { calls: { ch: 'open', n: 0 } },
+    { click: '#mlad .ladt tbody tr .vlnk' },
+    { calls: { ch: 'open', n: 1 } },
+    { exists: '#mlad .ladt' }   // the dialog stays open, on the same line
+  ]);
+  expectClean(res);
+});
+
 test('all games final: hero shows FINAL and every tab renders', () => {
   const res = run([
     { send: 'snapshot-final.json' },

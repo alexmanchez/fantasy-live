@@ -15,7 +15,7 @@
 // MARKET CONTRACT (fields added by the market-correctness package; nothing is removed or renamed):
 //   price objects (Kalshi game sides, prop rungs, Polymarket TD rungs): p (fair price 0..1 or null), src ('mid'|'last'|'ask'|'bid'; prop rungs
 //     also 'settled'|'box' once resolved; 'ask'/'bid' = the clamp boundary, a quote and not a trade), wide (mid of a book 10c to 30c wide), chg (p minus baseline, or null), chgBase
-//     ('prevClose' Kalshi, '1h' Polymarket, 'kickoff' the rungs of a Kalshi prop whose game has started: see pickProps), venue ('Kalshi'|'Polymarket'; Polymarket rungs have ticker null), volUnit ('contracts'|'usd').
+//     ('prevClose' Kalshi, '1h' Polymarket, 'kickoff' the rungs of a Kalshi prop whose game has started: see pickProps), venue ('Kalshi'|'Polymarket'; Polymarket rungs have ticker null and `slug`, the game's Polymarket event, for the Venue link), volUnit ('contracts'|'usd').
 //     Existing last/bid/ask/prev/vol/... stay; `last` is now the real last trade (null when none), not a mid stand-in.
 //     December 2026, the one change rule (change()): Kalshi chg is quote vs quote (midpoint now minus the midpoint of Kalshi's book 24 hours ago,
 //     prevBid/prevAsk) or trade vs trade (last trade, clamped into today's quote, minus the last trade 24 hours ago, prev); chgKind says which
@@ -346,8 +346,9 @@ function pmTdFrom(ev) {
   }
   return out;
 }
-// The Polymarket anytime-TD quote as one more "1+" rung on a player's TD ladder (no ticker: there is no Kalshi market behind it).
-const pmTdRung = q => ({ line: '1+', strike: 0.5, bid: q.bid, ask: q.ask, last: null, prev: null, status: 'active', hit: false, miss: false, ticker: null,
+// The Polymarket anytime-TD quote as one more "1+" rung on a player's TD ladder (no ticker: there is no Kalshi market behind it;
+// `slug` is the game's Polymarket event, for the link in the Venue column).
+const pmTdRung = (q, slug) => ({ slug: slug || null, line: '1+', strike: 0.5, bid: q.bid, ask: q.ask, last: null, prev: null, status: 'active', hit: false, miss: false, ticker: null,
   venue: 'Polymarket', ...fair({ bid: q.bid, ask: q.ask }), chg: null, chgKind: null, chgBase: '1h', vol: q.vol == null ? null : q.vol, volUnit: 'usd' });
 
 // ---------- chart candles ----------

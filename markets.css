@@ -53,6 +53,8 @@ tr.stl td.ct,tr.stl td.ct *,tr.stl td.sm,tr.stl td.sm *{color:var(--dim) !import
 .mlad .ladt th,.mlad .ladt td{padding:4px 8px;border-top:1px solid var(--line)}
 .mlad .ladt thead th{border-top:0;color:var(--mut);font-weight:500}
 .mlad .ladt tr.cur td{background:var(--hov)}
+.mlad .ladt .vlnk{color:var(--tx2);text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:3px}
+.mlad .ladt .vlnk:hover{color:var(--tx);text-decoration-color:currentColor}
 
 /* Market tab */
 .mcov{margin:-4px 2px 0}
